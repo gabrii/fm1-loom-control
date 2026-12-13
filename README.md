@@ -3,6 +3,7 @@
 A fork of [LOOM-8](https://github.com/charlesvestal/fm1-loom) for the **M-VAVE FM-1** that adds the bidirectional **LOOM Control Protocol (LCP v1)** over USB Cable MIDI and Bluetooth LE MIDI, paired with a companion app for controlling LOOM-8 with an **Akai APC Key 25 MK2**.
 
 - **Web Installer** (Chrome or Edge, FM-1 connected over USB): <https://gabrii.github.io/fm1-loom-control/install/>
+- **Web Installer — LOOM-8 Control SD** (m-card mod or FAT32 USB drive): <https://gabrii.github.io/fm1-loom-control/install/card/>
 - **Releases** (FM-1 firmware `.fwsc` & Android `.apk`): <https://github.com/gabrii/fm1-loom-control/releases>
 - **Android Companion App**: [`clients/android/`](clients/android/)
 - **Protocol Specification**: [`docs/LCP-v1.md`](docs/LCP-v1.md)
