@@ -22,8 +22,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Backup · LOOM-8</title>
-<meta name="description" content="Save what an FM-1 running LOOM-8 keeps to a file, and load them back later. It works in Chrome or Edge.">
+<title>Backup · LOOM-8 Control</title>
+<meta name="description" content="Save what an FM-1 running LOOM-8 Control keeps to a file, and load them back later. It works in Chrome or Edge.">
 <link rel="stylesheet" href="../fonts/fonts.css">
 <style>
 :root { --ground: #faf4e8; --ink: #48392f; --muted: #725f4c; --rule: #e6dccb; --accent: #e0683a; --teal: #1f8a80; --card: #fffaf1;
@@ -72,31 +72,30 @@ kbd { font: 600 .9em "Barlow Semi Condensed", "Barlow", sans-serif; border: 1px 
       border-radius: 4px; padding: 0 .3em; background: var(--ground); }
 </style>
 <style>
-:root { --panel-lit: #e6b432; --panel-lit-ink: #18120e; --panel-lit-white: #f0d58a; --panel-lit-black: #46aaa0;
-        --panel-dim: #6b5a2e; --panel-dim-white: #e4d8b4; --panel-dim-black: #8fbdb7; }   /* (the FM-1's lights: fm1panel.js; as app/web/emu) */
 :root { --ground: #f4f3f1; --bg: #f4f3f1; --card: #ffffff; --panel: #ffffff; --now: #e8e7e4; --rule: #dcdbd8; --line: #dcdbd8; --muted: #5f5f67; --dim: #5f5f67; --ink: #1c1c20; --fg: #1c1c20; --accent: #b0285f; --on-accent: #ffffff; --keytext: #ffffff; --teal: #2a7a72; --bad: #b3261e; --red: #b3261e; --focus: #2f5f9a; --wave: #9a9aa2; --key: #1c1c20; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ground: #000000; --bg: #000000; --card: #141418; --panel: #141418; --now: #26262c; --rule: #2e2e34; --line: #2e2e34; --muted: #a2a2aa; --dim: #a2a2aa; --ink: #ebebee; --fg: #ebebee; --accent: #ff5caa; --on-accent: #1a0010; --keytext: #1a0010; --teal: #46aaa0; --bad: #ff8a80; --red: #ff8a80; --focus: #8fb4e0; --wave: #5a5a62; --key: #ebebee; color-scheme: dark; } }
-:root[data-theme="dark"] { --ground: #000000; --bg: #000000; --card: #141418; --panel: #141418; --now: #26262c; --rule: #2e2e34; --line: #2e2e34; --muted: #a2a2aa; --dim: #a2a2aa; --ink: #ebebee; --fg: #ebebee; --accent: #ff5caa; --on-accent: #1a0010; --keytext: #1a0010; --teal: #46aaa0; --bad: #ff8a80; --red: #ff8a80; --focus: #8fb4e0; --wave: #5a5a62; --key: #ebebee; color-scheme: dark; }
-.lm-top { max-width: 64rem; margin: 0 auto 28px; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.4rem;
-          padding: 14px 0 12px; border-bottom: 1px solid var(--rule); font: 600 1rem/1.4 "Barlow", "Helvetica Neue", Arial, sans-serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ground: #101014; --bg: #101014; --card: #18181e; --panel: #18181e; --now: #24242c; --rule: #2e2e36; --line: #2e2e36; --muted: #96969c; --dim: #96969c; --ink: #ebebee; --fg: #ebebee; --accent: #ff5caa; --on-accent: #1a0010; --keytext: #1a0010; --teal: #28ccc0; --bad: #ff8a80; --red: #ff8a80; --focus: #6898ff; --wave: #5a5a62; --key: #ebebee; color-scheme: dark; } }
+:root[data-theme="dark"] { --ground: #101014; --bg: #101014; --card: #18181e; --panel: #18181e; --now: #24242c; --rule: #2e2e36; --line: #2e2e36; --muted: #96969c; --dim: #96969c; --ink: #ebebee; --fg: #ebebee; --accent: #ff5caa; --on-accent: #1a0010; --keytext: #1a0010; --teal: #28ccc0; --bad: #ff8a80; --red: #ff8a80; --focus: #6898ff; --wave: #5a5a62; --key: #ebebee; color-scheme: dark; }
+.lm-top { max-width: 520px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.2rem;
+          padding: 18px 16px 12px; border-bottom: 1px solid var(--rule); font: 600 0.95rem/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
 .lm-top .lm-brand { display: inline-flex; align-items: center; gap: .55rem; color: var(--ink); text-decoration: none;
-                    font: 700 1.35rem/1 "Barlow Semi Condensed", "Barlow", sans-serif; letter-spacing: .02em; }
+                    font: 700 1.2rem/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; letter-spacing: .01em; }
 .lm-top .lm-threads { display: inline-flex; gap: 3px; }
-.lm-top .lm-threads i { width: 4px; height: 18px; border-radius: 2px; }
-.lm-top nav { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; margin-left: auto; }
+.lm-top .lm-threads i { width: 4px; height: 16px; border-radius: 2px; }
+.lm-top nav { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-left: auto; }
 .lm-top nav a { color: var(--muted); text-decoration: none; padding: 2px 0; border-bottom: 2px solid transparent; }
 .lm-top nav a:hover, .lm-top nav a:focus-visible { color: var(--ink); }
 .lm-top nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+main { padding-top: 28px; }
 @media (max-width: 520px) { .lm-top nav { margin-left: 0; width: 100%; } }
 </style></head>
-<body><header class="lm-top"><a class="lm-brand" href="../"><span class="lm-threads" aria-hidden="true"><i style="background:#e6b432"></i><i style="background:#d66030"></i><i style="background:#a0aa46"></i><i style="background:#46aaa0"></i><i style="background:#6e96c8"></i><i style="background:#b46e96"></i><i style="background:#d2aa78"></i><i style="background:#96be96"></i></span>LOOM-8</a><nav aria-label="LOOM-8"><a href="../emu/">Try it</a><a href="../manual/">Manual</a><a href="../install/">Install</a><a href="../samples/">Samples</a><a href="../presets/">Presets</a><a href="../backup/" aria-current="page">Backup</a><a href="../export/">Export</a><a href="https://github.com/charlesvestal/fm1-loom">Source</a></nav></header>
+<body><header class="lm-top"><a class="lm-brand" href="../install/"><span class="lm-threads" aria-hidden="true"><i style="background:#ff5caa"></i><i style="background:#28ccc0"></i><i style="background:#f4c83c"></i><i style="background:#6898ff"></i><i style="background:#ff8840"></i><i style="background:#6ed86e"></i><i style="background:#b288ff"></i><i style="background:#d6b088"></i></span>LOOM-8 Control</a><nav aria-label="LOOM-8 Control"><a href="../install/">Install</a><a href="../backup/" aria-current="page">Backup</a><a href="https://github.com/gabrii/fm1-loom-control/releases">Releases (APK)</a><a href="https://github.com/gabrii/fm1-loom-control">GitHub</a></nav></header>
 <main>
-<h1>Back up LOOM-8</h1>
-<p class="lede">Save what LOOM-8 keeps to a file on this computer, and load them back later. Connect the FM-1 with a USB
+<h1>Back up LOOM-8 Control</h1>
+<p class="lede">Save what LOOM-8 Control keeps to a file on this computer, and load them back later. Connect the FM-1 with a USB
 cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <!-- what is happening, in words: the status (polite) and, when something fails, the alert (read at once) -->
-<div class="status" id="statusBox"><p id="status" role="status">Plug the FM-1 running LOOM-8 into this computer with a USB cable.</p><p id="alert" role="alert"></p></div>
+<div class="status" id="statusBox"><p id="status" role="status">Plug the FM-1 running LOOM-8 Control into this computer with a USB cable.</p><p id="alert" role="alert"></p></div>
 <progress id="bar" max="100" value="0" hidden aria-label="Backup progress"></progress>
 <section class="card" id="portpick" aria-labelledby="ph" hidden>
   <h2 id="ph">Is the FM-1 under another name?</h2>
@@ -108,14 +107,14 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <section class="card" aria-labelledby="bh">
   <h2 id="bh">Back up</h2>
-  <p>This saves everything to a <b>.loom8</b> file. That includes the three projects, the user presets and the samples. LOOM-8 can keep playing. If you have
-  changes that aren't saved yet, stop LOOM-8 first so they go in the file too.</p>
+  <p>This saves everything to a <b>.loom8</b> file. That includes the three projects, the user presets and the samples. LOOM-8 Control can keep playing. If you have
+  changes that aren't saved yet, stop LOOM-8 Control first so they go in the file too.</p>
   <div class="row"><button id="backup" class="primary" type="button">Back up</button></div>
 </section>
 
 <section class="card" aria-labelledby="rh">
   <h2 id="rh">Restore</h2>
-  <p>This puts a backup back on LOOM-8, and it <b>replaces everything</b> there. Stop LOOM-8 first. LOOM-8 checks the
+  <p>This puts a backup back on LOOM-8 Control, and it <b>replaces everything</b> there. Stop LOOM-8 Control first. LOOM-8 Control checks the
   whole file before anything changes. Then its screen asks <b>RESTORE FROM USB?</b> Press <kbd>SEL</kbd> on the FM-1 to restore, or
   <kbd>HOME</kbd> to keep what you have.</p>
   <div class="row">
@@ -135,19 +134,17 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <ul class="small">
   <li>A backup doesn't hold the button calibration: it belongs to the FM-1.</li>
-  <li>The samples go in the file too. A restore sends them after LOOM-8 has said yes on its screen, which takes about 20 seconds more. An older backup has no samples, so a restore from it leaves the samples as they are.</li>
-  <li>To make a WAV of a song or a scene from a backup, use <a href="../export/">the export page</a>.</li>
-  <li>For LOOM-8 SD, use <a href="card/">its backup page</a>. To move to LOOM-8 SD, back up here, install LOOM-8 SD, then restore this backup there.</li>
+  <li>Your samples are included in the backup file too. Restoring sends them after the FM-1 confirms on its screen (about 20 seconds extra).</li>
   <li>A cut cable or a damaged file changes nothing. Even a power cut during the write leaves either what was there or
     the backup, never a mix.</li>
   <li>The browser asks once for permission to use MIDI with SysEx. Allow it, and close other apps that use the FM-1's MIDI first.</li>
-  <li>You can also do it from a terminal, in LOOM-8's repository: <code>python3 base/tools/fm1_backup.py</code> for the projects and presets (the same files: it leaves their samples alone), and <code>python3 tools/loom_samples.py backup</code> / <code>restore</code> for the samples (its restore takes this page's files too).</li>
+  <li>You can also back up from a terminal: <code>python3 base/tools/fm1_backup.py</code> for projects and presets, and <code>python3 tools/loom_samples.py backup</code> / <code>restore</code> for samples.</li>
 </ul>
 </main>
 <script>
 "use strict";
 // --- backup protocol: begin (tools/fm1_backup.py, device/backup.c; tested by tests/backup_page_test.mjs)
-const FW = { name: "LOOM-8", id: "FM-1_10", magic: "LM8B", version: Number("2"), versionMin: Number("1"), ext: "loom8" };
+const FW = { name: "LOOM-8 Control", id: "FM-1_10", magic: "LM8B", version: Number("2"), versionMin: Number("1"), ext: "loom8" };
 const PB = (() => {
   const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];   // fm1_install.py / fm1ota.js
   // the one with the body 01: the whole identity (HS_QUERY gets NAME_ and three digits, M-UPGRADE 3.11's limit)
