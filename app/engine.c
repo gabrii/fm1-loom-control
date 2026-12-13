@@ -61,6 +61,7 @@ seq_t seq;
 volatile uint8_t eng_step[NSEQT];
 volatile uint16_t eng_peak[NALLTRK];
 volatile uint8_t eng_drum_hit[NDRUM];
+volatile uint16_t eng_kit_hit[NTRK];
 volatile uint8_t eng_midi_hit[NTRK];
 volatile uint8_t eng_voices, eng_voices_max = NVOICE;
 volatile uint32_t eng_guard_count;
@@ -650,6 +651,7 @@ static void s_drum(void *x, int trk, int sound, int vel, int pitch_semi, int sho
 #endif
     synth_duck_trigger(SY, trk);                       /* duck LFOs listening to this track drop */
     pump_drum(trk, sound, vel);
+    eng_kit_hit[trk] |= (uint16_t)(1u << sound);
     if (trk == proj.trk_sel)
         eng_drum_hit[sound] = (uint8_t)(vel >= 127 ? 255 : vel * 2);
     PROF_ADD(PR_NOTE, pn);
@@ -1019,8 +1021,13 @@ int engine_ch_tracks(int ch)                        /* the tracks a channel play
 }
 static void midi_in(uint32_t pkt)
 {
+    uint8_t cin = (uint8_t)(pkt & 0x0Fu);
     uint8_t st = (uint8_t)(pkt >> 8), d1 = (uint8_t)(pkt >> 16) & 0x7F, d2 = (uint8_t)(pkt >> 24) & 0x7F;
     uint8_t ch = st & 0x0F, ty = st & 0xF0;
+    if (cin == 4u || cin == 6u || cin == 7u || (cin == 5u && st == 0xF7u)) {
+        ccq_put(pkt);                               /* BLE SysEx packets: reassembled on main loop (controller.c) */
+        return;
+    }
     if (st >= 0xF8 && seq.clock != SEQ_CLK_RECEIVE)   /* clock and transport only when Setup's CLOCK receives */
         return;
     switch (st) {

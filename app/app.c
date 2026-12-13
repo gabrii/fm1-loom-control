@@ -8,6 +8,7 @@
 #include "gfx_loom.c"
 #include "engine.c"
 #include "cuts.c"
+#include "controller.h"
 #include "project.c"
 #include "pages.c"
 #include "ui.c"
@@ -18,6 +19,7 @@ extern volatile uint32_t cs_play_t, cs_play_n;        /* (dsp/synth.c: measuring
 #include "lcard.c"                                    /* the card build: fm1-base's card samples (lib/cards) as LOOM-8's */
 #endif
 #include "samples.c"
+#include "controller.c"
 #ifdef PLAT_WEB
 #include "render.c"                                   /* the WAV export page's render (the browser build only) */
 #endif
@@ -727,7 +729,7 @@ void app_redraw(void)
 #else
 void app_redraw(void) { ui_redraw(); }
 #endif
-int app_sysex(const uint8_t *p, uint32_t n) { return smp_frame(p, n); }
+int app_sysex(const uint8_t *p, uint32_t n) { return ctl_sysex(p, n) || smp_frame(p, n); }
 
 /* the name over the eight tracks' inks woven as threads, in the default theme (pages.c THEME_BW: the splash comes
  * before the project, so before the theme picked) */

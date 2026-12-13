@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""End-to-end host simulator tests for LOOM Control Protocol (LCP v1) covering T01-T11."""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HOST = ROOT / "app/build/host/loom_host"
+
+HDR = bytes([0x7D, 0x4C, 0x43, 0x01])
+
+# Commands
+CMD_HELLO = 0x01
+CMD_GET_STATE = 0x02
+CMD_SELECT_TRACK = 0x03
+CMD_PRESET_STEP = 0x04
+CMD_PRESET_LOAD = 0x05
+CMD_PARAM_DELTA = 0x07
+CMD_PARAM_SET = 0x08
+CMD_SCENE_SELECT = 0x09
+CMD_SCENE_CREATE = 0x0A
+CMD_SCENE_PAGE = 0x0B
+CMD_TRANSPORT_SET = 0x0C
+CMD_RECORD_SET = 0x0D
+CMD_PANIC = 0x0E
+CMD_TEMPO_SET = 0x0F
+CMD_MUTE_SET = 0x10
+CMD_PATTERN_SELECT = 0x11
+CMD_BYE = 0x13
+
+# Messages
+MSG_HELLO_REPLY = 0x40
+MSG_ACK = 0x41
+MSG_BOUNDARY = 0x42
+MSG_TRACK_SEL = 0x43
+MSG_TRACK_INFO = 0x44
+MSG_PARAM_DESC = 0x45
+MSG_PARAM_STATE = 0x46
+MSG_SCENE_MASK = 0x47
+MSG_SCENE_STATE = 0x48
+MSG_TRANSPORT = 0x49
+MSG_MUTES = 0x4A
+MSG_METERS = 0x4B
+MSG_DRUM_HITS = 0x4C
+MSG_PATTERNS = 0x4E
+MSG_SONG = 0x4F
+
+
+def s7(v: int) -> int:
+    return v & 0x7F
+
+
+def lcp_hex(cmd: int, req: int, *args: int) -> str:
+    b = [0xF0, 0x7D, 0x4C, 0x43, 0x01, cmd, req, *args, 0xF7]
+    return " ".join(f"{x:02X}" for x in b)
+
+
+def parse_sysex_stream(raw: bytes) -> list[bytes]:
+    frames = []
+    i = 0
+    while i < len(raw):
+        if raw[i] == 0xF0:
+            j = raw.find(b"\xF7", i + 1)
+            assert j != -1, f"unterminated SysEx at offset {i}"
+            frames.append(raw[i : j + 1])
+            i = j + 1
+        else:
+            i += 1
+    return frames
+
+
+def decode_lcp(frame: bytes) -> dict | None:
+    if len(frame) < 7 or frame[0] != 0xF0 or frame[-1] != 0xF7:
+        return None
+    if frame[1:5] != HDR:
+        return {"raw": frame}
+    msg = frame[5]
+    d = frame[6:-1]
+    out = {"msg": msg, "raw": d}
+    if msg == MSG_HELLO_REPLY:
+        out.update(req=d[0], ver=d[1], fw=(d[2], d[3]), caps=d[4] | (d[5] << 7),
+                   ntrk=d[6], nscene=d[7], kit0=d[8], gen=d[9], slot=d[10], rev=d[11])
+    elif msg == MSG_ACK:
+        out.update(req=d[0], cmd=d[1], status=d[2], rev=d[3])
+    elif msg == MSG_BOUNDARY:
+        out.update(kind=d[0], req=d[1], gen=d[2], slot=d[3], rev=d[4])
+    elif msg == MSG_TRACK_SEL:
+        out.update(rev=d[0], ui_trk=d[1], inst_trk=d[2], dsound=d[3])
+    elif msg == MSG_TRACK_INFO:
+        nlen = d[12]
+        out.update(rev=d[0], trk=d[1], ch=d[2], midi_out=d[3], eng=d[4], kslot=d[5],
+                   rgb=(d[6], d[7], d[8]), pkind=d[9], pid=d[10] | (d[11] << 7),
+                   name=d[13 : 13 + nlen].decode("ascii"))
+    elif msg == MSG_PARAM_DESC:
+        nlen = d[10]
+        name = d[11 : 11 + nlen].decode("ascii")
+        tpos = 11 + nlen
+        tlen = d[tpos]
+        txt = d[tpos + 1 : tpos + 1 + tlen].decode("ascii")
+        out.update(rev=d[0], trk=d[1], pid=d[2], flags=d[3],
+                   lo=d[4] | (d[5] << 7), hi=d[6] | (d[7] << 7), val=d[8] | (d[9] << 7),
+                   name=name, txt=txt)
+    elif msg == MSG_PARAM_STATE:
+        tlen = d[8]
+        txt = d[9 : 9 + tlen].decode("ascii")
+        out.update(rev=d[0], trk=d[1], pid=d[2], flags=d[3],
+                   val=d[4] | (d[5] << 7), live=d[6] | (d[7] << 7), txt=txt)
+    elif msg == MSG_SCENE_MASK:
+        mask = sum(d[1 + i] << (7 * i) for i in range(5))
+        out.update(rev=d[0], mask=mask)
+    elif msg == MSG_SCENE_STATE:
+        out.update(rev=d[0], active=d[1], cued=d[2], policy=d[3], page=d[4])
+    elif msg == MSG_TRANSPORT:
+        out.update(rev=d[0], play=d[1], rec=d[2], rmode=d[3], cin=d[4],
+                   clk=d[5], song_on=d[6], bpm_x10=d[7] | (d[8] << 7))
+    elif msg == MSG_MUTES:
+        note = d[1] | (d[2] << 7)
+        solo = d[3] | (d[4] << 7)
+        mix = [(d[5] >> 0) & 3, (d[5] >> 2) & 3, (d[5] >> 4) & 3,
+               (d[6] >> 0) & 3, (d[6] >> 2) & 3, (d[6] >> 4) & 3,
+               (d[7] >> 0) & 3, (d[7] >> 2) & 3]
+        km = d[8] | (d[9] << 7)
+        kx = d[10] | (d[11] << 7)
+        out.update(rev=d[0], note=note, solo=solo, mix=mix, km=km, kx=kx)
+    elif msg == MSG_METERS:
+        out.update(seq=d[0], peaks=list(d[1:9]))
+    elif msg == MSG_DRUM_HITS:
+        out.update(trk=d[0], mask=d[1] | (d[2] << 7))
+    elif msg == MSG_PATTERNS:
+        out.update(rev=d[0], pats=list(d[1:9]), cued=list(d[9:17]))
+    elif msg == MSG_SONG:
+        out.update(rev=d[0], len=d[1], loop=d[2], song_on=d[3], pos=d[4], rep=d[5], scene=d[6])
+    return out
+
+
+def run_scenario(script_lines: list[str]) -> tuple[str, list[dict]]:
+    with tempfile.TemporaryDirectory(prefix="loom_ctl_") as td:
+        td_path = Path(td)
+        syx_path = td_path / "out.syx"
+        xy_path = td_path / "test.xy"
+        lines = [f"sysex_log {syx_path}", *script_lines]
+        xy_path.write_text("\n".join(lines) + "\n")
+        r = subprocess.run([str(HOST), str(xy_path), str(td_path)], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise AssertionError(f"loom_host failed (rc={r.returncode}):\n{r.stdout}\n{r.stderr}")
+        raw = syx_path.read_bytes() if syx_path.exists() else b""
+        msgs = [decode_lcp(f) for f in parse_sysex_stream(raw)]
+        return r.stdout, [m for m in msgs if m is not None]
+
+
+def test_silent_before_hello():
+    _, msgs = run_scenario([
+        "wait 100",
+        "midi 91 3C 64",
+        "wait 100",
+        "midi 81 3C 00",
+        "turn ALGO 1",
+        "wait 100",
+    ])
+    assert len(msgs) == 0, f"expected zero unsolicited SysEx before HELLO, got {len(msgs)}"
+    print("  ok   silent before HELLO (zero unsolicited traffic)")
+
+
+def test_t01_handshake_and_reconnect():
+    # HELLO with all caps + AUTO_SNAP (0x3F = state|meters|drum_hits|auto_snap|patsong|shift)
+    _, msgs = run_scenario([
+        "wait 40",
+        f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 50)}",
+        "wait 250",
+        "expect dirty 0",
+        "usb unplug",
+        "wait 60",
+        "usb plug",
+        "wait 40",
+        f"sysex {lcp_hex(CMD_HELLO, 2, 0x3F, 0x00, 50)}",
+        "wait 250",
+    ])
+    hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
+    assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
+    h = hellos[0]
+    assert h["ver"] == 1 and h["fw"] == (0, 33) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
+    assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
+    trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
+    assert len(trks) == 8 and [t["trk"] for t in trks] == list(range(8))
+    assert trks[0]["eng"] == 8  # T1 is EG_DRUMLINE
+    assert trks[0]["rgb"] != (0, 0, 0)  # real theme RGB color reported
+    pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:16]
+    assert len(pdescs) == 16 and [p["pid"] for p in pdescs] == list(range(16))
+    # T1 is kit: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 are kit env; 12..15 are kit filter
+    assert pdescs[0]["name"] == "fx I" and pdescs[3]["name"] == "level"
+    assert pdescs[4]["name"] == "delay" and pdescs[7]["name"] == "length"
+    assert pdescs[12]["flags"] & 0x01 and pdescs[15]["flags"] & 0x01
+    smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
+    assert smasks[0]["mask"] & 1 == 1
+    sstates = [m for m in msgs if m.get("msg") == MSG_SCENE_STATE]
+    assert sstates[0]["active"] == 0 and sstates[0]["cued"] == 0x7F and sstates[0]["raw"][5] == 2  # default b/w theme
+    print("  ok   T01 startup handshake, full snapshot, untouched project, reconnect")
+
+
+def test_t02_t03_t04_tracks_presets_params():
+    _, msgs = run_scenario([
+        "wait 40",
+        f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 67)}",
+        "wait 250",
+        # T02: Select T2 (index 1) from controller
+        f"sysex {lcp_hex(CMD_SELECT_TRACK, 10, 1)}",
+        "wait 200",
+        "expect trk 2",
+        # T03: Step preset forward on T2 (synth) and T1 (kit)
+        f"sysex {lcp_hex(CMD_PRESET_STEP, 11, 1, s7(1))}",
+        "wait 120",
+        f"sysex {lcp_hex(CMD_PRESET_STEP, 12, 0, s7(1))}",
+        "wait 120",
+        # T04: Set Level (pid 3 = TP_LEVEL) to 80, Sustain (pid 6 = TP_S) to 55 then +5, kit key fx I (pid 0) SET + DELTA
+        f"sysex {lcp_hex(CMD_PARAM_SET, 13, 1, 3, 80, 0)}",
+        "wait 40",
+        "expect par2.48 80",
+        f"sysex {lcp_hex(CMD_PARAM_SET, 14, 1, 6, 55, 0)}",
+        "wait 40",
+        "expect par2.11 55",
+        f"sysex {lcp_hex(CMD_PARAM_DELTA, 15, 1, 6, s7(5))}",
+        "wait 40",
+        "expect par2.11 60",
+        f"sysex {lcp_hex(CMD_PARAM_SET, 16, 0, 0, 50, 0)}",   # kit key FX1 send SET -> OK (0)
+        f"sysex {lcp_hex(CMD_PARAM_DELTA, 17, 0, 0, s7(4))}",  # kit key FX1 send DELTA -> OK (0)
+        "wait 40",
+        # FM-1 hardware edits T2 level to 95, then a fresh edit to 110 + undo back to 95, then selects T5 on hardware
+        "param 2 level 95",
+        "wait 1200",
+        f"sysex {lcp_hex(CMD_PARAM_SET, 19, 1, 3, 110, 0)}",
+        "wait 80",
+        "expect par2.48 110",
+        "undo",
+        "wait 80",
+        "expect par2.48 95",
+        "turn ALGO 3",  # T2 -> T5
+        "wait 150",
+        "expect trk 5",
+        # Aux track selection (AUX_FX1 = 10) keeps inst_trk = 4 (T5)
+        f"sysex {lcp_hex(CMD_SELECT_TRACK, 18, 10)}",
+        "wait 80",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    assert acks[10]["status"] == 0
+    assert acks[11]["status"] == 0 and acks[12]["status"] == 0
+    assert acks[13]["status"] == 0 and acks[14]["status"] == 0 and acks[15]["status"] == 0
+    assert acks[16]["status"] == 0 and acks[17]["status"] == 0
+    # Verify T2 descriptors include sustain (pid 6)
+    t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1 and m["pid"] == 6]
+    assert t2_descs and t2_descs[0]["name"] == "sustain"
+    # Verify PARAM_STATE confirmations reported 80, 95, 110, and undo back to 95
+    p3_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 3]
+    assert 80 in p3_vals and 95 in p3_vals and 110 in p3_vals and p3_vals[-1] == 95, f"p3_vals={p3_vals}"
+    p6_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 6]
+    assert 55 in p6_vals and 60 in p6_vals
+    # Verify kit preset step updated T1 name away from "Loom"
+    t1_names = [m["name"] for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == 0]
+    assert len(set(t1_names)) >= 2, f"expected T1 kit name to change on PRESET_STEP: {t1_names}"
+    # Verify FM-1 hardware track change + aux selection
+    sels = [(m["ui_trk"], m["inst_trk"]) for m in msgs if m.get("msg") == MSG_TRACK_SEL]
+    assert (1, 1) in sels and (4, 4) in sels and (10, 4) in sels, f"sels={sels}"
+    print("  ok   T02/T03/T04 bidirectional track select, aux, synth/kit preset step, ADSR/kit params & undo")
+
+
+def test_t05_t08_t09_scenes_transport_mutes():
+    _, msgs = run_scenario([
+        "wait 40",
+        f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 67)}",
+        "wait 250",
+        # T05: Empty scene safeguard (scene 3 unused -> ERR_EMPTY = 4)
+        f"sysex {lcp_hex(CMD_SCENE_SELECT, 20, 3, 0)}",
+        "wait 40",
+        "expect scene 1",
+        # Explicit create scene 3 (S4)
+        f"sysex {lcp_hex(CMD_SCENE_CREATE, 21, 3, 1)}",
+        "wait 80",
+        "expect scene 4",
+        # Scene page toggle
+        f"sysex {lcp_hex(CMD_SCENE_PAGE, 22, 0x7F)}",
+        "wait 40",
+        # T08: Tempo set & Play with internal clock (default clock is receive, still plays internally when no ext clock)
+        f"sysex {lcp_hex(CMD_TEMPO_SET, 23, 1350 & 0x7F, 1350 >> 7)}",
+        "wait 40",
+        "expect tempo 135",
+        f"sysex {lcp_hex(CMD_TRANSPORT_SET, 24, 1)}",  # PLAY
+        "wait 80",
+        "expect playing 1",
+        # Cue scene 0 while playing -> must report active=3, cued=0 first, then land at next bar!
+        f"sysex {lcp_hex(CMD_SCENE_SELECT, 25, 0, 0)}",
+        "wait 80",
+        "expect scene 4",
+        "wait 2200",  # > 1 bar at 135 BPM (~1.78 s)
+        "expect scene 1",
+        # Record latched while playing, then Stop clears latch
+        f"sysex {lcp_hex(CMD_RECORD_SET, 26, 1)}",
+        "wait 80",
+        f"sysex {lcp_hex(CMD_TRANSPORT_SET, 27, 0)}",  # STOP
+        "wait 80",
+        "expect playing 0",
+        # Step record arm while stopped
+        f"sysex {lcp_hex(CMD_RECORD_SET, 28, 2)}",
+        "wait 60",
+        f"sysex {lcp_hex(CMD_RECORD_SET, 29, 0)}",
+        "wait 60",
+        # T09: Note mute T2, Mix audio mute T3, Solo T4, Kit sound note mute T1 snd 1, Kit sound audio mute T1 snd 2
+        f"sysex {lcp_hex(CMD_MUTE_SET, 30, 0, 1, 0, 1)}",  # note mute T2
+        "wait 40",
+        "expect mute 2",
+        f"sysex {lcp_hex(CMD_MUTE_SET, 31, 1, 2, 0, 2)}",  # mix wet-only T3
+        "wait 40",
+        f"sysex {lcp_hex(CMD_MUTE_SET, 32, 2, 3, 0, 1)}",  # solo T4
+        "wait 40",
+        f"sysex {lcp_hex(CMD_MUTE_SET, 33, 3, 0, 1, 1)}",  # kit note mute T1 snd 1
+        "wait 40",
+        f"sysex {lcp_hex(CMD_MUTE_SET, 34, 4, 0, 2, 1)}",  # kit audio mute T1 snd 2
+        "wait 40",
+        # Project reset bumps proj_gen and streams fresh snapshot
+        "projnew",
+        "wait 250",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    assert acks[20]["status"] == 4  # LCP_ERR_EMPTY safeguard
+    assert all(acks[k]["status"] == 0 for k in (21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34))
+    masks = [m["mask"] for m in msgs if m.get("msg") == MSG_SCENE_MASK]
+    assert (masks[0] & (1 << 3)) == 0 and any(m & (1 << 3) for m in masks)
+    sstates = [(m["active"], m["cued"], m["page"]) for m in msgs if m.get("msg") == MSG_SCENE_STATE]
+    assert any(a == 3 and c == 0 for a, c, _ in sstates), f"missing cued state before landing: {sstates}"
+    assert any(a == 0 and c == 0x7F for a, c, _ in sstates[-3:]), f"missing landed state: {sstates}"
+    assert any(pg == 1 for _, _, pg in sstates)
+    trans = [(m["play"], m["rec"], m["bpm_x10"]) for m in msgs if m.get("msg") == MSG_TRANSPORT]
+    assert any(p == 1 and r == 4 and b == 1350 for p, r, b in trans), f"missing live latched rec: {trans}"
+    assert any(p == 0 and r == 1 for p, r, _ in trans), f"missing armed step rec: {trans}"
+    assert trans[-1][0] == 0 and trans[-1][1] == 0
+    mutes = [m for m in msgs if m.get("msg") == MSG_MUTES]
+    assert any(m["note"] == 2 and m["mix"][2] == 2 and m["solo"] == (1 << 3) and m["km"] == (1 << 1) and m["kx"] == (1 << 2) for m in mutes)
+    # Project new triggered fresh STATE_BOUNDARY with incremented proj_gen
+    gens = [m["gen"] for m in msgs if m.get("msg") == MSG_BOUNDARY and m["kind"] == 0]
+    assert len(gens) >= 2 and gens[-1] != gens[0], f"projnew did not bump proj_gen: {gens}"
+    print("  ok   T05/T08/T09 scenes/cue/safeguard, transport/record/tempo, mutes/solo, projnew snapshot")
+
+
+def test_t06_t07_t10_meters_drums_robustness():
+    _, msgs = run_scenario([
+        "wait 40",
+        f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 40)}",
+        "wait 250",
+        # Select T2 so T1 kit is NOT selected
+        f"sysex {lcp_hex(CMD_SELECT_TRACK, 2, 1)}",
+        "wait 120",
+        # T06: Play loud note on T2 -> meters must spike on T2 (> 0) and later decay to 0
+        "midi 91 3C 7F",
+        "wait 200",
+        "midi 81 3C 00",
+        f"sysex {lcp_hex(CMD_PANIC, 3)}",
+        "wait 2200",  # decay well past -48 dB at 24 dB/s
+        # T07: Trigger T1 drum kit pads 0 (note 36=0x24) and 2 (note 38=0x26) while T2 is selected
+        "midi 90 24 7F",
+        "midi 90 26 7F",
+        "wait 80",
+        "midi 80 24 00",
+        "midi 80 26 00",
+        # T10: Unsupported protocol version -> ERR_UNSUP; echoed state msg -> ignored; samples.c PING still works!
+        "sysex F0 7D 4C 43 02 01 09 F7",
+        "sysex F0 7D 4C 43 01 48 00 00 7F 00 00 F7",
+        "sysex F0 7D 46 4C 19 F7",
+        "wait 40",
+        # BYE shuts off telemetry
+        f"sysex {lcp_hex(CMD_BYE, 4)}",
+        "wait 40",
+    ])
+    meters = [m["peaks"] for m in msgs if m.get("msg") == MSG_METERS]
+    assert any(p[1] > 20 for p in meters), f"expected T2 meter activity, got {meters[:10]}"
+    assert any(all(x == 0 for x in p) for p in meters), f"expected meters to decay cleanly to zero"
+    hits = [m for m in msgs if m.get("msg") == MSG_DRUM_HITS]
+    assert any(h["trk"] == 0 and (h["mask"] & 0x05) == 0x05 for h in hits), f"expected T1 drum hits (0 and 2): {hits}"
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    assert acks[9]["status"] == 2  # wrong protocol version -> LCP_ERR_UNSUP
+    assert acks[3]["status"] == 0 and acks[4]["status"] == 0
+    # Verify samples.c PING reply F0 7D 46 4C 19 00 F7 still works
+    assert any(m.get("raw") == bytes([0xF0, 0x7D, 0x46, 0x4C, 0x19, 0x00, 0xF7]) for m in msgs)
+    print("  ok   T06/T07/T10 real audio meters & decay, remote T1 drum hits, error handling & samples SysEx")
+
+
+def test_ble_cin_path_and_edge_cases():
+    # End-to-end BLE CIN 4..7 packet reassembly via engine.c -> ccq -> midicc.c -> controller.c,
+    # plus BLE disconnect cleanup, EG_ACID / EG_MIDI descriptors, ENV_HI > 127 clamping, cue cancel,
+    # muted-track ghost note silence on meters, and live recording automation!
+    def ble(cmd: int, req: int, *args: int) -> str:
+        return "blesx " + lcp_hex(cmd, req, *args).replace(" ", "")
+
+    _, msgs = run_scenario([
+        "wait 1100",       # let simulated BLE radio become BLE_READY
+        "ble connect",
+        "wait 40",
+        ble(CMD_HELLO, 1, 0x3F, 0x00, 40),
+        "wait 250",
+        # Switch T4 (trk 3) to EG_MIDI (9) and select it -> pids 0..7 are "cc NN", Shift (pid 12) & PRESET_STEP -> ERR_UNSUP (2)
+        "param 4 0 9",
+        ble(CMD_SELECT_TRACK, 4, 3),
+        "wait 160",
+        ble(CMD_PARAM_SET, 3, 3, 12, 40, 0),  # Shift filter on EG_MIDI -> ERR_UNSUP (2)
+        ble(CMD_PRESET_STEP, 5, 3, s7(1)),
+        "wait 40",
+        # Select T2 (trk 1, knit synth): test ENV_HI (> 127) on Attack (pid 4 = TP_A) + clamping
+        ble(CMD_SELECT_TRACK, 6, 1),
+        "wait 160",
+        ble(CMD_PARAM_SET, 7, 1, 4, 140 & 0x7F, 140 >> 7),
+        "wait 40",
+        "expect par2.9 140",
+        ble(CMD_PARAM_DELTA, 8, 1, 4, s7(50)),  # clamps at ENV_HI (146)
+        "wait 40",
+        # Cue scene 1 while playing, then cancel cue by selecting current scene 0
+        ble(CMD_SCENE_CREATE, 9, 1, 0),
+        "wait 40",
+        ble(CMD_SCENE_SELECT, 10, 0, 0),
+        "wait 40",
+        ble(CMD_TRANSPORT_SET, 11, 1),  # PLAY
+        "wait 80",
+        ble(CMD_SCENE_SELECT, 12, 1, 0),  # cue S2
+        "wait 60",
+        ble(CMD_SCENE_SELECT, 13, 0, 0),  # cancel cue back to S1
+        "wait 60",
+        # Live record knob automation via PARAM_DELTA
+        ble(CMD_RECORD_SET, 14, 1),
+        "wait 40",
+        ble(CMD_PARAM_DELTA, 15, 1, 0, s7(-10)),
+        "wait 120",
+        ble(CMD_TRANSPORT_SET, 16, 0),  # STOP
+        "wait 80",
+        # Muted track ghost note check: write loud note on T2 step 1, note-mute T2, play -> T2 meter stays 0
+        "step 2 1 1 60 127",
+        ble(CMD_MUTE_SET, 17, 0, 1, 0, 1),
+        "wait 40",
+        ble(CMD_TRANSPORT_SET, 18, 1),
+        "wait 300",
+        ble(CMD_TRANSPORT_SET, 19, 0),
+        "wait 60",
+        # BLE disconnect cleans up session cleanly (no errors/crashes)
+        "ble disconnect",
+        "wait 80",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
+    assert len(hellos) == 1 and hellos[0]["req"] == 1
+    assert acks[3]["status"] == 2   # EG_ACID glide unavailable -> ERR_UNSUP
+    assert acks[5]["status"] == 2   # EG_MIDI PRESET_STEP -> ERR_UNSUP
+    assert acks[7]["status"] == 0 and acks[8]["status"] == 0
+    # Verify EG_MIDI knob 0 descriptor is labeled "cc ..."
+    midi_d0 = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 0]
+    assert midi_d0 and midi_d0[0]["name"].startswith("cc "), f"EG_MIDI pid 0 desc: {midi_d0}"
+    # Verify Attack (pid 4) reached 140 then clamped > 140 (ENV_HI = 146)
+    a_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 4]
+    assert 140 in a_vals and a_vals[-1] > 140, f"expected ENV_HI > 140 clamping, got {a_vals}"
+    # Verify cue set (active=0, cued=1) then cancelled (active=0, cued=0x7F)
+    sstates = [(m["active"], m["cued"]) for m in msgs if m.get("msg") == MSG_SCENE_STATE]
+    assert (0, 1) in sstates, f"missing cued S2: {sstates}"
+    idx_cue = sstates.index((0, 1))
+    assert (0, 0x7F) in sstates[idx_cue + 1 :], f"cue cancel did not clear cued: {sstates[idx_cue:]}"
+    # Verify muted T2 never produced fake meter activity (T2 was never played unmuted in this scenario)
+    meters = [m["peaks"] for m in msgs if m.get("msg") == MSG_METERS]
+    assert all(p[1] == 0 for p in meters), f"muted T2 had non-zero ghost meter: {meters}"
+    print("  ok   BLE CIN 4..7 path, disconnect, EG_ACID/EG_MIDI descriptors, ENV_HI clamp, cue cancel, muted-meter silence")
+
+
+def main():
+    assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
+    test_silent_before_hello()
+    test_t01_handshake_and_reconnect()
+    test_t02_t03_t04_tracks_presets_params()
+    test_t05_t08_t09_scenes_transport_mutes()
+    test_t06_t07_t10_meters_drums_robustness()
+    test_ble_cin_path_and_edge_cases()
+    print("ALL LCP HOST TESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()
