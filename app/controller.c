@@ -773,9 +773,14 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         break;
     }
     case LCP_CMD_UI_NAV:
-        if (a[0] > 3u) rc = LCP_ERR_FORMAT;
-        else if (a[0] == 0u || a[0] == 3u) button_up(a[0] ? B_HOME : B_SEL);
-        else { int d = a[0] == 1u ? 1 : -1; if (lst.open) list_move(d); else page_turn(d); }
+        if (a[0] > 5u) rc = LCP_ERR_FORMAT;
+        else if (a[0] == 1u || a[0] == 2u) {
+            int d = a[0] == 1u ? 1 : -1;
+            if (lst.open) list_move(d); else page_turn(d);
+        } else {
+            static const uint8_t NAV_BTN[6] = {B_SEL, 0, 0, B_HOME, B_GLO, B_ARP};
+            button_up(NAV_BTN[a[0]]);
+        }
         break;
     case LCP_CMD_PATTERN_CLONE: {
         int t = ctl_trk(a[0]), sp = a[1], dp = a[2];

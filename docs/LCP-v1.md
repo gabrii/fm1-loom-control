@@ -50,7 +50,7 @@ Wire protocol implemented by the LOOM-8 `v0.34` Controller Link firmware (`app/c
 | `0x15` | `DRUM_STEP_TOGGLE` | `req, trk, sound, step_lo, step_hi` | Toggle drum `sound` (`0..10`) on `step` (`0..255`) with native undo + dirty marking; replies with `ACK` + refreshed `DRUM_STEPS`. |
 | `0x16` | `SCENE_CLEAR` | `req, scene` | Undoable native clear/delete of scene `0..31` (`act_clear_scene()`). |
 | `0x17` | `PATTERN_CLEAR` | `req, trk, pat` | Undoable clear of all notes and lock/note lanes in `(trk, pat)`. |
-| `0x18` | `UI_NAV` | `req, op` | Remote FM-1 page navigation (`0`=`B_SEL`, `1`=next view/list item, `2`=prev view/list item, `3`=`B_HOME`). |
+| `0x18` | `UI_NAV` | `req, op` | Remote FM-1 page navigation (`0`=`B_SEL`, `1`=next view/list item, `2`=prev view/list item, `3`=`B_HOME`, `4`=`B_GLO`, `5`=`B_ARP`). |
 | `0x19` | `PATTERN_CLONE` | `req, trk, src, dst[, flags]` | Undoable clone of `src` pattern (`0..7`) into `dst` (`0..7`) on `trk` (`0..7` or `0x7F` = active instrument), copying steps, locks, motion lanes, and loop length (mirroring `act_copy_empty()`). `flags`: bit 0 = switch/cue `dst` via `pattern_pick()` (default `1`), bit 1 = allow overwrite if `dst` is non-empty (default `0`, else `ERR_STATE`). Returns `ERR_EMPTY` if `src` is empty. |
 
 ## Firmware → Controller Replies & Notifications (`0x40..0x7F`)

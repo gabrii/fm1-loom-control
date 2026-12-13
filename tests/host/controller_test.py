@@ -30,6 +30,7 @@ CMD_TEMPO_SET = 0x0F
 CMD_MUTE_SET = 0x10
 CMD_PATTERN_SELECT = 0x11
 CMD_BYE = 0x13
+CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
 
 # Messages
@@ -89,7 +90,7 @@ def decode_lcp(frame: bytes) -> dict | None:
     elif msg == MSG_BOUNDARY:
         out.update(kind=d[0], req=d[1], gen=d[2], slot=d[3], rev=d[4])
     elif msg == MSG_TRACK_SEL:
-        out.update(rev=d[0], ui_trk=d[1], inst_trk=d[2], dsound=d[3])
+        out.update(rev=d[0], ui_trk=d[1], inst_trk=d[2], dsound=d[3], page=d[4] if len(d) > 4 else None)
     elif msg == MSG_TRACK_INFO:
         nlen = d[12]
         out.update(rev=d[0], trk=d[1], ch=d[2], midi_out=d[3], eng=d[4], kslot=d[5],
@@ -610,6 +611,36 @@ def test_pattern_clone():
     print("  ok   LCP_CMD_PATTERN_CLONE (0x19): steps/locks copy, flags=0/1/3, playing cue, overwrite & error guards")
 
 
+def test_ui_nav_global_arp():
+    # P_FX1 = 19, P_PLAYERS = 24, P_WEAVE = 27 (app/pages.c; Players 2/Hold appear once arp is enabled)
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    _, msgs = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1),         # synth track T2
+        "wait 60",
+        sx(CMD_UI_NAV, 3, 5),               # op=5 -> B_ARP (P_PLAYERS=24)
+        "wait 80",
+        sx(CMD_UI_NAV, 4, 1),               # op=1 -> next Arp view (P_WEAVE=27)
+        "wait 80",
+        sx(CMD_UI_NAV, 5, 4),               # op=4 -> B_GLO (P_MIX)
+        "wait 80",
+        sx(CMD_UI_NAV, 6, 1),               # op=1 -> next Global view (P_FX1=19)
+        "wait 80",
+        sx(CMD_UI_NAV, 7, 6),               # op=6 -> invalid -> ERR_FORMAT (5)
+        "wait 40",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    for r in (3, 4, 5, 6):
+        assert acks[r]["status"] == 0, f"UI_NAV req={r} failed: {acks[r]}"
+    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=6: {acks[7]}"
+    pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
+    assert 24 in pages and 27 in pages, f"expected P_PLAYERS(24) & P_WEAVE(27) in {pages}"
+    assert 19 in pages, f"expected Global P_FX1(19) after B_GLO + next view in {pages}"
+    print("  ok   LCP_CMD_UI_NAV (0x18): op=4 (B_GLO), op=5 (B_ARP), view paging & op>=6 ERR_FORMAT")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -620,6 +651,7 @@ def main():
     test_ble_cin_path_and_edge_cases()
     test_usb_unplug_stall_and_ble_failover()
     test_pattern_clone()
+    test_ui_nav_global_arp()
     print("ALL LCP HOST TESTS PASSED")
 
 

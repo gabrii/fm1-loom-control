@@ -738,7 +738,7 @@ void app_splash(void)
     const theme_t *t = &THEMES[THEME_BW];
     res_load();
     lcd_fill(0, 0, 240, 240, t->bg);
-    cv_begin(240, 96, t->bg);
+    cv_begin(240, 44, t->bg);
     {
 #if LOOM_CARD
         const char *nm = "LOOM-8 SD";                /* (the card build's name: LOOM-8 SD) */
@@ -747,13 +747,17 @@ void app_splash(void)
 #endif
         int32_t w = text_w(&FONT_L, nm);
         cv_text((240 - w) / 2, 0, &FONT_L, nm, t->text);
+    }
+    cv_blit(0, 68);
+    cv_begin(240, 60, t->bg);
+    {
         for (int i = 0; i < 8; i++)                  /* the warp: eight threads, each over and under the weft */
             for (int j = 0; j < 12; j++)
-                cv_rect(56 + i * 16, 44 + j * 3, 8, (i + j) & 1 ? 3 : 2, (i + j) & 1 ? t->ink[i] : t->panel2);
-        w = text_w(&FONT_S, "a pocket groovebox");
-        cv_text((240 - w) / 2, 76, &FONT_S, "a pocket groovebox", t->dim);
+                cv_rect(56 + i * 16, j * 3, 8, (i + j) & 1 ? 3 : 2, (i + j) & 1 ? t->ink[i] : t->panel2);
+        int32_t w = text_w(&FONT_B, "C O N T R O L");
+        cv_text((240 - w) / 2, 44, &FONT_B, "C O N T R O L", t->dim);
     }
-    cv_blit(0, 76);
+    cv_blit(0, 112);
 }
 
 #if LOOM_CARD
