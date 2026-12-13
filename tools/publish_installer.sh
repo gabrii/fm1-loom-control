@@ -1,16 +1,19 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Build and push the minimal LOOM-8 Control installer-only GitHub Pages site.
+# Build and push the minimal LOOM-8 Control installer-only GitHub Pages site (standard + SD card).
 #   tools/publish_installer.sh 0.35-rc1 [TARGET_BRANCH]
-# Defaults TARGET_BRANCH to gh-pages. Run ./build.sh --release VERSION first.
+# Defaults TARGET_BRANCH to gh-pages. Run ./build.sh --release VERSION and
+# ./build.sh --card --release VERSION first.
 set -e
 cd "$(dirname "$0")/.."
 V="${1:?usage: tools/publish_installer.sh VERSION [TARGET_BRANCH]}"
 BRANCH="${2:-gh-pages}"
 PY="${PYTHON:-python3}"
 PKG="app/build/loom-$V.fwsc"
+CARD="app/build/loom-card-$V.fwsc"
 [ -f "$PKG" ] || { echo "no $PKG: run ./build.sh --release $V first"; exit 1; }
-"$PY" tools/make_installer_pages.py "$PKG" "$V" build/installer_pages
+[ -f "$CARD" ] || { echo "no $CARD: run ./build.sh --card --release $V first"; exit 1; }
+"$PY" tools/make_installer_pages.py "$PKG" "$V" build/installer_pages "$CARD"
 REMOTE="$(git remote get-url origin)"
 SHA="$(git rev-parse --short HEAD)"
 cd build/installer_pages
