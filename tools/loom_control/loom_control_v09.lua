@@ -34,7 +34,7 @@ local PAD_GREEN = 21
 
 -- LCP v1 wire constants (matches app/controller.h)
 local LCP = {
-  H0 = 0x7D, H1 = 0x4C, H2 = 0x43, VER = 0x01,
+  H0 = 0x7D, H1 = 0x4C, H2 = 0x50, VER = 0x01,
   CAP_STATE = 1, CAP_METERS = 2, CAP_DRUM_HITS = 4,
   CAP_AUTO_SNAP = 8, CAP_PATSONG = 16, CAP_SHIFT_PRM = 32,
   -- Commands (Controller -> Firmware)

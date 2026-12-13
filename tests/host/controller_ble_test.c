@@ -86,7 +86,7 @@ static void run_roundtrip(uint16_t mtu)
         expected[f][0] = 0xF0;
         expected[f][1] = 0x7D;
         expected[f][2] = 0x4C;
-        expected[f][3] = 0x43;
+        expected[f][3] = 0x50;
         for (uint32_t j = 4; j < exp_len[f] - 1; j++)
             expected[f][j] = (uint8_t)((f * 13u + j) & 0x7Fu);
         expected[f][exp_len[f] - 1] = 0xF7;

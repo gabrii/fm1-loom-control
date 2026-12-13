@@ -73,7 +73,9 @@ static struct {
     uint8_t meter_ms, meter_seq, edited;
     uint8_t rx[CTL_RX_MAX], rx_n, rx_on;
     uint8_t snap_stage, snap_req, snap_sec, snap_to;
-    uint32_t usb_sess, meter_send_t;
+    uint8_t hello_pend, hello_req;
+    uint16_t usb_q_last;
+    uint32_t usb_sess, usb_stall_t, meter_send_t;
     uint8_t c_sel[4], c_smask[5], c_scene[5], c_trans[8], c_mute[11], c_pat[26];
     uint32_t c_trk_h[NTRK];
     uint8_t c_pdesc[LCP_NPARAM], c_pval[LCP_NPARAM], c_plive[LCP_NPARAM], c_pflags[LCP_NPARAM];
@@ -82,6 +84,31 @@ static struct {
     uint16_t last_ph;
     uint8_t ext_trk, dw_trk, dw_pg;
 } ctl LOOM_CR;
+
+#define CTL_USB_STALL_MS 600u
+
+static int ctl_usb_dead(uint32_t now)
+{
+    if (!plat_usb_alive() || plat_usb_session() != ctl.usb_sess)
+        return 1;
+    uint32_t q = plat_sysex_queued();
+    if (q == 0u || q < (uint32_t)ctl.usb_q_last) {
+        ctl.usb_stall_t = now;
+        ctl.usb_q_last = (uint16_t)q;
+        return 0;
+    }
+    ctl.usb_q_last = (uint16_t)q;
+    return now - ctl.usb_stall_t >= CTL_USB_STALL_MS;
+}
+
+static void ctl_drop_port(uint32_t port)
+{
+    ctl.ports &= (uint8_t)~port;
+    ctl.hello_pend &= (uint8_t)~port;
+    ctl.snap_to &= (uint8_t)~port;
+    if (port & TO_BLE_HOST)
+        ctl_ble_r = ctl_ble_w;
+}
 
 /* ---- Core framing & tiny shared helpers ---- */
 static uint8_t *ctl_p14(uint8_t *p, uint32_t v)
@@ -151,6 +178,13 @@ static void ctl_emit(uint32_t to, uint8_t msg, const uint8_t *body, uint32_t n, 
             plat_sysex_send(rp.b, k);
 #endif
     }
+}
+
+static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
+{
+    uint8_t rep[12] = {req, LCP_VER, 0u, 34u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+                       NTRK, NSCENE, KIT_NOTE0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
+    ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
 
 static int ctl_diff_emit(uint32_t to, uint8_t msg, const uint8_t *cur, uint8_t *cache, uint32_t n, int force)
@@ -521,22 +555,38 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
     switch (cmd) {
     case LCP_CMD_HELLO: {
         uint32_t caps = na >= 2u ? ctl_u14(a) : (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_AUTO_SNAP);
+        uint32_t now = plat_ms();
+        /* Immediately drop a dead or stalled peer transport so USB <-> BLE failover never starves */
+        if (src == TO_BLE_HOST && (ctl.ports & TO_USB)) {
+            if (ctl_usb_dead(now) || (plat_sysex_queued() > 0u && plat_sysex_room() < 64u))
+                ctl_drop_port(TO_USB);
+        }
+        if (src == TO_USB) {
+            ctl.usb_sess = plat_usb_session();
+            ctl.usb_stall_t = now;
+            ctl.usb_q_last = (uint16_t)plat_sysex_queued();
+            if ((ctl.ports & TO_BLE_HOST) && !plat_ble_connected())
+                ctl_drop_port(TO_BLE_HOST);
+        }
         ctl.ports |= (uint8_t)src;
-        if (src == TO_USB) ctl.usb_sess = plat_usb_session();
         ctl.caps = (uint8_t)(caps & CTL_CAPS_SUP);
         ctl.meter_ms = (na >= 3u && a[2] >= 30u) ? a[2] : 67u;
         memset(ctl.mpeak, 0, sizeof ctl.mpeak);
         memset(ctl.msent, 0, sizeof ctl.msent);
-        uint8_t rep[12] = {req, LCP_VER, 0u, 33u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
-                           NTRK, NSCENE, KIT_NOTE0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
-        ctl_emit(src, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
+        /* Defer HELLO_REPLY if sx_out_q is still draining stale packets after a force-close */
+        if (ctl_tx_room(src, 20u)) {
+            ctl.hello_pend &= (uint8_t)~src;
+            ctl_emit_hello_reply(src, req);
+        } else {
+            ctl.hello_pend |= (uint8_t)src;
+            ctl.hello_req = req;
+        }
         if (caps & LCP_CAP_AUTO_SNAP)
             ctl_snap_start(req, 0x7Fu, src);
         return;
     }
     case LCP_CMD_BYE:
-        ctl.ports &= (uint8_t)~src;
-        if (src == TO_BLE_HOST) ctl_ble_r = ctl_ble_w;
+        ctl_drop_port(src);
         break;
     case LCP_CMD_GET_STATE:
         ctl.ports |= (uint8_t)src;
@@ -830,16 +880,39 @@ static void ctl_midi_pkt(uint32_t pkt)
 __attribute__((noinline)) static void ctl_frame(void)
 {
     if (!ctl.ports) return;
-    if ((ctl.ports & TO_BLE_HOST) && !plat_ble_connected()) { ctl.ports &= (uint8_t)~TO_BLE_HOST; ctl_ble_r = ctl_ble_w; }
-    if ((ctl.ports & TO_USB) && plat_usb_session() != ctl.usb_sess) ctl.ports &= (uint8_t)~TO_USB;
+    uint32_t now = plat_ms();
+    if ((ctl.ports & TO_BLE_HOST) && !plat_ble_connected())
+        ctl_drop_port(TO_BLE_HOST);
+    if ((ctl.ports & TO_USB) && ctl_usb_dead(now))
+        ctl_drop_port(TO_USB);
     if (!ctl.ports) {
         ctl.snap_stage = SNAP_IDLE;
+        ctl.hello_pend = 0;
         ctl.dw_trk = 0;
         ctl.last_ph = 0xFFFFu;
         memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
         return;
     }
-    uint32_t to = ctl.ports, now = plat_ms();
+    uint32_t to = ctl.ports;
+
+    /* Flush any deferred HELLO_REPLY before streaming snapshot or live deltas */
+    if (ctl.hello_pend) {
+        uint32_t hp = ctl.hello_pend & to;
+        if (!hp) {
+            ctl.hello_pend = 0;
+        } else {
+            if ((hp & TO_USB) && ctl_tx_room(TO_USB, 20u)) {
+                ctl_emit_hello_reply(TO_USB, ctl.hello_req);
+                ctl.hello_pend &= (uint8_t)~TO_USB;
+            }
+            if ((hp & TO_BLE_HOST) && ctl_tx_room(TO_BLE_HOST, 20u)) {
+                ctl_emit_hello_reply(TO_BLE_HOST, ctl.hello_req);
+                ctl.hello_pend &= (uint8_t)~TO_BLE_HOST;
+            }
+            if (ctl.hello_pend & to)
+                return;
+        }
+    }
 
     if (ctl.proj_gen != ctl.seen_gen) { ctl.seen_gen = ctl.proj_gen; ctl_snap_start(0u, 0x7Fu, to); }
 

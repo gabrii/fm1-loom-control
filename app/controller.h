@@ -2,19 +2,21 @@
 /* LOOM Control Protocol (LCP v1) — bidirectional SysEx controller link over BLE MIDI and USB MIDI.
  *
  * Wire framing (strictly 7-bit payload bytes, no channel or CC collisions):
- *   F0 7D 4C 43 <ver=01> <msg> [<payload...>] F7
+ *   F0 7D 4C 50 <ver=01> <msg> [<payload...>] F7
  *
+ *   4C 50 ("LP") avoids colliding with fm1-base's USB remote_frame() ("LC" = 7D 4C 43) and
+ *   LOOM-8's sample/perf SysEx ("FL" = 7D 46 4C).
  *   0x01..0x3F  Controller -> FM-1 commands
  *   0x40..0x7F  FM-1 -> Controller replies & state notifications
  *
- * Completely silent until a controller sends HELLO. Keeps normal MIDI, sample SysEx (7D 46 4C)
- * and project storage (PROJ_FORMAT 38) unchanged. */
+ * Completely silent until a controller sends HELLO. Keeps normal MIDI, sample SysEx (7D 46 4C),
+ * fm1-base remote/debug SysEx (7D 4C 43/47/48/53/57), and project storage (PROJ_FORMAT 38) unchanged. */
 #pragma once
 #include <stdint.h>
 
 #define LCP_HDR0 0x7Du
 #define LCP_HDR1 0x4Cu  /* 'L' */
-#define LCP_HDR2 0x43u  /* 'C' */
+#define LCP_HDR2 0x50u  /* 'P' ("LP" — unified across USB MIDI and BLE MIDI) */
 #define LCP_VER  0x01u
 
 /* Capability / subscription bits (14-bit, sent in HELLO and HELLO_REPLY) */

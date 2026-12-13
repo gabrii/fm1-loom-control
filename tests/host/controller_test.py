@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HOST = ROOT / "app/build/host/loom_host"
 
-HDR = bytes([0x7D, 0x4C, 0x43, 0x01])
+HDR = bytes([0x7D, 0x4C, 0x50, 0x01])
 
 # Commands
 CMD_HELLO = 0x01
@@ -54,7 +54,7 @@ def s7(v: int) -> int:
 
 
 def lcp_hex(cmd: int, req: int, *args: int) -> str:
-    b = [0xF0, 0x7D, 0x4C, 0x43, 0x01, cmd, req, *args, 0xF7]
+    b = [0xF0, 0x7D, 0x4C, 0x50, 0x01, cmd, req, *args, 0xF7]
     return " ".join(f"{x:02X}" for x in b)
 
 
@@ -181,7 +181,7 @@ def test_t01_handshake_and_reconnect():
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
     h = hellos[0]
-    assert h["ver"] == 1 and h["fw"] == (0, 33) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    assert h["ver"] == 1 and h["fw"] == (0, 34) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
     bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
     assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
     trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
@@ -364,8 +364,9 @@ def test_t06_t07_t10_meters_drums_robustness():
         "midi 80 24 00",
         "midi 80 26 00",
         # T10: Unsupported protocol version -> ERR_UNSUP; echoed state msg -> ignored; samples.c PING still works!
-        "sysex F0 7D 4C 43 02 01 09 F7",
-        "sysex F0 7D 4C 43 01 48 00 00 7F 00 00 F7",
+        "sysex F0 7D 4C 50 02 01 09 F7",
+        "sysex F0 7D 4C 50 01 48 00 00 7F 00 00 F7",
+        "sysex F0 7D 4C 43 01 01 01 7F 00 50 F7",
         "sysex F0 7D 46 4C 19 F7",
         "wait 40",
         # BYE shuts off telemetry
@@ -466,6 +467,81 @@ def test_ble_cin_path_and_edge_cases():
     print("  ok   BLE CIN 4..7 path, disconnect, EG_ACID/EG_MIDI descriptors, ENV_HI clamp, cue cancel, muted-meter silence")
 
 
+def test_usb_unplug_stall_and_ble_failover():
+    """Verify USB unplug cleanup, 600ms deaf-host stall drop, BLE failover without starvation, and deferred HELLO_REPLY."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    ble = lambda cmd, req, *a: "blesx " + lcp_hex(cmd, req, *a).replace(" ", "")
+
+    # 1. USB HELLO -> abrupt usb unplug -> usb plug -> silent (TO_USB was dropped on unplug), then fresh HELLO works
+    _, msgs1 = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        "usb unplug",
+        "wait 60",
+        "usb plug",
+        "wait 60",
+        "tap PLAY",   # would emit TRANSPORT_STATE if TO_USB were still attached
+        "wait 100",
+        "tap PLAY",
+        "wait 60",
+        sx(CMD_HELLO, 2, 0x3F, 0x00, 50),
+        "wait 200",
+    ])
+    h1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 1]
+    h2 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 2]
+    assert h1 and h2 and h1[0] < h2[0], f"missing unplug/replug HELLO_REPLY: {h1} {h2}"
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 34) for m in msgs1)
+    # Between end of snapshot 1 and HELLO 2, tap PLAY must NOT have produced any TRANSPORT_STATE (TO_USB dropped!)
+    e1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 1][0]
+    between = [m for m in msgs1[e1 + 1 : h2[0]] if m.get("msg") == MSG_TRANSPORT]
+    assert not between, f"TO_USB was not dropped on usb unplug: {between}"
+
+    # 2. USB deaf-host stall (cable stays plugged, host stops reading) -> wait >600ms -> TO_USB auto-dropped ->
+    #    BLE HELLO + SELECT_TRACK succeed without starvation while USB remains stalled!
+    _, msgs2 = run_scenario([
+        "wait 1100",
+        sx(CMD_HELLO, 5, 0x3F, 0x00, 50),
+        "wait 200",
+        "usb stall",
+        sx(CMD_TEMPO_SET, 6, 1250 & 0x7F, 1250 >> 7),  # queues 1 small frame into sx_out_q while stalled
+        "wait 700",                                    # > 600ms CTL_USB_STALL_MS -> TO_USB auto-dropped
+        "ble connect",
+        "wait 20",
+        ble(CMD_HELLO, 7, 0x01, 0x00, 50),
+        "wait 80",
+        ble(CMD_SELECT_TRACK, 8, 5),
+        "wait 80",
+        "ble disconnect",
+        "usb read",
+        "wait 40",
+    ])
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["req"] == 7 for m in msgs2), "BLE HELLO starved after USB stall"
+    assert any(m.get("msg") == MSG_TRACK_SEL and m["inst_trk"] == 5 for m in msgs2), "BLE delta starved after USB stall"
+
+    # 3. Fill sx_out_q completely while stalled -> fresh USB HELLO(req=10) defers HELLO_REPLY ->
+    #    usb read drains sx_out_q -> HELLO_REPLY(req=10) arrives cleanly BEFORE STATE_BOUNDARY(BEGIN, req=10)
+    _, msgs3 = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 9, 0x3F, 0x00, 50),
+        "wait 200",
+        "usb stall",
+        sx(CMD_GET_STATE, 11, 0x7F),
+        "wait 100",
+        sx(CMD_HELLO, 10, 0x3F, 0x00, 50),
+        "wait 40",
+        "usb read",
+        "wait 300",
+    ])
+    h10 = [i for i, m in enumerate(msgs3) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 10]
+    b10 = [i for i, m in enumerate(msgs3) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 0 and m["req"] == 10]
+    e10 = [i for i, m in enumerate(msgs3) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 10]
+    assert h10 and b10 and e10 and h10[0] < b10[0] < e10[0], (
+        f"deferred HELLO_REPLY ordering failed: h10={h10} b10={b10} e10={e10}"
+    )
+    print("  ok   USB unplug cleanup, 600ms deaf-host stall drop + BLE failover, deferred HELLO_REPLY")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -474,6 +550,7 @@ def main():
     test_t05_t08_t09_scenes_transport_mutes()
     test_t06_t07_t10_meters_drums_robustness()
     test_ble_cin_path_and_edge_cases()
+    test_usb_unplug_stall_and_ble_failover()
     print("ALL LCP HOST TESTS PASSED")
 
 

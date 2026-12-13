@@ -1,17 +1,17 @@
 # LOOM Control Protocol (LCP v1)
 
-Wire protocol implemented by the LOOM-8 `v0.30` Controller Link firmware (`app/controller.h`, `app/controller.c`).
+Wire protocol implemented by the LOOM-8 `v0.34` Controller Link firmware (`app/controller.h`, `app/controller.c`).
 
 ## Transport & Framing
 
-- **SysEx framing:** `F0 7D 4C 43 01 <msg> [<payload...>] F7`
+- **SysEx framing:** `F0 7D 4C 50 01 <msg> [<payload...>] F7`
   - `7D` = non-commercial/educational manufacturer ID
-  - `4C 43` = `"LC"` (distinct from LOOM-8 sample/preset SysEx `7D 46 4C`)
+  - `4C 50` = `"LP"` (unified across both **USB Cable MIDI** and **Bluetooth LE MIDI**; avoids colliding with `fm1-base`'s USB `remote_frame()` `"LC"` `7D 4C 43` and LOOM-8 sample/perf SysEx `"FL"` `7D 46 4C`)
   - `01` = protocol version 1
   - Every payload byte is strictly 7-bit (`0x00..0x7F`). Multi-byte unsigned integers are 14-bit little-endian (`lo = v & 0x7F`, `hi = (v >> 7) & 0x7F`); signed 7-bit deltas use 2's complement (`0x01..0x3F` = `+1..+63`, `0x40..0x7F` = `-64..-1`).
   - Length-prefixed ASCII strings: `<len> <c0> ... <c_{len-1}>` (7-bit printable ASCII).
 - **Transports:** Identical framing over **Bluetooth LE MIDI** (RX via `ble_midi_dec` -> `CIN 4..7` -> `ctl_midi_pkt`, TX via `plat_ble_stream` lock-free ring prioritizing musical MIDI between frames) and **USB MIDI** (RX via `app_sysex`, TX via `plat_sysex_send`).
-- **Opt-in activation:** Completely silent (zero unsolicited SysEx, zero meter traffic) until a controller sends `HELLO`. Automatically deactivates on `BYE`, BLE disconnect, or USB bus reset. Ordinary MIDI and project storage (`PROJ_FORMAT 38`) are unchanged.
+- **Opt-in activation & USB robustness:** Completely silent (zero unsolicited SysEx, zero meter traffic) until a controller sends `HELLO`. Automatically deactivates on `BYE`, BLE disconnect, USB cable pull / bus suspend (`!plat_usb_alive()`), USB bus reset (`plat_usb_session()`), or after **600 ms** if the USB host stops draining `sx_out_q` (`plat_sysex_queued() > 0` stalled). Sending `HELLO` on BLE immediately drops a dead/backpressured `TO_USB` port so failover never starves BLE; sending `HELLO` on USB while `sx_out_q` is still full defers `HELLO_REPLY` until room opens so it is never dropped and always precedes `STATE_BOUNDARY(BEGIN)`. Ordinary MIDI and project storage (`PROJ_FORMAT 38`) are unchanged.
 
 ## Capabilities (`caps`, 14-bit mask)
 
