@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">LOOM-8 Control</string>
+    <string name="bridge_notification_channel_name">LOOM-8 MIDI Bridge</string>
+    <string name="bridge_notification_channel_desc">Keeps FM-1 Bluetooth MIDI and APC Key 25 MK2 USB MIDI active in the background</string>
+    <string name="bridge_notification_title">LOOM-8 Control</string>
+</resources>

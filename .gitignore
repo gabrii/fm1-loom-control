@@ -2,6 +2,15 @@ build/
 .DS_Store
 __pycache__/
 *.o
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
 /.claude/skills/felucca-to-mpl/PORTING.md
 /.claude/skills/felucca-to-mpl/RULES.md
 /.claude/skills/felucca-to-mpl/SKILL.md
