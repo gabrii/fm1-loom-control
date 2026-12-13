@@ -2536,6 +2536,23 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         host_fails++;
         return 1;
     }
+    if (!strcmp(cmd, "blesx")) {                    /* blesx HEX (no spaces): BLE-MIDI SysEx as CIN 4..7 packets into PORT_BLE */
+        uint8_t raw[64];
+        uint32_t n = 0, i = 0;
+        for (const char *q = a; q[0] && q[1] && n < sizeof raw; q += 2) {
+            unsigned v = 0;
+            if (sscanf(q, "%2x", &v) != 1) break;
+            raw[n++] = (uint8_t)v;
+        }
+        while (i < n) {
+            uint32_t rem = n - i, cin = rem > 3u ? 4u : 4u + rem;
+            uint32_t b0 = raw[i], b1 = rem > 1u ? raw[i + 1u] : 0u, b2 = rem > 2u ? raw[i + 2u] : 0u;
+            i += rem > 3u ? 3u : rem;
+            min_q[mi_w % MQ] = cin | b0 << 8 | b1 << 16 | b2 << 24;
+            min_port[mi_w++ % MQ] = PORT_BLE;
+        }
+        return 1;
+    }
     if (!strcmp(cmd, "passkey")) {                  /* passkey N: a pairing waits for code N to be typed (-1 none) */
         sim_passkey = atoi(a);
         run_ms(1);

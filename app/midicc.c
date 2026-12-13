@@ -169,12 +169,13 @@ enum { MD_SREC = 1, MD_CHORD = 2, MD_MEM = 4 };   /* what counted the note down 
 static uint8_t md[128];
 static void key_midi(int ch, int note, int on, int vel)
 {
-    int trk = sel_trk(), t = engine_ch_tracks(ch) >> trk & 1 ? trk : -1;
+    int trk = sel_trk(), t = engine_ch_tracks(ch) >> trk & 1 ? trk : -1, raw = note;
     int srec = ui.rec_armed && !playing(), cmode = ui.chordmode && ui.page == P_STEPS && !is_drum(trk);
     uint8_t *m = &md[note & 127];
     if (is_drum(trk))                              /* a kit: sound i on note 36 + i (C1 up), the key i + 1 */
         note = note - KIT_NOTE0 + 1;
     if (!on) {                                     /* a release: let go from whatever counted it */
+        ctl_ext_note(trk, raw, 0);
         if ((*m & MD_SREC) && srec)
             step_rec_key_up();
         if ((*m & MD_CHORD) && cmode && !ui.chord_pool)
@@ -186,6 +187,7 @@ static void key_midi(int ch, int note, int on, int vel)
     }
     if (t < 0 || t != trk || !is_seqt(trk) || (is_drum(trk) && (note < 1 || note > NDRUM)))
         return;
+    ctl_ext_note(trk, raw, 1);
     if (cmode) {                                   /* (as the keys: chord mode writes, the memory stays) */
         if (*m & MD_CHORD)
             return;
@@ -236,8 +238,13 @@ static void cc_page_knob(int k, int v)
 }
 static void cc_in(uint32_t pkt)
 {
+    uint8_t cin = (uint8_t)(pkt & 0x0Fu);
     int st = (int)(pkt >> 8 & 0xFFu), ch = st & 15, ty = st & 0xF0, d1 = (int)(pkt >> 16 & 0x7Fu),
         v = (int)(pkt >> 24 & 0x7Fu);
+    if (cin == 4u || cin == 6u || cin == 7u || (cin == 5u && st == 0xF7)) {
+        ctl_midi_pkt(pkt);
+        return;
+    }
     int m = engine_ch_tracks(ch);              /* (0: FX I's, FX II's or the master's) */
     if (ty == 0xC0) {                         /* Program Change: on the master's channel, the scene */
         if (!m && ch == CH_MASTER)

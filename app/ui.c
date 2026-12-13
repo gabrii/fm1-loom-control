@@ -4897,20 +4897,19 @@ static void kit_apply(int trk, const uint8_t *img, int dev)
     engine_set_all(trk);
     mark_dirty();
 }
-static void act_kit(int k)
+static int act_kit_trk(int trk, int k)
 {
     uint8_t img[KIT_LEN];
     char t[24];
-    int trk = sel_trk();
-    if (!is_drum(trk))
-        return;
     int dev = 0;
+    if (!is_drum(trk))
+        return 1;
     if (k < NFKITS)
         kit_factory(k, img);
     else if ((dev = kit_load(k - NFKITS, img)) < 0) {
         kit_label(k, t);
         say_no("NO KIT", t);
-        return;
+        return 2;
     }
     kit_apply(trk, img, dev);
 #if LOOM_CARD
@@ -4919,9 +4918,12 @@ static void act_kit(int k)
         engine_set_all(trk);
     }
 #endif
+    ui.pick_kit = (uint8_t)k;
     kit_label(k, t);
     say("KIT", t);
+    return 0;
 }
+static void act_kit(int k) { (void)act_kit_trk(sel_trk(), k); }
 static void do_save_kit(void)
 {
     uint8_t img[KIT_LEN];
@@ -5887,7 +5889,7 @@ static void leds(void)
                     k |= 1u << WHITE_K[i];
             }
             if (is_drum(trk))
-                k |= 1u << BLACK_K[ui.dsound % 11];
+                k |= (1u << BLACK_K[ui.dsound % 11]) | ctl_ext_keys_mask(trk);
             k |= ui.keys;
         } else if (ui.page == P_MOD) {           /* the MOD page: the steps the lane picked has a value on, the playhead */
             const int l = mod_lane_now(), pt = mod_pat_now(), len = md_len(&pats.mod[pt]);
@@ -5950,7 +5952,18 @@ static void leds(void)
             }
             k |= ui.keys;                         /* (white keys: play, same as every other page) */
         } else {
-            k |= ui.keys;
+            uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
+            k |= held_k;
+            if (held_k && trk < NTRK && !is_drum(trk)) {
+                for (i = 0; i < 27; i++) {
+                    if (!(held_k >> i & 1u))
+                        continue;
+                    int tgt = seq_brain_note(&seq, trk, key_note((int)i));
+                    for (uint32_t j = 0; j < 27; j++)
+                        if (seq_brain_note(&seq, trk, key_note((int)j)) == tgt)
+                            k |= 1u << j;
+                }
+            }
             if (trk == AUX_BRAIN) {               /* the conductor: the key its degree stands for (pressing it sets
                                                   * this degree), the same note in other octaves at the mid level */
                 int r = seq_brain_root(&seq);
@@ -6773,6 +6786,7 @@ void ui_init(void)
     theme = THEME_OF_PROJ();
 #endif
     lcd_fill(0, 0, 240, 240, K_BG);
+    ctl_init();
 }
 
 /* autosave: a change is saved AUTOSAVE_MS after the last touch, when stopped and silent (a flash write cuts the
@@ -6875,6 +6889,7 @@ void ui_frame(void)
     leds();
     speak();
     ann_tick(plat_ms());
+    ctl_frame();
     ui.frame++;
 }
 
