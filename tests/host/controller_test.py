@@ -30,6 +30,7 @@ CMD_TEMPO_SET = 0x0F
 CMD_MUTE_SET = 0x10
 CMD_PATTERN_SELECT = 0x11
 CMD_BYE = 0x13
+CMD_PATTERN_CLONE = 0x19
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -130,7 +131,11 @@ def decode_lcp(frame: bytes) -> dict | None:
     elif msg == MSG_DRUM_HITS:
         out.update(trk=d[0], mask=d[1] | (d[2] << 7))
     elif msg == MSG_PATTERNS:
-        out.update(rev=d[0], pats=list(d[1:9]), cued=list(d[9:17]))
+        u = 0
+        if len(d) >= 27:
+            for i in range(10):
+                u |= d[17 + i] << (7 * i)
+        out.update(rev=d[0], pats=list(d[1:9]), cued=list(d[9:17]), used=u)
     elif msg == MSG_SONG:
         out.update(rev=d[0], len=d[1], loop=d[2], song_on=d[3], pos=d[4], rep=d[5], scene=d[6])
     return out
@@ -542,6 +547,69 @@ def test_usb_unplug_stall_and_ble_failover():
     print("  ok   USB unplug cleanup, 600ms deaf-host stall drop + BLE failover, deferred HELLO_REPLY")
 
 
+def test_pattern_clone():
+    """Verify LCP_CMD_PATTERN_CLONE (0x19): clone steps+locks+length, switch/cue flags, overwrite guard, errors."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    _, msgs = run_scenario([
+        "wait 100",
+        "step 2 1 1 60 110",
+        "step 2 1 5 64 100",
+        "lock 2 1 1 cut 42",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        # 1. Clone T2 P1 (idx 0) -> P3 (idx 2) with flags=1 (switch to P3)
+        sx(CMD_PATTERN_CLONE, 2, 1, 0, 2, 1),
+        "wait 80",
+        # 2. Refuses overwrite of non-empty P3 with flags=1 -> ERR_STATE (3)
+        sx(CMD_PATTERN_CLONE, 3, 1, 0, 2, 1),
+        "wait 40",
+        # 3. Clone from empty P5 (idx 4) -> P6 (idx 5) -> ERR_EMPTY (4)
+        sx(CMD_PATTERN_CLONE, 4, 1, 4, 5, 1),
+        "wait 40",
+        # 4. Invalid range: src == dst -> ERR_RANGE (1)
+        sx(CMD_PATTERN_CLONE, 5, 1, 0, 0, 1),
+        "wait 40",
+        # 5. Format error: only 2 args -> ERR_FORMAT (5)
+        sx(CMD_PATTERN_CLONE, 6, 1, 0),
+        "wait 40",
+        # 6. Clone via active track (0x7F) with flags=0 (no switch): select T2, clone P3 -> P4 (idx 3) without switching
+        sx(CMD_SELECT_TRACK, 7, 1),
+        "wait 40",
+        sx(CMD_PATTERN_CLONE, 8, 0x7F, 2, 3, 0),
+        "wait 80",
+        # 7. Overwrite non-empty P4 with flags=3 (allow overwrite + switch to P4) -> OK
+        sx(CMD_PATTERN_CLONE, 9, 1, 0, 3, 3),
+        "wait 80",
+        # 8. While playing, clone P1 -> P5 (idx 4) with default flags (omitted = 1) -> cues P5
+        sx(CMD_TRANSPORT_SET, 10, 1),
+        "wait 60",
+        sx(CMD_PATTERN_CLONE, 11, 1, 0, 4),
+        "wait 80",
+        sx(CMD_TRANSPORT_SET, 12, 0),
+        "wait 40",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    assert acks[2]["status"] == 0, f"clone P1->P3 failed: {acks[2]}"
+    assert acks[3]["status"] == 3, f"expected ERR_STATE on overwrite: {acks[3]}"
+    assert acks[4]["status"] == 4, f"expected ERR_EMPTY on empty src: {acks[4]}"
+    assert acks[5]["status"] == 1, f"expected ERR_RANGE on src==dst: {acks[5]}"
+    assert acks[6]["status"] == 5, f"expected ERR_FORMAT on short args: {acks[6]}"
+    assert acks[8]["status"] == 0, f"clone active trk flags=0 failed: {acks[8]}"
+    assert acks[9]["status"] == 0, f"clone overwrite flags=3 failed: {acks[9]}"
+    assert acks[11]["status"] == 0, f"clone while playing failed: {acks[11]}"
+
+    pats = [m for m in msgs if m.get("msg") == MSG_PATTERNS]
+    # After clone P1->P3 (flags=1), T2 (idx 1) has P1 and P3 used and active pat == 2
+    assert any(p["pats"][1] == 2 and (p["used"] >> (1 * 8 + 2)) & 1 for p in pats), f"P3 not active/used: {pats}"
+    # After clone P3->P4 (flags=0), P4 is used while active pat stays 2
+    assert any(p["pats"][1] == 2 and (p["used"] >> (1 * 8 + 3)) & 1 for p in pats), f"P4 not cloned without switch: {pats}"
+    # After overwrite flags=3, active pat == 3
+    assert any(p["pats"][1] == 3 for p in pats), f"P4 not switched on flags=3: {pats}"
+    # While playing, clone P1->P5 cues P5 (cued[1] == 4) and marks P5 used
+    assert any(p["cued"][1] == 4 and (p["used"] >> (1 * 8 + 4)) & 1 for p in pats), f"P5 not cued while playing: {pats}"
+    print("  ok   LCP_CMD_PATTERN_CLONE (0x19): steps/locks copy, flags=0/1/3, playing cue, overwrite & error guards")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -551,6 +619,7 @@ def main():
     test_t06_t07_t10_meters_drums_robustness()
     test_ble_cin_path_and_edge_cases()
     test_usb_unplug_stall_and_ble_failover()
+    test_pattern_clone()
     print("ALL LCP HOST TESTS PASSED")
 
 

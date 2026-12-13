@@ -54,7 +54,8 @@ enum {
     LCP_CMD_DRUM_STEP_TOGGLE = 0x15,  /* req, trk (0..7), sound (0..10), step_lo, step_hi */
     LCP_CMD_SCENE_CLEAR      = 0x16,  /* req, scene (0..31) */
     LCP_CMD_PATTERN_CLEAR    = 0x17,  /* req, trk (0..7 or 0x7F), pat (0..7) */
-    LCP_CMD_UI_NAV           = 0x18   /* req, op (0=B_SEL, 1=view_next, 2=view_prev, 3=B_HOME) */
+    LCP_CMD_UI_NAV           = 0x18,  /* req, op (0=B_SEL, 1=view_next, 2=view_prev, 3=B_HOME) */
+    LCP_CMD_PATTERN_CLONE    = 0x19   /* req, trk (0..7 or 0x7F), src_pat (0..7), dst_pat (0..7)[, flags] */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */

@@ -536,8 +536,8 @@ static void ctl_rec_start_play(void)
 static int ctl_want_bit(uint32_t cur, uint8_t v) { return v == 2u ? !cur : (v != 0u); }
 
 /* Minimum argument count per command (0xFF = unsupported) */
-static const uint8_t CTL_MIN_NA[0x19] = {
-    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1
+static const uint8_t CTL_MIN_NA[0x1A] = {
+    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3
 };
 
 __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint32_t src)
@@ -777,6 +777,38 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         else if (a[0] == 0u || a[0] == 3u) button_up(a[0] ? B_HOME : B_SEL);
         else { int d = a[0] == 1u ? 1 : -1; if (lst.open) list_move(d); else page_turn(d); }
         break;
+    case LCP_CMD_PATTERN_CLONE: {
+        int t = ctl_trk(a[0]), sp = a[1], dp = a[2];
+        uint8_t fl = na >= 4u ? a[3] : 1u;
+        if (t < 0 || sp >= NPATT || dp >= NPATT || sp == dp) { rc = LCP_ERR_RANGE; break; }
+        if (!ctl_pat_used(t, sp)) { rc = LCP_ERR_EMPTY; break; }
+        if (!(fl & 2u) && ctl_pat_used(t, dp)) { rc = LCP_ERR_STATE; break; }
+        undo_arr();
+        if (pat_copy(&pats, &pats.pat[t][dp], &pats.pat[t][sp])) {
+            pat_no_room = 1;
+            rc = LCP_ERR_STATE;
+            break;
+        }
+        for (int k = 0; k < NLANE; k++)
+            if (pats.lane[k].used && pats.lane[k].trk == t && pats.lane[k].pat == dp)
+                lane_clear(pats.lane, k);
+        for (int k = 0; k < NLANE; k++)
+            if (pats.lane[k].used && pats.lane[k].trk == t && pats.lane[k].pat == sp) {
+                int d = lane_alloc(pats.lane, t, dp, pats.lane[k].param,
+                                   lane_page(&pats.lane[k]) * PAGE_STEPS);
+                if (d >= 0)
+                    memcpy(pats.lane[d].val, pats.lane[k].val, PAGE_STEPS);
+            }
+        mark_dirty();
+        if (fl & 1u) {
+            pattern_pick(t, dp);
+            if (t == inst_trk() && !lst.open && !ui.ask && ui.page != P_ARRANGE && !steps_page(ui.page)) {
+                ui.page = P_STEPS;
+                ui.touched = -1;
+            }
+        }
+        break;
+    }
     }
 ack:
     ctl_send_ack(src, req, cmd, rc);
