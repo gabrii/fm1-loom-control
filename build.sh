@@ -9,10 +9,12 @@
 set -e
 case $0 in */*) cd -- "${0%/*}";; esac      # (the repository: this script's folder, wherever it is called from)
 : "${JIELI_TOOLCHAIN:=$HOME/.jieli/toolchain}" "${AC79_SDK:=$HOME/fw-AC79_AIoT_SDK}"
-# ld.lld (the open toolchain, fm1.toml): strings that end another share its bytes (-O2), and functions of the same code
-# are kept once (--icf=safe: never one whose address is taken, -faddrsig's tables). 3.7 KB of flash (2026-12-04)
+# ld.lld (the open toolchain, fm1.toml): strings that end another share its bytes (-O2), functions of the same code
+# are kept once (--icf=safe: never one whose address is taken, -faddrsig's tables), and LLVM's machine outliner runs on
+# unity.c alone (-Oz UI/platform code; leaves -O2 DSP units and the OTA loader untouched)
 : "${FM1B_OPEN_LDFLAGS=-O2 --icf=safe}" "${FM1B_OPEN_CFLAGS=-faddrsig}"
-export JIELI_TOOLCHAIN AC79_SDK FM1B_OPEN_LDFLAGS FM1B_OPEN_CFLAGS
+: "${FM1B_OPEN_UNITY_CFLAGS=-mllvm -enable-machine-outliner}"
+export JIELI_TOOLCHAIN AC79_SDK FM1B_OPEN_LDFLAGS FM1B_OPEN_CFLAGS FM1B_OPEN_UNITY_CFLAGS
 PY="${PYTHON:-python3}"
 # a release leaves the diagnostics out (app/diag.h LOOM_DIAG; tools/gen_build.py), DEVTEST keeps them
 LOOM_RELEASE=0; prev=

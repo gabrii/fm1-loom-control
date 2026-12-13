@@ -351,18 +351,23 @@ def main(src, dst, unit=None):
     # each picked definition gets its own attribute group: the old one plus minsize
     groups = dict(re.findall(r"^attributes #(\d+) = \{ (.*) \}$", ir, re.M))
     nxt = max(map(int, groups)) + 1 if groups else 0
-    made = {}
+    made, noout = {}, {}
 
     def mark(m):
         nonlocal nxt
         n = IR_DEF.match(m.group(0)).group(1)
-        if n not in pick:
-            return m.group(0)
         g = m.group(1)
-        if g not in made:
-            made[g] = nxt
-            nxt += 1
-        return m.group(0)[:m.start(1) - m.start(0)] + str(made[g]) + m.group(0)[m.end(1) - m.start(0):]
+        if n in pick:
+            if g not in made:
+                made[g] = nxt
+                nxt += 1
+            return m.group(0)[:m.start(1) - m.start(0)] + str(made[g]) + m.group(0)[m.end(1) - m.start(0):]
+        if not unit:
+            if g not in noout:
+                noout[g] = nxt
+                nxt += 1
+            return m.group(0)[:m.start(1) - m.start(0)] + str(noout[g]) + m.group(0)[m.end(1) - m.start(0):]
+        return m.group(0)
     ir = re.sub(r"^define [^\n]* #(\d+) [^\n]*\{$", mark, ir, flags=re.M)
     if unit in RAM_SETS:
         ir = ram_place(ir, RAM_SETS[unit][0], RAM_SETS[unit][1], groups, made)
@@ -378,6 +383,11 @@ def main(src, dst, unit=None):
         if unit and "noinline" not in a.split():
             a = "noinline " + a           # (inlined, a cold function would take its hot caller's code with it)
         ir += f"\nattributes #{new} = {{ minsize {a} }}\n"
+    for g, new in noout.items():
+        a = groups[g]
+        if "nooutline" not in a.split():
+            a = "nooutline " + a
+        ir += f"\nattributes #{new} = {{ {a} }}\n"
     Path(dst).write_text(ir)
     if unit:
         print(f"size: {unit}: {len(pick)} functions built for size")
