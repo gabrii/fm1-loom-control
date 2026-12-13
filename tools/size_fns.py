@@ -53,16 +53,21 @@ COLD = {
     "dsp/fx.c": ["fx_derive", "eq_coefs", "fx_filter", "master_set", "master_init", "comp_coefs",
                  "fx_set", "fx_init", "fx_delay_halves", "slot_set", "master_room", "biq_shelf",
                  "fx_clear", "master_clear", "coef_ms", "master_pump_ms", "fx_pick_slot",
-                 "master_memory", "fx_lags", "master_filter_hz", "master_filter_db"],
+                 "master_memory", "fx_lags", "master_filter_hz", "master_filter_db",
+                 "mf_plan", "mf_coefs", "biq_peak", "fx_need", "master_filters_block"],
     "dsp/sample.c": ["smp_user_scan", "fact_init", "smp_bank_crc", "smp_name",
                      "smp_entry", "smp_user_bytes", "smp_user_attach", "cuts_ok",
-                     "cuts_edit"],   # (the samples page's, the boot's)
+                     "cuts_edit", "smp_from", "cuts_valid", "smp_get", "smp_cut_at",
+                     "smp_check", "smp_wt", "smp_reg_of", "smp_crc32"],   # (the samples page's, the boot's)
     "dsp/digisophie.c": ["ds_voice_init"],
-    "../base/lib/cards/cstream.c": ["cs_stop"],   # (the card build's, fm1-base's card samples: a note's end)
-    "../base/lib/cards/dd4enc.c": [],   # (the card build's encoder: all of it at -O2, packing is all encoding)
-    "dsp/d909.c": ["d909_start", "d9_biquad_set", "d9_shape_prep", "d9_env_exp", "d909_res_ok"],
+    "../base/lib/cards/cstream.c": ["cs_stop", "cs_start", "cs_loop_exit", "cs_scat_has",
+                                    "cs_scat_run", "cs_head_win", "cs_dd4_loc", "cs_dd4_fill"],
+    "../base/lib/cards/dd4enc.c": ["cs_dd_put"],   # (offline SD card WAV->DD4 packing on main loop; never audio render)
+    "dsp/d909.c": ["d909_start", "d9_biquad_set", "d9_shape_prep", "d9_env_exp", "d909_res_ok",
+                   "d9s_find", "d9_len", "d9_exp_small"],
     "dsp/bass303.c": ["bass303_init", "rat_coeffs", "bq_low_shelf", "bq_lowpass", "bass303_set", "env_tables",
-                      "bass303_note_on", "bass303_cutoff_hz", "fixed_init"],
+                      "bass303_note_on", "bass303_cutoff_hz", "fixed_init",
+                      "c_powf", "calc_envmod", "square_set", "clear_audio_state"],
     "dsp/bench.c": [],
     "dsp/synth.c": ["tp_text_i", "tp_text_par", "tp_info_par", "tp_text", "slot_picture", "slot_info", "tp_slot_of",
                     "synth_note_off", "synth_duck_trigger", "synth_all_off",
@@ -83,14 +88,16 @@ COLD = {
                     "me_prepare", "me_coef", "menv_target_ok", "menv_target_par", "menv_targets", "menv_def",
                     "menv_defaults",
                     # (once a block: MOD VIEW's values, the shared LFO's chunks; tartan's intervals, once a note)
-                    "mod_publish", "glfo_prepare", "tt_iv"],
+                    "mod_publish", "glfo_prepare", "tt_iv",
+                    # (once a note/steal/block/knob lookup: never per-sample; synth_note_on keeps its -O2 .ram clone)
+                    "voice_steal", "voice_start", "dknob_of", "synth_bus_reset", "slc_find"],
     # (the effects' coefficients, when a knob moves; the pages' pictures and texts)
     "dsp/efx.c": ["efx_char_coefs", "efx_char_picture", "efx_char_hz", "efx_knob_name", "efx_list_name", "ch_lp_hz",
                   "ch_pivot_hz", "ch_alpha", "ch_tape_hz", "ch_smp_hz", "ch_smp_rate", "efx_send_nums", "efx_nums",
-                  "efx_delay_secs", "fx_delay_fb", "efx_knob_word", "efx_rv_ring",
+                  "efx_delay_secs", "fx_delay_fb", "efx_knob_word", "efx_rv_ring", "efx_lfo_hz", "efx_op_coef",
                   # (2026-11-26: a slot's block, its decisions: what moves, the coefficients when they change; the
                   # effects' loops are their own functions)
-                  "slot_moving", "efx_slot_run",
+                  "slot_moving", "efx_slot_run", "rb_gate",
                   # (and the memory's and the lines' bookkeeping, a block's or a change's at most)
                   "rv_reset", "efx_rumble_secs", "efx_meets", "efx_send_reset", "efx_delay_width", "efx_mark", "efx_need",
                   "spu_top", "efx_send_awake", "efx_big_awake"],
@@ -101,7 +108,8 @@ COLD = {
                       "step_has_lock", "step_vel", "kit_first", "lane_pool_get", "lane_find",
                       "modpats_init", "mod_lanes", "mod_lane_find", "mod_lane_add",
                       # (2026-12-04: the step pages: taken, freed, copied, counted; a write, never a read)
-                      "pat_stw", "pat_page_new", "pat_free", "pat_copy", "pat_pages_free", "pages_used"],   # (the pages', a pool's)   # (the UI's edits, a recording's lanes, a step's weave)
+                      "pat_stw", "pat_page_new", "pat_free", "pat_copy", "pat_pages_free", "pages_used",
+                      "mod_lane_retarget"],   # (the pages', a pool's)   # (the UI's edits, a recording's lanes, a step's weave)
     "seq/seq.c": ["fire_notes", "key_in", "seq_init", "bar_end", "do_start", "emit_drum", "rec_key_off",
                   "rec_key_on", "restart", "track_reset", "seq_rec_pos", "deg_to_note", "seq_cue_pattern",
                   "arp_stop", "keys_all_off", "seq_bar_go", "scene_read", "jump_set", "arp_fire", "kit_group",
@@ -125,7 +133,15 @@ COLD = {
                   # (2026-11-27, flash for the mod envelopes: a step's, a note's, a key's, a stop's, as the rest)
                   "rand_notes", "rand_pool", "step_strum", "strum_learn", "maestro_play", "brain_key_in",
                   "rec_count_in", "do_stop", "ext_tempo", "fill_slices", "mod_plan", "resolve_set", "tonal",
-                  "kit_step", "weave_at", "step_off"],
+                  "kit_step", "weave_at", "step_off",
+                  "fire_fills", "weave_tick", "riser_plan", "pedal_set", "cond_plays", "rec_step1",
+                  "cl_plan", "seq_keys_live", "arp_line",
+                  "seq_until_event", "seq_step_rec", "seq_step_add_notes", "note_to_deg"],
+}
+# Optional build-variant (e.g. FM1B_SD card-only) non-per-sample functions marked cold when present
+COLD_OPT = {
+    "dsp/synth.c": ["ms_prep", "cs_rings", "cs_ring_steal", "cs_start_from", "synth_cs_rings", "synth_slots_ring"],
+    "dsp/sample.c": ["smp_card_put"],
 }
 # the two FX slots' and the master's per-sample code, closed under calls (~18 KB; the 24 KB RAMTEXT region holds
 # .ram_text's ~3 KB and the second core's loop besides)
@@ -315,6 +331,7 @@ def main(src, dst, unit=None):
         missing = names - set(funcs)
         if missing:                   # renamed or gone: the list is out of date
             raise SystemExit(f"size_fns: {unit} defines no {sorted(missing)}")
+        names |= set(COLD_OPT.get(unit, ())) & set(funcs)
         names |= cold_helpers(funcs, glob, names)
     else:
         hot = reachable(funcs, glob)
