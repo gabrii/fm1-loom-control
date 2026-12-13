@@ -241,11 +241,21 @@ def cold_helpers(funcs, glob, cold):
         more |= add
 
 
+# Verified shared header static-inline helpers (identical C body in every unit that includes the header):
+# deduplicated across unity.o and o2/*.o via linkonce_odr (keeping .cold and .o2 apart, as share_math does for fm_*).
+SHARED_INLINES = {
+    "fx_delay_div", "smp_pts", "step_len_q", "step_len_code", "kit_has", "pat_loop",
+    "lane_is_note", "lane_on", "hit_plain", "lane_curve", "pat_st", "mod_val_at",
+    "step_slot_set", "cs_file_frame", "onepole_k",
+}
+
+
 def share_math(ir, cold):
-    """fastmath.h's functions (fm_*) an o2 unit keeps out of line: one copy for all the units, as the linker keeps one
-    linkonce_odr definition of a name (the same source, so the same code); a cold copy (built for size) and an -O2
-    one apart (the unit's name + .cold or .o2)"""
-    for n in set(re.findall(r"^define internal [^@\n]*@(fm_\w+)\(", ir, re.M)):
+    """fastmath.h's functions (fm_*) and verified shared header inlines (SHARED_INLINES) kept out of line:
+    one copy across all units via linkonce_odr, keeping cold (-Oz) and hot (-O2) copies apart."""
+    found = set(re.findall(r"^define internal [^@\n]*@(fm_\w+)\(", ir, re.M))
+    found |= set(re.findall(r"^define internal [^@\n]*@(\w+)\(", ir, re.M)) & SHARED_INLINES
+    for n in found:
         new = f'@"{n}.{"cold" if n in cold else "o2"}"'
         ir = re.sub(rf"^define internal ([^@\n]*)@{n}\(", rf"define linkonce_odr hidden \1{new}(", ir, flags=re.M)
         ir = re.sub(rf"@{n}\b(?![.\w])", new, ir)
