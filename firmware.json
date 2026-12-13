@@ -7,9 +7,9 @@
   "tagline": "a pocket groovebox",
   "description": "LOOM-8 turns the M-VAVE FM-1 into a pocket groovebox. Eight tracks play on fourteen engines (nine synths, a sample player, a break slicer, a granular engine, a drum kit and MIDI out), with a sequencer of up to 256 steps, step tricks and parameter locks. Weave two patterns into a third, let the conductor move the song through a progression, and play throws while it runs. Two send effects, a mixer, scenes and a song round it out. MIDI goes over USB, Bluetooth and the TRS jack, and a USB keyboard or synth plugs in through a powered hub.",
   "tags": ["groovebox", "drum-machine", "sequencer", "synth", "sampler", "midi"],
-  "install": "https://charlesvestal.github.io/fm1-loom/install/",
-  "site": "https://charlesvestal.github.io/fm1-loom/",
-  "source": "https://github.com/charlesvestal/fm1-loom",
+  "install": "https://gabrii.github.io/fm1-loom-control/install/",
+  "site": "https://gabrii.github.io/fm1-loom-control/",
+  "source": "https://github.com/gabrii/fm1-loom-control",
   "screenshot": "docs/img/screen-card.png",
   "hardware": {
     "models": ["FM-1"],

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 8 vertical LOOM-8 threads (monochrome status bar icon) -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M2.2,6.5h1.5v11h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M4.8,4.5h1.5v15h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M7.4,7.5h1.5v9h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M10.0,5.5h1.5v13h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12.6,6.0h1.5v12h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M15.2,4.5h1.5v15h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17.8,7.0h1.5v10h-1.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M20.4,5.5h1.5v13h-1.5z" />
+</vector>
