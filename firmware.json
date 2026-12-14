@@ -10,7 +10,7 @@
   "install": "https://gabrii.github.io/fm1-loom-control/install/",
   "site": "https://gabrii.github.io/fm1-loom-control/",
   "source": "https://github.com/gabrii/fm1-loom-control",
-  "screenshot": "docs/img/screen-card.png",
+  "screenshot": "docs/img/screen-beat-playing.png",
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],

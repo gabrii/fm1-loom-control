@@ -3,6 +3,11 @@
  * (base/device/unity.c, base/host/plat_host.c). Included first by fm1-base's unity build and by its simulator. */
 #pragma once
 #include <stdint.h>
+#define GET_SOUNDS "install sounds: bit.ly/fm1-loom8"   /* (our site: its installer adds LOOM-8's own sounds and what
+                                                  * the resource region lacks; the hub's writes the package alone. From its
+                                                  * ninth letter on, "sounds: ...": jacquard's picture in large type) */
+#define AUD_ALWAYS 4u                            /* proj.rsv[9]: AUDITION on, 8: off; neither: when stopped (pages.c audition) */
+#define AUD_NEVER 8u
 #include "plat.h"
 #include "diag.h"                             /* LOOM_DIAG: the diagnostics, development builds only */
 #include "seq/pattern.h"
@@ -53,6 +58,11 @@ enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPROJ * PROJ_NOB
  * project.c). The A/B pairs' copies move into the pool at the first boot (st_pool_boot); 0xAB000..0xC0FFF (22
  * sectors, 88 KB) are then free for the 909 samples' resource region */
 #define APP_STORE_POOL
+#ifndef FM1B_ERASE_SLICED
+#define FM1B_ERASE_SLICED 1                      /* flash erases in ~1 ms windows, the sound and the lights on between
+                                                  * them. One window each silenced the sound ~20 ms (the card's background
+                                                  * writes, 2026-12-07) and blinked the lights at an autosave (#14) */
+#endif
 #if FM1B_SD
 /* the card build (docs/card/STREAMING.md; tools/card_conf.py): the app area to 0xB3000, the resource region's 4
  * sectors after it, then the pool's 10 (0xB7000; 0xA1000 until 2026-12-07 evening, when the 909 cymbals moved to the
@@ -62,11 +72,6 @@ enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPROJ * PROJ_NOB
  * their numbers, so either build reads what the other left as what it is; what the standard build kept in
  * 0x97000..0x9EFFF is the card build's code (back up first: the installer asks) */
 #define LOOM_CARD 1
-#ifndef FM1B_ERASE_SLICED
-#define FM1B_ERASE_SLICED 1                      /* flash erases in ~1 ms windows, the sound on between them: the card's
-                                                  * background writes erase while it plays (one window each silenced the
-                                                  * sound ~20 ms, a gap every few hundred ms after a pick, 2026-12-07) */
-#endif
 #define APP_BACKUP_ELSEWHERE                     /* backup and restore: the projects not open are files on the card (lproj.c) */
 void lproj_mount(void);                          /* the card read: its projects (lproj.c) */
 void lproj_gone(void);                           /* the card gone: its projects out of reach */
@@ -239,6 +244,15 @@ int plat_last_crash(uint32_t v[5]);     /* 1: a crash since power-on (vec, pc, e
 void loom_lights(uint32_t buttons, uint32_t keys, int glow, uint32_t dim_keys, int red);
 
 /* a debug build (not tools/build.py --release): GLO's last page, Debug, with the load, the voices and CORES */
+/* GLO's Debug page: development builds', but for the standard one's (its flash went to the drums' own lengths, 2026-12-13:
+ * tools/perf_read.py reads the same over USB). The card build's and the simulator's */
+#ifndef LOOM_DEBUGPG
+#if defined(PLAT_HOST) || (defined(LOOM_CARD) && LOOM_CARD)
+#define LOOM_DEBUGPG LOOM_DIAG
+#else
+#define LOOM_DEBUGPG 0
+#endif
+#endif
 #define DEBUG_BUILD (APP_VERSION[0] == 'D' && APP_VERSION[1] == 'E' && APP_VERSION[2] == 'V' && \
                      (!APP_VERSION[3] || APP_VERSION[3] == 'T'))   /* DEV, or the load test's DEVTEST */
 #define PROJ_MAGIC 0x384D4F4Cu          /* "LOM8" (was "XXY1": XY-1's projects start fresh) */
@@ -330,7 +344,8 @@ typedef struct {
                                          * [3] bits: 1 CC_IN_ENDLESS, 2 MOD_VIEW_OFF, 128 OTHER_CH_OFF;
                                          * [4..7] the save count (project.c: the slot saved or loaded last opens at
                                          * power-on); [8] the scenes used, written by every save (GLO's list shows
-                                         * it without unpacking the patterns); [9] bits: 1 DRIVE_USB */
+                                         * it without unpacking the patterns); [9] bits: 1 DRIVE_USB, 2 USB_HOST_ON,
+                                         * 4 AUD_ALWAYS, 8 AUD_NEVER */
     uint8_t master[NMS];                /* fx.h MS_*: format 4's twelve end where these sixteen end (MS_NMS29; the
                                          * slot's five more since 30, MS_NMS30; the filter's four since 31) */
     trk_t trk[NALLTRK];

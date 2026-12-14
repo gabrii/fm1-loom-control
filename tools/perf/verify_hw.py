@@ -14,7 +14,7 @@ Subcommands:
       using app/build/host/loom_host.
 
   save OUT.json [--pkg PKG | --no-flash] [--out DIR] [--packs DIR]
-                [--only stress,songs,sweep,ui,stacks] [--no-record]
+                [--only stress,songs,extra,sweep,ui,stacks] [--no-record]
                 [--no-mirror] [--no-backup] [--leave-stress] [--resume]
       Run the full hardware profiling battery on a DEV build (./build.sh or
       ./build.sh --dev, LOOM_DIAG=1):
@@ -64,11 +64,21 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HARNESS_DIR = Path(__file__).resolve().parent
+ROOT = HARNESS_DIR.parents[1]
 BASE_TOOLS = ROOT / "base" / "tools"
 TOOLS = ROOT / "tools"
 DEMOS = TOOLS / "demos"
 DEFAULT_PACKS = ROOT / "build" / "hw_qa" / "packs"
+
+
+def set_repo(path: Path) -> None:
+    global ROOT, BASE_TOOLS, TOOLS, DEMOS, DEFAULT_PACKS
+    ROOT = path.resolve()
+    BASE_TOOLS = ROOT / "base" / "tools"
+    TOOLS = ROOT / "tools"
+    DEMOS = TOOLS / "demos"
+    DEFAULT_PACKS = ROOT / "build" / "hw_qa" / "packs"
 PY = sys.executable
 REC_DEVICE = os.environ.get("FM1_AUDIO", "LOOM-8 FM-1")
 
@@ -82,13 +92,14 @@ EG_STD = [
 ]
 SWEEP_ENGINES = [
     "knit", "rayon", "jacquard", "bellows", "cane",
-    "voile", "acid", "tulle", "lace", "tartan",
+    "voile", "sample", "slice", "kit", "acid", "tulle", "lace", "tartan",
 ]
 WHITE_K = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26]
 CHORD6 = [WHITE_K[i] for i in (1, 3, 5, 7, 9, 11)]
 
 STRESS_SLOTS = ((1, "stress", 15), (2, "stress_new", 15), (3, "stress_lace", 15))
 SONG_SLOTS = ((1, "techno", 30), (2, "ambient", 38))
+EXTRA_SLOTS = ((1, "weave_demo", 15), (2, "weave_live", 15), (3, "dense_v035", 15))
 
 _fr = None
 _pr = None
@@ -115,7 +126,71 @@ def _load_hw_modules():
 # ------------------------------------------------------------ Factory packs ---
 
 def _setup_lines(song: str) -> list[str]:
+    if song == "dense_v035":
+        return [
+            "bpm 124",
+            "track 1",
+            "hits 1 1 1 x...x...x...x...",
+            "hits 1 1 2 ....x.......x...",
+            "hits 1 1 3 x.x.x.x.x.x.x.x.",
+            "hits 1 1 4 ..x.......x.....",
+            "tap SEQ",
+            "key b0 down",
+            "turn K2 -5",
+            "key b0 up",
+            "key b2 down",
+            "turn K2 -3",
+            "key b2 up",
+            "turn SELECT 1",
+            "spin K3 2",
+            "turn SELECT -1",
+            "lock 1 1 5 cut 40",
+            "lock 1 1 9 cut 60",
+            "track 2",
+            "preset 2 tartan tartan",
+            "pat 2 1 16",
+            "notes 2 1 1 1 100 C3",
+            "notes 2 1 5 1 90 Eb3",
+            "notes 2 1 9 1 105 G3",
+            "notes 2 1 13 1 95 Bb3",
+            "trick 2 1 5 multiply 2",
+            "trick 2 1 9 random 3",
+            "lock 2 1 5 cut 45",
+            "lock 2 1 9 res 70",
+            "track 3",
+            "preset 3 acid acid",
+            "pat 3 1 16",
+            "notes 3 1 1 1 120 C2",
+            "notes 3 1 4 1 100 C3",
+            "notes 3 1 7 1 110 Eb2",
+            "notes 3 1 10 1 115 F2",
+            "trick 3 1 4 porta 2",
+            "track 4",
+            "preset 4 voile voile",
+            "pat 4 1 16",
+            "notes 4 1 1 8 90 C3 Eb3 G3 Bb3",
+            "notes 4 1 9 8 90 Ab2 C3 Eb3 G3",
+            "track 14",
+            "modlane 1 2 cut glide",
+            "modlane 1 3 res step",
+            "mst pump 40",
+            "mst pumpby kick",
+            "mst dfilt 48",
+            "mst fres 80",
+            "tap HOME",
+            "song 1:4 2:4",
+            "songloop 0",
+        ]
     lines = (DEMOS / f"{song}.xy").read_text().splitlines()
+    if song == "weave_live":
+        out = []
+        for ln in lines:
+            if ln.strip().startswith(("turn ALGO", "tap PLAY", "wav ")):
+                break
+            if ln.strip() and not ln.lstrip().startswith("#") and not ln.startswith(("master ", "samples ")):
+                out.append(ln)
+        out.extend(["song 1:4", "songloop 0"])
+        return out
     for i, ln in enumerate(lines):
         if ln.strip() == "tap HOME":
             return [
@@ -138,6 +213,10 @@ def build_factory_packs(out_dir: Path, host_bin: Path | None = None, verify: boo
         "songs": (
             ["techno", "ambient", "weave_demo"],
             {"techno": "song 3:4 4:4 5:8", "ambient": "song 1:2 2:2 3:4 4:2"},
+        ),
+        "extra": (
+            ["weave_demo", "weave_live", "dense_v035"],
+            {"weave_demo": "song 1:2 2:2 3:2 4:2"},
         ),
     }
     built = {}
@@ -193,8 +272,8 @@ def build_factory_packs(out_dir: Path, host_bin: Path | None = None, verify: boo
 
 
 def _ensure_packs(packs_dir: Path) -> Path:
-    if not (packs_dir / "pack_stress.loom8").exists() or not (packs_dir / "pack_songs.loom8").exists():
-        print(f"==> Generating factory stress/song packs in {packs_dir} ...", flush=True)
+    if not (packs_dir / "pack_stress.loom8").exists() or not (packs_dir / "pack_songs.loom8").exists() or not (packs_dir / "pack_extra.loom8").exists():
+        print(f"==> Generating factory stress/song/extra packs in {packs_dir} ...", flush=True)
         build_factory_packs(packs_dir, verify=False)
     return packs_dir
 
@@ -320,7 +399,7 @@ def backup_device(path: Path):
 def restore_backup(path: Path):
     disconnect()
     time.sleep(0.4)
-    print(f"==> Restoring {path} (press SEL on FM-1 if prompted) ...", flush=True)
+    print(f"\n{'='*72}\n*** ACTION REQUIRED: Press SEL on the FM-1 now to confirm restore of {path.name} ***\n{'='*72}\n", flush=True)
     r = subprocess.run([PY, str(BASE_TOOLS / "fm1_backup.py"), "restore", str(path), "--yes"])
     time.sleep(2.0)
     connect()
@@ -574,6 +653,7 @@ def chord(ks: list[int], down: int):
 # ------------------------------------------------------- Audio & telemetry ---
 
 def _sox_available() -> bool:
+    _load_hw_modules()
     return shutil.which("sox") is not None and _gs is not None
 
 
@@ -605,8 +685,8 @@ def record_stop_and_analyze(rec) -> dict:
     st = x[:, :2].astype(np.float64) / 32768.0
     rms = float(np.sqrt(np.mean(st ** 2)))
     peak = float(np.max(np.abs(st)))
-    rms_db = round(20 * np.log10(max(rms, 1e-12)), 2)
-    peak_db = round(20 * np.log10(max(peak, 1e-12)), 2)
+    rms_db = round(float(20 * np.log10(max(rms, 1e-12))), 2)
+    peak_db = round(float(20 * np.log10(max(peak, 1e-12))), 2)
     m_rep = re.search(r"repeat (\d+)", scan_line)
     m_z = re.search(r"zeros (\d+)", scan_line)
     m_h = re.search(r"hold (\d+)", scan_line)
@@ -645,7 +725,10 @@ def play_slot(slot: int, name: str, expected_secs: int, out_dir: Path,
     guard_0 = drops_0 = steals_0 = None
     guard_last = drops_last = steals_last = 0
     if has_prof:
-        glo("Debug")
+        try:
+            glo("Debug")
+        except SystemExit:
+            pass
     limit = expected_secs * 1.5 + 15
     stopped_n = 0
     while time.time() - t0 < limit:
@@ -720,7 +803,8 @@ def note_on_sweep(engines: list[str]) -> dict:
     for eng in engines:
         # Force reload so preset 1 is always tested deterministically (even if T3 already holds that engine)
         select_engine(eng, force_reload=True)
-        set_poly()
+        if eng != "kit":
+            set_poly()
         time.sleep(0.2)
         p0 = _pr.snap(_dev, reset_worst=True)
         for _ in range(5):
@@ -808,6 +892,10 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
             run("tap", btn, "wait", 220)
         run("press", btn, "wait", 1050)
         help_texts[btn] = where()
+        if do_mirror and "help_card" not in shots:
+            h = mirror_grab(out_dir / "lcd_help_card.png")
+            if h:
+                shots["help_card"] = h
         run("release", btn, "wait", 250)
     screens["help"] = help_texts
 
@@ -819,8 +907,16 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
     for btn in ("ENV", "LFO", "FX", "SEQ", "ARP"):
         run("tap", btn, "wait", 260)
         screens[f"mode_{btn.lower()}"] = where()
+        if do_mirror and btn == "ENV" and "env_curve" not in shots:
+            h = mirror_grab(out_dir / "lcd_env_curve.png")
+            if h:
+                shots["env_curve"] = h
         run("turn", "SELECT", 1, "wait", 200)
         screens[f"mode_{btn.lower()}_p2"] = where()
+        if do_mirror and btn == "ENV" and "filter_curve" not in shots:
+            h = mirror_grab(out_dir / "lcd_filter_curve.png")
+            if h:
+                shots["filter_curve"] = h
     for gp in ("Mix", "FX I", "FX II", "Master EQ", "Master FX", "Master filter", "Master out", "LFO"):
         screens[f"glo_{gp}"] = glo(gp)
 
@@ -904,6 +1000,10 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
             after = where()
             close_lists()
             run("tap", "EDIT", "wait", 260)
+            if do_mirror and item == "LARGE TYPE" and "large_type" not in shots:
+                h = mirror_grab(out_dir / "lcd_large_type.png")
+                if h:
+                    shots["large_type"] = h
             toggled.append((item, before[:65], after[:65]))
             if goto_screen_item():
                 run("turn", "ALGO", -1, "wait", 280)
@@ -917,7 +1017,7 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
 def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
                     packs_dir: Path, only_str: str | None, record: bool,
                     do_mirror: bool, do_backup: bool, leave_stress: bool,
-                    resume: bool) -> dict:
+                    resume: bool, no_restore: bool = False) -> dict:
     packs = _ensure_packs(packs_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if record and not _sox_available():
@@ -933,7 +1033,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
     if do_backup and not user_bak.exists():
         backup_device(user_bak)
 
-    only = set(only_str.split(",")) if only_str else {"stress", "songs", "sweep", "ui", "stacks"}
+    only = set(only_str.split(",")) if only_str else {"stress", "songs", "extra", "sweep", "ui", "stacks"}
     if resume and out_json.exists():
         results = json.loads(out_json.read_text())
         if ident:
@@ -950,7 +1050,8 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
 
     try:
         if "stress" in only and any(n not in results["songs"] for _, n, _ in STRESS_SLOTS):
-            restore_backup(packs / "pack_stress.loom8")
+            if not no_restore:
+                restore_backup(packs / "pack_stress.loom8")
             if record:
                 set_usb_full()
             for slot, name, secs in STRESS_SLOTS:
@@ -961,10 +1062,23 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
                 save_now()
 
         if "songs" in only and any(n not in results["songs"] for _, n, _ in SONG_SLOTS):
-            restore_backup(packs / "pack_songs.loom8")
+            if not no_restore:
+                restore_backup(packs / "pack_songs.loom8")
             if record:
                 set_usb_full()
             for slot, name, secs in SONG_SLOTS:
+                if name in results["songs"]:
+                    continue
+                results["songs"][name] = play_slot(slot, name, secs, out_dir, has_prof=True, record=record)
+                assert_no_crash(f"song:{name}", base_crashes)
+                save_now()
+
+        if "extra" in only and any(n not in results["songs"] for _, n, _ in EXTRA_SLOTS):
+            if not no_restore:
+                restore_backup(packs / "pack_extra.loom8")
+            if record:
+                set_usb_full()
+            for slot, name, secs in EXTRA_SLOTS:
                 if name in results["songs"]:
                     continue
                 results["songs"][name] = play_slot(slot, name, secs, out_dir, has_prof=True, record=record)
@@ -1020,7 +1134,7 @@ def compare_snapshots(base_path: Path, cand_path: Path,
     print(f"Baseline : {b.get('label', base_path.name)} ({b.get('identity', '')})")
     print(f"Candidate: {o.get('label', cand_path.name)} ({o.get('identity', '')})\n")
 
-    common_songs = [n for n in ("stress", "stress_new", "stress_lace", "techno", "ambient")
+    common_songs = [n for n in ("stress", "stress_new", "stress_lace", "techno", "ambient", "weave_demo", "weave_live", "dense_v035")
                     if n in b.get("songs", {}) and n in o.get("songs", {})]
     if common_songs:
         print("--- 1. Dense Songs (24 MHz Cycle Profiler + USB Audio Glitch Scan) ---")
@@ -1055,6 +1169,9 @@ def compare_snapshots(base_path: Path, cand_path: Path,
                      for k in ("all", "seq", "synth0", "synth1", "drum", "fx1", "fx2", "master", "note", "wait", "prep", "out")
                      if k in bs and k in os_]
             print(f"  {name}: " + "  ".join(parts))
+            be, oe = b["songs"][name].get("engines", {}), o["songs"][name].get("engines", {})
+            if "chunk" in be and "chunk" in oe:
+                print(f"    chunk: {be['chunk']:.2f}% -> {oe['chunk']:.2f}% ({oe['chunk'] - be['chunk']:+.2f}%)")
 
     common_eng = [e for e in b.get("sweep", {}) if e in o.get("sweep", {})]
     if common_eng:
@@ -1148,7 +1265,7 @@ def cmd_release_qa(args) -> int:
 
         log = crash_log()
         results["log_tail"] = log
-        results["ble_advertising"] = any("advertise:" in ln for ln in log)
+        results["ble_advertising"] = any("advertise:" in ln or "BT: starting (own stack)" in ln for ln in log)
         results["sound_ready"] = any("sound back: ready" in ln for ln in log)
         results["crashes_total"] = assert_no_crash("release_final", base_crashes)
     finally:
@@ -1173,49 +1290,59 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_pack = sub.add_parser("pack", help="Generate factory-only dense project backups via loom_host")
-    p_pack.add_argument("--out", type=Path, default=DEFAULT_PACKS)
+    p_pack.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
+    p_pack.add_argument("--out", type=Path, default=None)
     p_pack.add_argument("--host", type=Path, default=None)
     p_pack.add_argument("--no-verify", action="store_true")
 
     p_save = sub.add_parser("save", help="Profile a DEV firmware on the real FM-1 and save a JSON snapshot")
     p_save.add_argument("out_json", type=Path)
+    p_save.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_save.add_argument("--label", default=None)
     p_save.add_argument("--pkg", default=None, help=".fwsc package to flash first (omit with --no-flash)")
     p_save.add_argument("--no-flash", action="store_true")
     p_save.add_argument("--out", type=Path, default=None, help="Directory for WAV/LCD artifacts")
-    p_save.add_argument("--packs", type=Path, default=DEFAULT_PACKS)
-    p_save.add_argument("--only", help="Comma subset: stress,songs,sweep,ui,stacks")
+    p_save.add_argument("--packs", type=Path, default=None)
+    p_save.add_argument("--only", help="Comma subset: stress,songs,extra,sweep,ui,stacks")
     p_save.add_argument("--no-record", action="store_true")
     p_save.add_argument("--no-mirror", action="store_true")
     p_save.add_argument("--no-backup", action="store_true")
     p_save.add_argument("--leave-stress", action="store_true")
     p_save.add_argument("--resume", action="store_true")
+    p_save.add_argument("--no-restore", action="store_true", help="Skip restoring backups (use existing projects in slots)")
 
     p_cmp = sub.add_parser("compare", help="Compare two hardware snapshots or profile live against a baseline JSON")
     p_cmp.add_argument("base_json", type=Path)
     p_cmp.add_argument("cand_json", type=Path, nargs="?", default=None)
+    p_cmp.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_cmp.add_argument("--label", default="candidate")
     p_cmp.add_argument("--pkg", default=None)
     p_cmp.add_argument("--no-flash", action="store_true")
-    p_cmp.add_argument("--out", type=Path, default=ROOT / "build" / "hw_qa" / "compare")
-    p_cmp.add_argument("--packs", type=Path, default=DEFAULT_PACKS)
+    p_cmp.add_argument("--out", type=Path, default=None)
+    p_cmp.add_argument("--packs", type=Path, default=None)
     p_cmp.add_argument("--no-record", action="store_true")
     p_cmp.add_argument("--no-mirror", action="store_true")
     p_cmp.add_argument("--no-backup", action="store_true")
     p_cmp.add_argument("--max-cpu-reg", type=float, default=1.0)
     p_cmp.add_argument("--max-sweep-reg", type=float, default=2.5)
     p_cmp.add_argument("--max-stack-drop", type=int, default=512)
+    p_cmp.add_argument("--no-restore", action="store_true")
 
     p_rel = sub.add_parser("release-qa", help="Run full automated QA on an unmodified release .fwsc")
+    p_rel.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_rel.add_argument("--pkg", default=None)
     p_rel.add_argument("--no-flash", action="store_true")
-    p_rel.add_argument("--out", type=Path, default=ROOT / "build" / "hw_qa" / "release_qa")
+    p_rel.add_argument("--out", type=Path, default=None)
     p_rel.add_argument("--no-songs", action="store_true")
     p_rel.add_argument("--no-record", action="store_true")
 
     args = ap.parse_args()
+    if args.repo:
+        set_repo(Path(args.repo))
+        if not (ROOT / "app" / "fm1.toml").exists():
+            ap.error(f"--repo {ROOT} does not contain app/fm1.toml")
     if args.cmd == "pack":
-        build_factory_packs(args.out, host_bin=args.host, verify=not args.no_verify)
+        build_factory_packs(args.out or DEFAULT_PACKS, host_bin=args.host, verify=not args.no_verify)
         return 0
     if args.cmd == "save":
         if not args.pkg and not args.no_flash:
@@ -1223,23 +1350,27 @@ def main() -> int:
         out_dir = args.out or (args.out_json.parent / (args.out_json.stem + "_artifacts"))
         collect_profile(
             args.out_json, args.label or args.out_json.stem,
-            None if args.no_flash else args.pkg, out_dir, args.packs,
+            None if args.no_flash else args.pkg, out_dir, args.packs or DEFAULT_PACKS,
             args.only, not args.no_record, not args.no_mirror,
             not args.no_backup, args.leave_stress, args.resume,
+            no_restore=args.no_restore,
         )
         return 0
     if args.cmd == "compare":
-        if args.cand_json is None:
+        cand_path = Path(args.cand_json) if args.cand_json else None
+        if cand_path is None or not cand_path.exists():
             if not args.pkg and not args.no_flash:
-                ap.error("compare requires CAND.json, or --pkg PKG / --no-flash to collect live")
-            cand_json = args.out / "candidate.json"
+                ap.error("compare requires existing CAND.json, or --pkg PKG / --no-flash to collect live")
+            cand_json = cand_path or (args.out or (ROOT / "build" / "hw_qa" / "compare")) / "candidate.json"
+            out_dir = args.out or (cand_json.parent / (cand_json.stem + "_artifacts"))
             collect_profile(
                 cand_json, args.label, None if args.no_flash else args.pkg,
-                args.out, args.packs, None, not args.no_record, not args.no_mirror,
+                out_dir, args.packs or DEFAULT_PACKS, None, not args.no_record, not args.no_mirror,
                 not args.no_backup, False, False,
+                no_restore=args.no_restore,
             )
         else:
-            cand_json = args.cand_json
+            cand_json = cand_path
         return compare_snapshots(
             args.base_json, cand_json,
             max_cpu_reg=args.max_cpu_reg,
@@ -1249,6 +1380,8 @@ def main() -> int:
     if args.cmd == "release-qa":
         if not args.pkg and not args.no_flash:
             ap.error("release-qa requires --pkg RELEASE.fwsc or --no-flash")
+        if args.out is None:
+            args.out = ROOT / "build" / "hw_qa" / "release_qa"
         return cmd_release_qa(args)
     return 1
 
