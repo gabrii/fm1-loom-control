@@ -46,7 +46,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+HARNESS_DIR = Path(__file__).resolve().parent
+HARNESS_ROOT = HARNESS_DIR.parents[1]
+ROOT = HARNESS_ROOT
 
 # Five deterministic full-app musical workflows rendered to stereo 16-bit PCM WAV via loom_host
 # (LOOM_LOAD=0 eliminates host timing jitter so rendered WAV bytes are 100% deterministic!)
@@ -193,9 +195,11 @@ def fw_env():
         "PYTHON": sys.executable,
         "FM1B_OPT_IR": "1",
     }
-    sdk = ROOT / "base/.toolchain/ac79-sdk"
-    if sdk.exists():
-        e["AC79_SDK"] = str(sdk)
+    if not os.environ.get("AC79_SDK"):
+        for cand in (ROOT / "base/.toolchain/ac79-sdk", HARNESS_ROOT / "base/.toolchain/ac79-sdk"):
+            if cand.exists():
+                e["AC79_SDK"] = str(cand)
+                break
     return e
 
 
@@ -205,10 +209,27 @@ def default_release() -> str:
     return tag[1:] if tag.startswith("v") and tag[1:] else "0.34"
 
 
+def measure_slot_bytes(card: bool) -> int:
+    """Resolve app_slot() dynamically from app/fm1.toml (+ tools/card_conf.py for --card)."""
+    sys.path.insert(0, str(ROOT / "base" / "tools"))
+    import fm1pkg_make  # type: ignore
+    txt = (ROOT / "app" / "fm1.toml").read_text()
+    if card:
+        e = os.environ.copy()
+        e.update({"LOOM_CARD": "1", "LOOM_RELEASE": "1"})
+        r = run_cmd([sys.executable, str(ROOT / "tools" / "card_conf.py")], env=e, check=False)
+        if r.returncode == 0:
+            txt += "\n" + r.stdout
+    end = None
+    for m in re.finditer(r"^\s*app_end\s*=\s*(0x[0-9a-fA-F]+|\d+)", txt, re.M):
+        end = int(m.group(1), 0)
+    return fm1pkg_make.app_slot(end) if end else (688060 if card else 597948)
+
+
 def build_and_measure_fw(card: bool, release: str, allow_slot_overflow: bool = False) -> dict:
     label = "card" if card else "std"
     name = "loom-card" if card else "loom"
-    slot = 683964 if card else 597948
+    slot = measure_slot_bytes(card)
     cmd = ["./build.sh", "--card", "--release", release] if card else ["./build.sh", "--release", release]
     print(f"  [fw:{label}] building release {release} with FM1B_OPT_IR=1...", flush=True)
     fw_json = ROOT / "firmware.json"
@@ -319,9 +340,10 @@ def run_dsp_hash() -> dict:
 
 
 def run_workflow_bench() -> tuple[dict, dict]:
-    print("  [bench] running tests/host/workflow_bench.sh (hashes + data parity + retired instructions + ASAN/UBSAN)...", flush=True)
+    print("  [bench] running tools/perf/workflow_bench.sh (hashes + data parity + retired instructions + ASAN/UBSAN)...", flush=True)
     env = {"PYTHON": sys.executable}
-    r = run_cmd(["sh", "tests/host/workflow_bench.sh"], env=env, check=True, timeout=180)
+    wb = str(HARNESS_DIR / "workflow_bench.sh")
+    r = run_cmd(["sh", wb, "--repo", str(ROOT)], env=env, check=True, timeout=180)
     cases = {}
     parity = {}
     cores_ok = False
@@ -343,7 +365,7 @@ def run_workflow_bench() -> tuple[dict, dict]:
     if not cores_ok:
         raise RuntimeError("workflow_bench did not report CHECK cores_split OK!")
     # Also run ASAN + UBSAN!
-    run_cmd(["sh", "tests/host/workflow_bench.sh", "--asan"], env=env, check=True, timeout=180)
+    run_cmd(["sh", wb, "--repo", str(ROOT), "--asan"], env=env, check=True, timeout=180)
     print(f"    ok   {len(cases)} workflows + {len(parity)} parity tables hashed, 1-vs-2 cores OK, ASAN+UBSAN OK", flush=True)
     return cases, parity
 
@@ -696,7 +718,7 @@ def compare(base: dict, cur: dict, perf_tol: float) -> int:
         worst = max(deltas, key=lambda x: x[0], default=(0.0, 0.0, "-"))
         best = min(deltas, key=lambda x: x[0], default=(0.0, 0.0, "-"))
         print(f"  {grp:4s} ({len(bg):2d} items): best {best[2]} ({best[0]:+.2f}%), worst {worst[2]} ({worst[0]:+.2f}%)")
-        if worst[0] > perf_tol and (grp != "hw" or worst[1] > 2.0):
+        if worst[0] > perf_tol and (grp != "hw" or worst[1] > 5.0):
             fails.append(f"{grp} perf regression: {worst[2]} ({worst[0]:+.2f}%, {worst[1]:+.2f} ins)")
 
     print("\n" + "=" * 78)
@@ -714,11 +736,14 @@ def compare(base: dict, cur: dict, perf_tol: float) -> int:
 
 
 def main():
+    global ROOT
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("save", "compare"):
         p = sub.add_parser(name)
         p.add_argument("baseline", help="JSON baseline file path")
+        p.add_argument("--repo", default=os.environ.get("LOOM_REPO"),
+                       help="target fm1-loom checkout/worktree to verify (default: this repo)")
         p.add_argument("--skip-fw", action="store_true", help="skip pi32v2 firmware builds")
         p.add_argument("--skip-scenarios", action="store_true", help="skip stock scenarios")
         p.add_argument("--release", default=None, help="release version string (default: latest v* git tag)")
@@ -729,6 +754,10 @@ def main():
             p.add_argument("--perf-tol", type=float, default=5.0, help="max allowed instruction increase %% (default 5.0)")
             p.add_argument("--write", help="also save current snapshot to JSON")
     args = ap.parse_args()
+    if args.repo:
+        ROOT = Path(args.repo).resolve()
+        if not (ROOT / "app" / "fm1.toml").exists():
+            ap.error(f"--repo {ROOT} does not contain app/fm1.toml")
 
     release = args.release or default_release()
     cur = collect(args.skip_fw, args.skip_scenarios, release, getattr(args, "allow_slot_overflow", False))

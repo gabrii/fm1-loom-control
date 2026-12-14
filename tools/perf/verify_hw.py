@@ -64,11 +64,21 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HARNESS_DIR = Path(__file__).resolve().parent
+ROOT = HARNESS_DIR.parents[1]
 BASE_TOOLS = ROOT / "base" / "tools"
 TOOLS = ROOT / "tools"
 DEMOS = TOOLS / "demos"
 DEFAULT_PACKS = ROOT / "build" / "hw_qa" / "packs"
+
+
+def set_repo(path: Path) -> None:
+    global ROOT, BASE_TOOLS, TOOLS, DEMOS, DEFAULT_PACKS
+    ROOT = path.resolve()
+    BASE_TOOLS = ROOT / "base" / "tools"
+    TOOLS = ROOT / "tools"
+    DEMOS = TOOLS / "demos"
+    DEFAULT_PACKS = ROOT / "build" / "hw_qa" / "packs"
 PY = sys.executable
 REC_DEVICE = os.environ.get("FM1_AUDIO", "LOOM-8 FM-1")
 
@@ -1173,17 +1183,19 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_pack = sub.add_parser("pack", help="Generate factory-only dense project backups via loom_host")
-    p_pack.add_argument("--out", type=Path, default=DEFAULT_PACKS)
+    p_pack.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
+    p_pack.add_argument("--out", type=Path, default=None)
     p_pack.add_argument("--host", type=Path, default=None)
     p_pack.add_argument("--no-verify", action="store_true")
 
     p_save = sub.add_parser("save", help="Profile a DEV firmware on the real FM-1 and save a JSON snapshot")
     p_save.add_argument("out_json", type=Path)
+    p_save.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_save.add_argument("--label", default=None)
     p_save.add_argument("--pkg", default=None, help=".fwsc package to flash first (omit with --no-flash)")
     p_save.add_argument("--no-flash", action="store_true")
     p_save.add_argument("--out", type=Path, default=None, help="Directory for WAV/LCD artifacts")
-    p_save.add_argument("--packs", type=Path, default=DEFAULT_PACKS)
+    p_save.add_argument("--packs", type=Path, default=None)
     p_save.add_argument("--only", help="Comma subset: stress,songs,sweep,ui,stacks")
     p_save.add_argument("--no-record", action="store_true")
     p_save.add_argument("--no-mirror", action="store_true")
@@ -1194,11 +1206,12 @@ def main() -> int:
     p_cmp = sub.add_parser("compare", help="Compare two hardware snapshots or profile live against a baseline JSON")
     p_cmp.add_argument("base_json", type=Path)
     p_cmp.add_argument("cand_json", type=Path, nargs="?", default=None)
+    p_cmp.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_cmp.add_argument("--label", default="candidate")
     p_cmp.add_argument("--pkg", default=None)
     p_cmp.add_argument("--no-flash", action="store_true")
-    p_cmp.add_argument("--out", type=Path, default=ROOT / "build" / "hw_qa" / "compare")
-    p_cmp.add_argument("--packs", type=Path, default=DEFAULT_PACKS)
+    p_cmp.add_argument("--out", type=Path, default=None)
+    p_cmp.add_argument("--packs", type=Path, default=None)
     p_cmp.add_argument("--no-record", action="store_true")
     p_cmp.add_argument("--no-mirror", action="store_true")
     p_cmp.add_argument("--no-backup", action="store_true")
@@ -1207,15 +1220,20 @@ def main() -> int:
     p_cmp.add_argument("--max-stack-drop", type=int, default=512)
 
     p_rel = sub.add_parser("release-qa", help="Run full automated QA on an unmodified release .fwsc")
+    p_rel.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
     p_rel.add_argument("--pkg", default=None)
     p_rel.add_argument("--no-flash", action="store_true")
-    p_rel.add_argument("--out", type=Path, default=ROOT / "build" / "hw_qa" / "release_qa")
+    p_rel.add_argument("--out", type=Path, default=None)
     p_rel.add_argument("--no-songs", action="store_true")
     p_rel.add_argument("--no-record", action="store_true")
 
     args = ap.parse_args()
+    if args.repo:
+        set_repo(Path(args.repo))
+        if not (ROOT / "app" / "fm1.toml").exists():
+            ap.error(f"--repo {ROOT} does not contain app/fm1.toml")
     if args.cmd == "pack":
-        build_factory_packs(args.out, host_bin=args.host, verify=not args.no_verify)
+        build_factory_packs(args.out or DEFAULT_PACKS, host_bin=args.host, verify=not args.no_verify)
         return 0
     if args.cmd == "save":
         if not args.pkg and not args.no_flash:
@@ -1223,19 +1241,20 @@ def main() -> int:
         out_dir = args.out or (args.out_json.parent / (args.out_json.stem + "_artifacts"))
         collect_profile(
             args.out_json, args.label or args.out_json.stem,
-            None if args.no_flash else args.pkg, out_dir, args.packs,
+            None if args.no_flash else args.pkg, out_dir, args.packs or DEFAULT_PACKS,
             args.only, not args.no_record, not args.no_mirror,
             not args.no_backup, args.leave_stress, args.resume,
         )
         return 0
     if args.cmd == "compare":
+        out_dir = args.out or (ROOT / "build" / "hw_qa" / "compare")
         if args.cand_json is None:
             if not args.pkg and not args.no_flash:
                 ap.error("compare requires CAND.json, or --pkg PKG / --no-flash to collect live")
-            cand_json = args.out / "candidate.json"
+            cand_json = out_dir / "candidate.json"
             collect_profile(
                 cand_json, args.label, None if args.no_flash else args.pkg,
-                args.out, args.packs, None, not args.no_record, not args.no_mirror,
+                out_dir, args.packs or DEFAULT_PACKS, None, not args.no_record, not args.no_mirror,
                 not args.no_backup, False, False,
             )
         else:
@@ -1249,6 +1268,8 @@ def main() -> int:
     if args.cmd == "release-qa":
         if not args.pkg and not args.no_flash:
             ap.error("release-qa requires --pkg RELEASE.fwsc or --no-flash")
+        if args.out is None:
+            args.out = ROOT / "build" / "hw_qa" / "release_qa"
         return cmd_release_qa(args)
     return 1
 
