@@ -691,7 +691,88 @@ WAV_WORKFLOWS = {
         "wait 400",
         "wavstop",
     ],
+    "wav_fx_slew_glide": [
+        "wait 100",
+        "master 4096",
+        "bpm 120",
+        "param 2 0 1",
+        "param 2 cut 80",
+        "param 2 send1 95",
+        "param 2 send2 90",
+        "knob 11 s1x2 127",
+        "knob 11 s1x3 60",
+        "knob 11 s1x4 70",
+        "knob 12 s1x1 PSX half echo",
+        "knob 12 camt 10",
+        "chord 2 1 1 4 48 55 60 64",
+        "chord 2 1 5 4 50 57 62 65",
+        "chord 2 1 9 4 52 59 64 67",
+        "chord 2 1 13 4 48 55 60 67",
+        "wav out.wav",
+        "tap PLAY",
+        "wait 500",
+        "knob 12 camt 70",
+        "wait 500",
+        "knob 12 camt 127",
+        "wait 500",
+        "knob 12 s1x1 PSX hall",
+        "knob 12 camt 20",
+        "wait 500",
+        "knob 12 camt 90",
+        "wait 500",
+        "knob 12 s1x1 lush",
+        "knob 12 camt 30",
+        "wait 500",
+        "knob 12 camt 110",
+        "wait 500",
+        "knob 11 camt 40",
+        "wait 500",
+        "knob 11 camt 100",
+        "wait 500",
+        "tap PLAY",
+        "wait 400",
+        "wavstop",
+    ],
 }
+
+WAV_V036_GATE_FENV = [
+    "wait 100",
+    "master 4096",
+    "bpm 120",
+    "param 1 0 0",
+    "param 1 d1.fattack 20",
+    "param 1 d1.fdecay 60",
+    "param 1 d1.cut 70",
+    "hits 1 1 1 x...x...x...x...",
+    "hits 1 1 5 ....x.......x...",
+    "param 2 0 0",
+    "param 2 cut 90",
+    "knob 2 ctype gate",
+    "param 2 camt 5",
+    "param 2 ctone 45",
+    "chord 2 1 1 4 48 55 60 64",
+    "chord 2 1 9 4 52 59 64 67",
+    "wav out.wav",
+    "tap PLAY",
+    "wait 3000",
+    "tap PLAY",
+    "wait 400",
+    "wavstop",
+]
+
+
+def has_v036(root: Path) -> bool:
+    efx_h = root / "app" / "dsp" / "efx.h"
+    return efx_h.exists() and "EF_GATE" in efx_h.read_text()
+
+
+def has_v037(root: Path) -> bool:
+    return (root / "tests" / "scenarios" / "nopat.xy").exists()
+
+
+def has_euclid(root: Path) -> bool:
+    return (root / "tests" / "scenarios" / "euclid.xy").exists()
+
 
 
 def run_cmd(cmd, env=None, check=True, timeout=300):
@@ -722,7 +803,7 @@ def fw_env():
 def default_release() -> str:
     r = run_cmd(["git", "describe", "--tags", "--abbrev=0", "--match", "v*"], check=False)
     tag = r.stdout.strip() if r.returncode == 0 else ""
-    return tag[1:] if tag.startswith("v") and tag[1:] else "0.34"
+    return tag[1:] if tag.startswith("v") and tag[1:] else "0.35"
 
 
 def measure_slot_bytes(card: bool) -> int:
@@ -919,13 +1000,16 @@ def _ensure_ui_banks(env: dict):
 
 
 def run_wav_workflows() -> dict:
-    print(f"  [wav] building loom_host and rendering {len(WAV_WORKFLOWS)} full-stack stereo WAV workflows...", flush=True)
+    workflows = dict(WAV_WORKFLOWS)
+    if has_v036(ROOT):
+        workflows["wav_v036_gate_fenv"] = WAV_V036_GATE_FENV
+    print(f"  [wav] building loom_host and rendering {len(workflows)} full-stack stereo WAV workflows...", flush=True)
     env = {"PYTHON": sys.executable, "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}", "LOOM_LOAD": "0"}
     run_cmd(["./build.sh", "--host"], env=env, check=True, timeout=180)
     _ensure_ui_banks(env)
     host = ROOT / "app/build/host/loom_host"
     out = {}
-    for name, lines in WAV_WORKFLOWS.items():
+    for name, lines in workflows.items():
         with tempfile.TemporaryDirectory(prefix=f"loom_{name}_") as td:
             xy = Path(td) / f"{name}.xy"
             xy.write_text("\n".join(lines) + "\n")
@@ -1215,6 +1299,26 @@ def run_ui_and_data_parity(screens_dir: Path | None = None) -> tuple[dict, dict]
             "tap HOME", "wait 60", "shot large_home.png",
             "large 0", "wait 60",
         ]
+        if has_v036(ROOT):
+            sweep += [
+                "track 2", "wait 40", "tap FX", "wait 40", "knob 2 ctype gate", "wait 60", "shot v036_gate_insert.png",
+                "track 1", "wait 40", "tap ENV", "wait 40", "turn SELECT 2", "wait 60", "shot v036_kit_filter_env.png",
+                "tap HOME", "wait 40", "tap SEL", "wait 60", "shot v036_home_timesig.png", "tap SEL", "wait 40",
+            ]
+        if has_v037(ROOT):
+            sweep += [
+                "track 2", "wait 40", "scenedef 1 1 - 1 1 1 1 1 1 1 1", "wait 40",
+                "tap SEQ", "wait 60", "shot v037_nopat_steps.png",
+                "large 1", "wait 60", "shot v037_nopat_steps_large.png", "large 0", "wait 40",
+                "scenedef 1 1 1 1 1 1 1 1 1 1 1", "wait 40",
+            ]
+        if has_euclid(ROOT):
+            sweep += [
+                "track 2", "wait 40", "tap SEQ", "wait 60", "turn SELECT 1", "wait 60", "turn SELECT 1", "wait 60",
+                "shot v037_euclid.png", "large 1", "wait 60", "shot v037_euclid_large.png", "large 0", "wait 40",
+                "tap GLO", "wait 60", "turn SELECT 7", "wait 60", "turn K1 7", "wait 60", "shot v037_glfo_pump.png",
+                "turn K1 -7", "wait 40", "tap HOME", "wait 40",
+            ]
 
         xy = Path(td) / "sweep.xy"
         xy.write_text("\n".join(sweep) + "\n")
@@ -1270,49 +1374,182 @@ def run_ui_and_data_parity(screens_dir: Path | None = None) -> tuple[dict, dict]
     return screens, parity
 
 
-def run_unit_and_scenarios(skip_scenarios: bool) -> dict:
-    env = {"PYTHON": sys.executable, "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}"}
-    print("  [unit] running synth_test, seq_test, fx_test, mixmute_test...", flush=True)
-    for t in ("synth", "seq", "fx", "mixmute"):
-        run_cmd(["sh", f"tests/host/{t}_test.sh"], env=env, check=True, timeout=180)
-    res = {"unit_ok": True, "scenarios_passed": 0}
+def run_slew_parity() -> dict:
+    """Run tests/host/slew_test.sh and parse full dB slew table + worst dB + over_limit."""
+    print("  [slew] running tests/host/slew_test.sh...", flush=True)
+    env = {
+        "PYTHON": sys.executable,
+        "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}",
+    }
+    r = run_cmd(["sh", "tests/host/slew_test.sh"], env=env, check=False, timeout=180)
+    out = r.stdout + ("\n" + r.stderr if r.stderr else "")
+
+    rows = {}
+    worst_db = 0.0
+    over_limit = 0
+    for line in out.splitlines():
+        line = line.strip()
+        m_sum = re.search(r"worst\s+([+-]?\d+(?:\.\d+)?)\s*dB;\s*(\d+)\s*over", line)
+        if m_sum:
+            worst_db = float(m_sum.group(1))
+            over_limit = int(m_sum.group(2))
+            continue
+        toks = line.split()
+        if len(toks) >= 6:
+            try:
+                vals = []
+                flags = []
+                for t in toks[-4:]:
+                    flags.append(t.endswith("!"))
+                    clean_t = t.rstrip("!")
+                    if clean_t == "-":
+                        vals.append(None)
+                    else:
+                        vals.append(float(clean_t))
+                param = toks[-5]
+                effect = " ".join(toks[:-5])
+                if effect in ("effect", "WHAT", "CONTROL") or param in ("trk", "kit", "snd", "mst"):
+                    continue
+                rows[f"{effect}/{param}"] = {
+                    "effect": effect,
+                    "param": param,
+                    "trk": vals[0],
+                    "kit": vals[1],
+                    "snd": vals[2],
+                    "mst": vals[3],
+                    "flags": flags,
+                }
+            except ValueError:
+                pass
+
+    if over_limit == 0 and any(any(r_info["flags"]) for r_info in rows.values()):
+        over_limit = sum(sum(r_info["flags"]) for r_info in rows.values())
+
+    status_str = f"worst {worst_db:+.1f} dB; {over_limit} over limit"
+    if over_limit > 0 or r.returncode != 0:
+        print(f"    FAIL slew: {len(rows)} controls parsed, {status_str}", flush=True)
+    else:
+        print(f"    ok   slew: {len(rows)} controls parsed, {status_str}", flush=True)
+
+    return {
+        "rc": r.returncode,
+        "worst_db": worst_db,
+        "over_limit": over_limit,
+        "rows": rows,
+        "output_tail": out[-1000:],
+    }
+
+
+def run_full_test_suite(skip_scenarios: bool) -> dict:
+    """Run full target test suite via tests/run_tests.sh (or unit tests when skip_scenarios is True)."""
+    env = {
+        "PYTHON": sys.executable,
+        "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}",
+    }
+    for cand in (ROOT / "base/.toolchain/ac79-sdk", HARNESS_ROOT / "base/.toolchain/ac79-sdk"):
+        if cand.exists():
+            env["AC79_SDK"] = str(cand)
+            break
+
     if skip_scenarios:
-        return res
+        print("  [unit] running synth_test, seq_test, fx_test, mixmute_test...", flush=True)
+        unit_passed = {}
+        for t in ("synth", "seq", "fx", "mixmute"):
+            r = run_cmd(["sh", f"tests/host/{t}_test.sh"], env=env, check=False, timeout=180)
+            unit_passed[t] = (r.returncode == 0)
+            if r.returncode != 0:
+                print(f"    FAIL unit:{t}", flush=True)
+            else:
+                print(f"    ok   unit:{t}", flush=True)
+        all_ok = all(unit_passed.values())
+        return {
+            "all_passed": all_ok,
+            "unit_ok": all_ok,
+            "scenarios_passed": 0,
+            "tests": {k: ("ok" if v else "FAIL") for k, v in unit_passed.items()},
+            "failed_tests": [k for k, v in unit_passed.items() if not v],
+        }
 
-    print("  [scenarios] running all stock tests/scenarios/*.xy...", flush=True)
-    (ROOT / "build/gen").mkdir(parents=True, exist_ok=True)
-    (ROOT / "app/build/scenarios").mkdir(parents=True, exist_ok=True)
-    run_cmd([sys.executable, "tools/gen_samples.py", "build/gen/samples.h", "build/gen/wav"], env=env, check=True)
-    run_cmd([sys.executable, "tools/loom_samples.py", "build", "--no-factory", "build/gen/breaks.bin", "breaks"], env=env, check=True)
-    run_cmd([sys.executable, "tools/loom_samples.py", "build", "build/gen/user_bank.bin",
-             "piano two=build/gen/wav/piano.wav:60%16k", "sweep two=build/gen/wav/sweep.wav:57"], env=env, check=True)
-    run_cmd([sys.executable, "tools/loom_samples.py", "syx", "build/gen/user_bank.syx",
-             "piano two=build/gen/wav/piano.wav:60%16k", "sweep two=build/gen/wav/sweep.wav:57"], env=env, check=True)
-    run_cmd([sys.executable, "-c",
-             "import sys, math; sys.path.insert(0, 'tools'); import sampleio as s\n"
-             "x = [int(12000 * math.sin(i * (0.05 + 0.02 * (i // 2048)))) for i in range(16384)]\n"
-             "open('build/gen/cuts_bank.bin', 'wb').write(s.user_bank([('cut', x, 53, None, 1, 22050, 0, [0, 8192, 24576, 32768, 49152]), ('plain', x, 53, None, 1, 22050)]))\n"
-             "x2 = [int(9000 * math.sin(i * 0.2)) for i in range(1024)]\n"
-             "open('build/gen/cuts_full.bin', 'wb').write(s.user_bank([('n%d' % k, x2, 53, None, 1, 22050) for k in range(31)] + [('last', x2, 53, None, 1, 22050, 0, [0, 20000, 40000])]))\n"
-             "def x3(n): return [int(12000 * math.sin(i * 0.11) * (1 + (i >> 14 & 3)) / 4) for i in range(n)]\n"
-             "open('build/gen/cuts_sizes.bin', 'wb').write(s.user_bank([('n100', x3(100), 53, None, 1, 22050), ('n200', x3(200), 53, None, 1, 22050), ('n300', x3(300), 60, None, 1, 22050), ('sea sunrises', x3(240000), 60, None, 4, 4000, 0, [k * 5900 + (k & 1) * 700 for k in range(11)])]))\n"],
-            env=env, check=True)
+    print("  [tests] running full target test suite (tests/run_tests.sh)...", flush=True)
+    symlinked = False
+    loom_fwsc = ROOT / "app" / "build" / "loom.fwsc"
+    if not loom_fwsc.exists():
+        cands = sorted((ROOT / "app" / "build").glob("loom-*.fwsc"))
+        non_card = [c for c in cands if "-card" not in c.name]
+        target = non_card[0] if non_card else (cands[0] if cands else None)
+        if target:
+            try:
+                loom_fwsc.symlink_to(target.name)
+                symlinked = True
+            except OSError:
+                pass
 
-    host = ROOT / "app/build/host/loom_host"
-    scens = sorted((ROOT / "tests/scenarios").glob("*.xy"))
-    failed = []
-    for sc in scens:
-        d = ROOT / "app/build/scenarios" / sc.stem
-        d.mkdir(parents=True, exist_ok=True)
-        r = run_cmd([str(host), str(sc), str(d)], env=env, check=False, timeout=60)
-        if r.returncode != 0:
-            failed.append((sc.stem, (r.stdout + r.stderr)[-500:]))
-    if failed:
-        msg = "\n".join(f"  FAIL {n}:\n{out}" for n, out in failed[:5])
-        raise RuntimeError(f"{len(failed)}/{len(scens)} scenarios failed:\n{msg}")
-    res["scenarios_passed"] = len(scens)
-    print(f"    ok   {len(scens)}/{len(scens)} stock scenarios passed", flush=True)
-    return res
+    try:
+        with tempfile.TemporaryDirectory(prefix="loom_cc_wrap_") as td:
+            stub_c = Path(td) / "stub.c"
+            stub_c.write_text(
+                "#include <stdint.h>\n"
+                "int proc_pid_rusage(int pid, int flavor, void *buffer) {\n"
+                "    (void)pid;\n"
+                "    (void)flavor;\n"
+                "    (void)buffer;\n"
+                "    return -1;\n"
+                "}\n"
+            )
+            base_cc = os.environ.get("CC", "cc")
+            wrap_sh = Path(td) / "cc_wrapper.sh"
+            wrap_sh.write_text(
+                "#!/bin/sh\n"
+                'if echo "$*" | grep -q "drumline_test.c"; then\n'
+                f'    exec {base_cc} "$@" {stub_c}\n'
+                "else\n"
+                f'    exec {base_cc} "$@"\n'
+                "fi\n"
+            )
+            wrap_sh.chmod(0o755)
+            env["CC"] = str(wrap_sh)
+
+            r = run_cmd(["sh", "tests/run_tests.sh"], env=env, check=False, timeout=600)
+            out = r.stdout + ("\n" + r.stderr if r.stderr else "")
+
+            tests = {}
+            for line in out.splitlines():
+                line = line.strip()
+                if line.startswith("ok   "):
+                    tname = line[5:].strip()
+                    tests[tname] = "ok"
+                elif line.startswith("FAIL "):
+                    tname = line[5:].split()[0]
+                    tests[tname] = "FAIL"
+                elif line.startswith("skip "):
+                    tname = line[5:].split()[0]
+                    tests[tname] = "skip"
+
+            failed_tests = [k for k, v in tests.items() if v == "FAIL"]
+            if r.returncode != 0 and not failed_tests:
+                failed_tests.append(f"run_tests.sh exited with code {r.returncode}")
+            all_ok = (r.returncode == 0 and len(failed_tests) == 0)
+            scens_passed = sum(1 for k, v in tests.items() if k.startswith("scenario-") and v == "ok")
+
+            print(f"    {'ok  ' if all_ok else 'FAIL'} tests/run_tests.sh: {sum(1 for v in tests.values() if v == 'ok')} passed, {len(failed_tests)} failed, {sum(1 for v in tests.values() if v == 'skip')} skipped (rc={r.returncode})", flush=True)
+            if failed_tests:
+                for ft in failed_tests[:5]:
+                    print(f"      FAIL: {ft}", flush=True)
+
+            return {
+                "all_passed": all_ok,
+                "rc": r.returncode,
+                "unit_ok": all_ok,
+                "scenarios_passed": scens_passed,
+                "tests": tests,
+                "failed_tests": failed_tests,
+            }
+    finally:
+        if symlinked and loom_fwsc.is_symlink():
+            try:
+                loom_fwsc.unlink()
+            except OSError:
+                pass
 
 
 def collect(skip_fw: bool, skip_scenarios: bool, release: str, allow_slot_overflow: bool = False,
@@ -1333,7 +1570,8 @@ def collect(skip_fw: bool, skip_scenarios: bool, release: str, allow_slot_overfl
     data["ui_screens"] = ui_screens
     data["data_parity"] = {**wf_parity, **ui_parity}
     data["card_host"] = run_card_host_parity(skip_card_host)
-    data["functional"] = run_unit_and_scenarios(skip_scenarios)
+    data["slew_parity"] = run_slew_parity()
+    data["functional"] = run_full_test_suite(skip_scenarios)
     return data
 
 
@@ -1480,6 +1718,59 @@ def compare(base: dict, cur: dict, perf_tol: float,
         if worst[0] > perf_tol and (grp != "hw" or worst[1] > 5.0):
             fails.append(f"{grp} perf regression: {worst[2]} ({worst[0]:+.2f}%, {worst[1]:+.2f} ins)")
 
+    # 6. DSP Slew Rate & Click-Suppression dB Parity
+    if "slew_parity" in cur:
+        cs = cur["slew_parity"]
+        print(f"\n[DSP Slew Rate & Click-Suppression dB Parity] worst={cs.get('worst_db', 0.0):+.1f} dB, {cs.get('over_limit', 0)} over limit")
+        if cs.get("over_limit", 0) > 0:
+            fails.append(f"slew_test has {cs['over_limit']} controls over limit (worst: {cs.get('worst_db', 0.0):+.1f} dB)")
+        if "slew_parity" in base:
+            bs = base["slew_parity"]
+            slew_diffs = []
+            b_rows = bs.get("rows", {})
+            c_rows = cs.get("rows", {})
+            for k, b_entry in b_rows.items():
+                if k in c_rows:
+                    c_entry = c_rows[k]
+                    col_diffs = []
+                    for col in ("trk", "kit", "snd", "mst"):
+                        bv = b_entry.get(col)
+                        cv = c_entry.get(col)
+                        if bv is None and cv is None:
+                            continue
+                        if bv is None or cv is None:
+                            col_diffs.append(f"{col}: {bv} -> {cv}")
+                        elif abs(cv - bv) > 0.1:
+                            col_diffs.append(f"{col}: {bv:+.1f} -> {cv:+.1f} ({cv - bv:+.1f} dB)")
+                    if col_diffs:
+                        slew_diffs.append((k, col_diffs))
+            if slew_diffs:
+                fails.append(f"slew parity mismatch in {len(slew_diffs)} controls (>0.1 dB delta)")
+                for k, diffs in slew_diffs[:15]:
+                    print(f"  DIFF slew {k:30s} {', '.join(diffs)}")
+            elif cs.get("over_limit", 0) == 0:
+                print(f"    ok   all {len(c_rows)} slew controls match baseline within 0.1 dB tolerance")
+
+    # 7. Functional test suite parity
+    if "functional" in cur:
+        cf = cur["functional"]
+        print(f"\n[Functional Test Suite] cur all_passed={cf.get('all_passed', False)}, scenarios={cf.get('scenarios_passed', 0)}")
+        if not cf.get("all_passed", False):
+            fails.append(f"Functional test suite failed: {cf.get('failed_tests', [])}")
+            for ft in cf.get("failed_tests", [])[:10]:
+                print(f"  FAIL test: {ft}")
+        if "functional" in base:
+            bf = base["functional"]
+            b_tests = bf.get("tests", {})
+            c_tests = cf.get("tests", {})
+            dropped = [k for k, v in b_tests.items() if v == "ok" and c_tests.get(k) != "ok"]
+            if dropped:
+                fails.append(f"Functional tests dropped or regressed: {dropped}")
+                for dt in dropped[:10]:
+                    print(f"  REGRESSION test: {dt} was 'ok', now '{c_tests.get(dt)}'")
+            elif cf.get("all_passed", False):
+                print(f"    ok   all {len(c_tests)} tests passed cleanly")
+
     print("\n" + "=" * 78)
     if warns:
         print("WARNINGS:")
@@ -1533,6 +1824,14 @@ def main():
             screens_dir=screens_dir,
             skip_card_host=args.skip_card_host,
         )
+        slew = cur.get("slew_parity", {})
+        if slew.get("over_limit", 0) > 0:
+            print(f"\nERROR: Cannot save baseline: slew_test failed with {slew['over_limit']} controls over limit (worst: {slew.get('worst_db', 0.0):+.1f} dB)!", file=sys.stderr)
+            return 1
+        func = cur.get("functional", {})
+        if not func.get("all_passed", True):
+            print(f"\nERROR: Cannot save baseline: functional tests failed: {func.get('failed_tests', [])}!", file=sys.stderr)
+            return 1
         base_path.write_text(json.dumps(cur, indent=2) + "\n")
         print(f"\nSaved baseline to {args.baseline} (with {len(cur.get('ui_screens', {}))} screens in {screens_dir})")
         return 0
