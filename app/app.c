@@ -75,6 +75,9 @@ static void res_load(void)
 }
 
 /* ---- the contract */
+#if LOOM_CARD
+static uint8_t boot_none;                           /* the flash had no project at power-on (card_up) */
+#endif
 void app_init(void)
 {
 #ifndef PLAT_HOST
@@ -108,6 +111,9 @@ void app_init(void)
     d909_res_get = res_samples;                     /* the 909 cymbals' samples: the resource region (fm1.toml) */
 #endif
     project_load(project_last_slot());              /* the slot used last; defaults when nothing (or another format) is saved */
+#if LOOM_CARD
+    boot_none = !project_exists(proj_slot);         /* (nothing in the flash: the card may have it, card_up) */
+#endif
     presets_load();
     engine_init(&pats, proj_par);
     project_apply();
@@ -170,7 +176,15 @@ static void card_up(void)                           /* the card (or the USB driv
         plat_sd_cache(efx_pool[lent], CARD_CACHE_NB * sizeof efx_pool[0]);
     if (plat_sd_start() == 0)                       /* the card: the slots' files (main loop from here: docs/SD.md) */
     {
-        lproj_mount();                              /* (the projects not open: on the card, lproj.c) */
+        if (lproj_mount() && boot_none && !ui_dirty()) {   /* the flash held no project (an install of the other build
+                                                     * erases its data), the card does: the one saved last, as at
+                                                     * power-on, while nothing has been changed since */
+            engine_transport(0);
+            engine_panic();
+            project_load(project_last_slot());
+            after_load();
+        }
+        boot_none = 0;
         cse_check();
         clib_scan();
         lcard_boot();                               /* (the project's samples: its table) */
@@ -281,9 +295,9 @@ static void drive_found(void)                       /* a USB drive on the host, 
         drive_bench();                      /* (a test build: the USB port the drive's, card_stat.py reads them later) */
 #endif
     if (plat_sd_state() == 1)
-        say("USB DRIVE", "ready");
+        say_bb(S_USB_DRIVE, S_READY);
     else
-        say_no("USB DRIVE", plat_sd_what(plat_sd_state()));
+        say_no_bs(S_USB_DRIVE, plat_sd_what(plat_sd_state()));
 }
 static void drive_poll(void)
 {
@@ -295,7 +309,7 @@ static void drive_poll(void)
         if (!plat_usb_session())
             port_host();
         else
-            say_no("USB HOST", "on a computer");   /* (the computer unplugged: the host started, below) */
+            say_no_bb(S_USB_HOST, S_ON_A_COMPUTER);   /* (the computer unplugged: the host started, below) */
     }
     if (!drive_wait && want_host() && plat_drive() != PLAT_DRIVE_USB && plat_usb_host_state() == USBH_OFF) {
         if (plat_usb_alive())                    /* (a computer at boot, then unplugged: the drive looked for once */
@@ -327,21 +341,18 @@ static void drive_poll(void)
     }
     {   /* the host's messages, CARD either way: a MIDI device plays (one device at a time); CARD the USB drive, a drive
          * found is the card and a session lost with the card up is the drive's */
-        static const char *const MSG[][2] = {{0, 0}, {"USB HOST", "plug in a device"}, {0, 0},
-                                             {"USB MIDI", "connected"}, {"NOT SUPPORTED", "not MIDI or a drive"},
-                                             {"NOT SUPPORTED", "a low-speed device"}, {"USB MIDI", "lost"},
-                                             {"USB DRIVE", "set CARD to USB drive"}};
+        static const uint16_t MSG[][2] = {{BPE_NULL, BPE_NULL}, {S_USB_HOST, S_PLUG_IN_A_DEVICE}, {BPE_NULL, BPE_NULL}, {S_USB_MIDI, S_CONNECTED}, {S_NOT_SUPPORTED, S_NOT_MIDI_OR_A_DRIVE}, {S_NOT_SUPPORTED, S_A_LOW_SPEED_DEVICE}, {S_USB_MIDI, S_LOST}, {S_USB_DRIVE, S_SET_CARD_TO_USB_DRIVE}};
         const int drv = plat_drive() == PLAT_DRIVE_USB;
         if (drv && m == USBH_MSG_DRIVE) {
             drive_found();
         } else if (drv && m == USBH_MSG_LOST && plat_sd_state() == 1) {
             card_down();
-            say_no("USB DRIVE", "lost");
-        } else if (m > USBH_MSG_NONE && m <= USBH_MSG_DRIVE && MSG[m][0]) {
+            say_no_bb(S_USB_DRIVE, S_LOST);
+        } else if (m > USBH_MSG_NONE && m <= USBH_MSG_DRIVE && MSG[m][0] != BPE_NULL) {
             if (m == USBH_MSG_MIDI || m == USBH_MSG_ON)
-                say(MSG[m][0], MSG[m][1]);
+                say_bb(MSG[m][0], MSG[m][1]);
             else
-                say_no(MSG[m][0], MSG[m][1]);
+                say_no_bb(MSG[m][0], MSG[m][1]);
         }
     }
 }
@@ -644,18 +655,16 @@ int card_streaming(void)
  * since 0.19, fm1.toml usb_host: its 3.8 KB of flash for the engines) */
 static void usb_host_poll(void)
 {
-    static const char *const MSG[][2] = {{0, 0}, {"USB MIDI HOST", "plug in a powered hub"}, {"USB", "to a computer"},
-                                         {"USB MIDI", "connected"}, {"NO USB MIDI", "on that device"},
-                                         {"NOT SUPPORTED", "a low-speed device"}, {"USB MIDI", "lost"}};
+    static const uint16_t MSG[][2] = {{BPE_NULL, BPE_NULL}, {S_USB_MIDI_HOST, S_PLUG_IN_A_POWERED_HUB}, {S_USB, S_TO_A_COMPUTER}, {S_USB_MIDI, S_CONNECTED}, {S_NO_USB_MIDI, S_ON_THAT_DEVICE}, {S_NOT_SUPPORTED, S_A_LOW_SPEED_DEVICE}, {S_USB_MIDI, S_LOST}};
     int m = plat_usb_host_msg();
     if (plat_usb_lost())
         for (int t = 0; t < NTRK; t++)
             engine_keys_off(t);
     if (m > USBH_MSG_NONE && m <= USBH_MSG_LOST) {
         if (m == USBH_MSG_NOMIDI || m == USBH_MSG_LOW || m == USBH_MSG_LOST)
-            say_no(MSG[m][0], MSG[m][1]);
+            say_no_bb(MSG[m][0], MSG[m][1]);
         else
-            say(MSG[m][0], MSG[m][1]);
+            say_bb(MSG[m][0], MSG[m][1]);
     }
 }
 #endif
@@ -684,6 +693,7 @@ void app_frame(void)
         redraw_due = 0;
         ui_redraw();
     }
+    lproj_tick(seq.playing || card_streaming());    /* (the open project's copy on the card, after a save) */
 #endif
     plat_usb_audio_full(proj.usb_full != 0);        /* Setup's USB AUDIO: follows the knob, full, or stereo (full,
                                                      * the master alone) */
@@ -773,10 +783,9 @@ void app_card_scanning(uint32_t files, int sorting)
     last = now;
     cv_begin(240, 64, t->bg);
     {
-        const char *h = "Reading the card";
-        int32_t w = text_w(&FONT_B, h);
-        cv_text((240 - w) / 2, 4, &FONT_B, h, t->text);
-        s_cat(num_s(files, s_cat(b, sorting ? "sorting " : "")), files == 1 ? " file" : " files");
+        int32_t w;
+        text_c_b(120, 4, &FONT_B, S_READING_THE_CARD, t->text);
+        s_cat(num_s(files, bpe_cat(b, sorting ? S_SORTING : S_EMPTY_5)), files == 1 ? " file" : " files");
         w = text_w(&FONT_S, b);
         cv_text((240 - w) / 2, 34, &FONT_S, b, t->dim);
     }
@@ -789,7 +798,15 @@ void app_card_scanning(uint32_t files, int sorting)
  * what is not saved stays so); no saving while a backup streams; a restore: everything from the flash again */
 int app_backup_playing(void) { return seq.playing != 0; }
 void app_backup_flush(void) {}
-void app_backup_hold(int on) { store_held = (uint8_t)(on != 0); }
+void app_backup_hold(int on)
+{
+#if LOOM_CARD
+    if (on)
+        lproj_flush();                              /* (the open project's copy on the card first: a restore's commit
+                                                     * erases the flash's projects, and a slot past 3 isn't in it) */
+#endif
+    store_held = (uint8_t)(on != 0);
+}
 void app_backup_restored(void)
 {
 #if LOOM_CARD

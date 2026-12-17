@@ -6,7 +6,7 @@ projnew
 wait 100
 tap ENV
 wait 100
-expect page Envelope
+expect page Amp_env
 listen
 press GLO
 wait 100
@@ -16,7 +16,7 @@ said MUTED T3
 expect mix3 1
 expect amute 4
 expect mute 0
-expect page Envelope
+expect page Amp_env
 tapkey b5
 wait 100
 said MUTED T6
@@ -30,7 +30,7 @@ said UNMUTED T3
 expect amute 32
 release GLO
 wait 200
-expect page Envelope
+expect page Amp_env
 leds
 # a black key let go after GLO, and the knobs with GLO held: no page opened either
 press GLO
@@ -39,7 +39,7 @@ turn K1 2
 wait 50
 release GLO
 wait 100
-expect page Envelope
+expect page Amp_env
 # Arrange: its own black keys are the scene's mutes; with GLO held, the mixer's
 tap HOME
 wait 100
@@ -79,3 +79,62 @@ expect mix3 0
 release GLO
 wait 100
 expect page Steps
+# a kit's black key held (T1) with GLO: white keys mute its sounds, the track itself as it was; the page stays
+tap ENV
+wait 100
+press GLO
+wait 100
+key b0 down
+wait 300
+leds
+tapkey w1
+wait 100
+said MUTED snare
+leds
+key b0 up
+wait 100
+expect mix1 0
+# HOME + a black key solos its track; again: the solo over
+press HOME
+tapkey b3
+release HOME
+wait 100
+expect amute 247
+press HOME
+tapkey b3
+release HOME
+wait 100
+expect amute 0
+release GLO
+wait 100
+expect page Amp_env
+# no key made a sound on the way (EDIT, where they all play the track): none predicted to play and taken back
+turn ALGO 2
+wait 100
+tap EDIT
+wait 200
+press GLO
+wait 100
+key b0 down
+wait 200
+tapkey w1
+wait 100
+tapkey w4
+wait 100
+key b0 up
+wait 100
+tapkey b3
+wait 100
+tapkey b5
+wait 100
+release GLO
+wait 100
+expect tkmiss 0
+# a kit with some of its sounds muted, not all: its black key flashes (T1: seen at both its phases over 600 ms)
+tap GLO
+wait 100
+leds
+wait 200
+leds
+wait 200
+leds

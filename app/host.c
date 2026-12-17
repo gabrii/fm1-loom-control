@@ -424,7 +424,7 @@ static void steps_print(int t, int p)
         printf("steps: no track %d pattern %d\n", t, p);
         return;
     }
-    printf("  track %d pattern %d: %d steps, scale %d, nlen %d\n", t, p, tp_len(tp), tp->scale, tp->nlen);
+    printf("  track %d pattern %d: %d steps, scale %d, nlen %d\n", t, p, tp_len(tp), (int)TP_SC(tp), tp->nlen);
     for (s = 0; s < tp_len(tp); s++) {
         const step_t *st = pat_st(&pats, tp, s);
         if (step_empty(st) && !st->comp && !st->comp2 && !st->cond)
@@ -510,6 +510,8 @@ int app_expect(const char *what, int *got)
         *got = seq.playing;
     else if (!strcmp(what, "degree"))               /* the conductor's chord: its degree */
         *got = (int8_t)seq.brain_deg;
+    else if (!strcmp(what, "glfo"))                 /* the shared LFO now, -100..100 (a pump: -depth at a hit) */
+        *got = (int)(engine_glfo_now() * 100.0f);
     else if (!strcmp(what, "sounding")) {           /* the selected track's lowest note on, as MIDI out has it (0: none) */
         const int trk = sel_trk();
         *got = 0;
@@ -673,7 +675,7 @@ int app_expect(const char *what, int *got)
         *got = seq.cl_left;
     else if (!strcmp(what, "used"))                 /* the scenes that exist: bit s-1 for scene s */
         for (int i = *got = 0; i < NSCENE; i++)
-            *got |= pats.scene[i].used << i;
+            *got |= (pats.scene[i].used != 0) << i;
     else if (!strcmp(what, "voices"))
         *got = eng_voices;
     else if (!strncmp(what, "held", 4) && isnum(what + 4) && atoi(what + 4) >= 1 && atoi(what + 4) <= NTRK) {
@@ -793,7 +795,7 @@ static void cuts_sweep(void)
 {
     static const uint8_t NOT[] = {A_SL_ADD, A_SL_REMOVE, A_SL_START, A_SL_SAMPLE, A_PASTE_SOUND, A_SAVE_PRESET, A_NEW_PROJ, A_USB_AUDIO, A_SAVE_TO, A_AUTOSAVE, A_SAVE_KIT,
                                   A_USB_HOST, A_BT_MIDI, A_BT_AUDIO, A_BT_ADEV, A_BT_DEVICE, A_BT_DEV, A_BT_LOOK,
-                                  A_BT_FORGET, A_BT_DISCONNECT, A_LARGE_TYPE, A_THEME, A_CPU, A_PROJ1, A_PROJ2, A_PROJ3};
+                                  A_BT_FORGET, A_BT_DISCONNECT, A_LARGE_TYPE, A_THEME, A_CPU};
     cuts_t c[NTRK];
     int done = 0, locks = 0;
     for (int t = 0; t < NTRK; t++) {
@@ -807,6 +809,7 @@ static void cuts_sweep(void)
             int k, skip = 0;
             for (k = 0; k < (int)sizeof NOT; k++)
                 skip |= NOT[k] == a;
+            skip |= a >= A_PROJ1 && a <= A_PROJ_LAST;
             if (skip)
                 continue;
             clip_ok = 1, clip_trk = (uint8_t)trk, clip_pat = (uint8_t)((pt + 1) % NPATT), clip_kind = (uint8_t)(a % 3), clip_from = 2;
@@ -826,7 +829,8 @@ static void cuts_sweep(void)
             }
             action_run(a);
             run_ms(2);
-            if (!cuts_kept(c, ACTION_NAME[a], a))
+            char ab[BPE_STR_MAX + 1];
+            if (!cuts_kept(c, bpe_str(ACTION_NAME_OFF[a], ab), a))
                 return;
             do_undo(0);
             do_undo(1);
@@ -1280,6 +1284,30 @@ static int expect_more(const char *what, const char *a, const char *b, const cha
             host_fails++;
         } else
             printf("  ok pool %s %s == 0x%03x\n", t, pt, got);
+    } else if (!strcmp(what, "euc")) {             /* expect euc T PAT E FIELD VALUE: Euclid's entry E (from 1), FIELD 0 pulses,
+                                                     * 1 length, 2 rotate, 3 velocity, 4 the note; none: 0 */
+        int t = 0, pt = 0, e = 0, f = 0, want = 0;
+        sscanf(plat_host_line, "%*s %*s %d %d %d %d %d", &t, &pt, &e, &f, &want);
+        const int v = lane_val(pats.lane, NLANE, t - 1, pt - 1, LANE_EUC, f == 4 ? EU_NOTE : EU_AT(e - 1) + f);
+        host_fails += (v == LOCK_NONE ? 0 : v) != want;
+        printf("%s euc %d %d %d %d: %d (want %d)\n", (v == LOCK_NONE ? 0 : v) == want ? "  ok" : "FAIL", t, pt, e, f,
+               v == LOCK_NONE ? 0 : v, want);
+    } else if (!strcmp(what, "chordon")) {         /* expect chordon N1 N2 ..: the selected track sends exactly these notes */
+        const int trk = sel_trk();
+        uint32_t want[4] = {0}, got[4] = {0};
+        char *q = strstr(plat_host_line, "chordon") + 7;
+        int v, used;
+        while (sscanf(q, "%d%n", &v, &used) == 1 && v >= 0 && v < 128)
+            want[v >> 5] |= 1u << (v & 31), q += used;
+        for (int w = 0; trk < NTRK && w < 4; w++)
+            got[w] = seq.player[trk].sent[w];
+        int same = !memcmp(want, got, sizeof got);
+        printf("%s chordon:", same ? "  ok" : "FAIL");
+        for (int n = 0; n < 128; n++)
+            if (got[n >> 5] >> (n & 31) & 1u)
+                printf(" %d", n);
+        printf("\n");
+        host_fails += !same;
     } else if (!strcmp(what, "lane")) {            /* expect lane T PAT PARAM N: the steps a lock / motion lane holds */
         char t[16] = {0}, pt[16] = {0}, pn[24] = {0}, nv[16] = {0};
         int ln, got = 0;
@@ -1468,7 +1496,8 @@ static int host_row_find_at(const char *nm, size_t l, int ci, int pick, int dept
     list_build();
     for (int pass = 0; pass < 2; pass++)             /* (a row in use first: PASTE is in two sections, one dimmed) */
         for (int r = 0; r < lst.n; r++) {
-            const char *rn = lst.row[r].name;
+            char rnb[BPE_STR_MAX + 1];
+            const char *rn = row_name(r, rnb);
             if ((pick && !list_pickable(r)) || (!pass && lst.row[r].off))
                 continue;
             if (ci ? ieq(rn, want) : strlen(rn) == l && !strncmp(rn, nm, l))
@@ -1519,6 +1548,8 @@ static int param_of(const char *s)                 /* a TP_* name, dK.NAME (drum
             for (k = 0; k < DP_N + DPX_N; k++)       /* (k5..k8: the key's knobs 5..8, TP_DRUMX) */
                 if (k < DP_N ? ieq(dot + 1, DPN[k]) : (dot[1] == 'k' && dot[2] == (char)('5' + k - DP_N) && !dot[3]))
                     return k < DP_N ? TP_DRUM(key - 1, k) : TP_DRUMX(key - 1, k - DP_N);
+        if (dot && key >= 1 && key <= NDRUM && (ieq(dot + 1, "fattack") || ieq(dot + 1, "fdecay")))   /* its filter envelope */
+            return TP_DFE(key - 1, ieq(dot + 1, "fdecay") ? DFE_D : DFE_A);
     }
     for (k = 0; k < TP_DRUM0; k++)
         if (ieq(s, TPN[k]))
@@ -1901,8 +1932,9 @@ static int song_cmd(const char *cmd)
         list_build();
         for (uint32_t i = 0; i < lst.n; i++) {
             int k = lst.row[i].kind, set = k == LK_PICK && pick_sets(lst.row[i].id);
+            char rnb[BPE_STR_MAX + 1];
             printf("LIST\t%s\t%s\t%s\t%s\t%s\n", page_name_of(ui.page, sel_trk()), KIND[k % 6],
-                   k == LK_PICK ? (set ? "setting" : "choice") : "", lst.row[i].name, lst.row[i].val);
+                   k == LK_PICK ? (set ? "setting" : "choice") : "", row_name(i, rnb), lst.row[i].val);
         }
     } else if (!strcmp(cmd, "large")) {             /* large 0|1: large type (Setup > SEL > LARGE TYPE) off or on */
         large_type_set(n > 1 && atoi(w[1]) != 0);
@@ -2087,7 +2119,7 @@ static int song_cmd(const char *cmd)
                 ;
             if (k == NTS)
                 host_die("no scale", w[4]);
-            tp->scale = (uint8_t)k;
+            tp->scale = (uint8_t)(k | (int)TP_DIR(tp) << 4);
         }
         if (n > 5)
             tp->nlen = (uint8_t)atoi(w[5]);
@@ -2116,6 +2148,15 @@ static int song_cmd(const char *cmd)
                 if (vel > st->vel)
                     st->vel = (uint8_t)vel;
             }
+    } else if (!strcmp(cmd, "euc")) {               /* euc T PAT E PULSES LEN ROT VEL [NOTE]: Euclid's entry E (a kit's
+                                                     * sound 1..11, a synth track's 1) on pattern PAT (pattern.h LANE_EUC) */
+        const int t = atoi(w[1]) - 1, pt = atoi(w[2]) - 1, e = atoi(w[3]) - 1;
+        if (n < 8 || t < 0 || t >= NSEQT || pt < 0 || pt >= NPATT || e < 0 || e >= NDRUM)
+            host_die("euc T PAT E PULSES LEN ROT VEL [NOTE]", "");
+        for (int k = 0; k < 4; k++)
+            step_val_put(t, pt, LANE_EUC, EU_AT(e) + k, atoi(w[4 + k]) ? atoi(w[4 + k]) : LOCK_NONE);
+        if (n > 8)
+            step_val_put(t, pt, LANE_EUC, EU_NOTE, atoi(w[8]));
     } else if (!strcmp(cmd, "notes")) {             /* notes T PAT S LEN VEL N1 [N2 [N3 [N4]]] */
         tpat_t *tp = pat_or_die(w[1], w[2]);
         step_t *st = step_or_die(tp, w[3]);
@@ -2269,12 +2310,13 @@ static int song_cmd(const char *cmd)
             host_die("patloop T PAT FROM TO", "");
         tp->lstart = (uint8_t)(atoi(w[3]) - 1);
         tp->lend = (uint8_t)atoi(w[4]);
-    } else if (!strcmp(cmd, "scenedef")) {          /* scenedef N P1 .. P10 */
+    } else if (!strcmp(cmd, "scenedef")) {          /* scenedef N P1 .. P10 ("-": no pattern, tracks 1..8) */
         int sc = atoi(w[1]) - 1;
         if (sc < 0 || sc >= NSCENE)
             host_die("no scene", w[1]);
         for (t = 0; t < NSEQT; t++)
-            pats.scene[sc].pat[t] = (uint8_t)(n > 2 + t && atoi(w[2 + t]) > 0 ? (atoi(w[2 + t]) - 1) % NPATT : 0);
+            pats.scene[sc].pat[t] = (uint8_t)(n > 2 + t && w[2 + t][0] == '-' && t < NTRK ? PAT_NONE   /* ("-": none) */
+                                              : n > 2 + t && atoi(w[2 + t]) > 0 ? (atoi(w[2 + t]) - 1) % NPATT : 0);
         pats.scene[sc].used = 1;
         pats.scene[sc].brain_key = seq.brain_key;
         pats.scene[sc].brain_scale = seq.brain_scale;
@@ -2881,7 +2923,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         int slot = a ? atoi(a) - 1 : -1, len, k, p, t, nl = 0;
         if (slot < 0 || slot >= NPROJ)
             host_die("upgrade9 SLOT", "");
-        len = plat_store_load(OBJ_PROJ(slot, 0), old, sizeof old);
+        len = plat_store_load(OBJ_SLOT(slot, 0), old, sizeof old);
         if (len != O_TRK + NALLTRK * OTRK || get32(old) != PROJ_MAGIC || get32(old + 4) != 9u)
             host_die("upgrade9: no format-9 project in slot", a);
         proj_slot = (uint8_t)slot;
@@ -2924,6 +2966,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             host_die("upgrade9: not saved", a);
         printf("upgrade9: slot %d made format %u (%d lanes)\n", slot + 1, PROJ_FORMAT, nl);
     }
+#if LOOM_CARD
+    else if (!strcmp(cmd, "projwipe")) {           /* projwipe: every project's objects gone from the flash, as an install
+                                                    * of the standard build and back leaves it (its data erased) */
+        for (int s = 0; s < NPLACE; s++)
+            for (int k = PROJ_NOBJ - 1; k >= 0; k--)
+                loom_store_save(OBJ_PROJ(s, k), io_buf, 0);
+    }
+#endif
     else if (!strcmp(cmd, "storesave") || !strcmp(cmd, "storeload")) {   /* storesave FILE / storeload FILE: the
                                                      * simulated flash's store objects to a file and back (an old
                                                      * build's projects, for the migrations' tests) */

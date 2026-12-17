@@ -22,6 +22,7 @@
  * the detune offsets and curve, the pans, the keytracked high-pass. cane and voile are Mutable Instruments Braids'
  * models (Copyright 2012 Emilie Gillet, MIT), ported in dsp/braids.h (MIT), included below. acid is X0X's TB-303
  * (dsp/bass303.c, GPL-3.0-only: its own unit, so a LOOM-8 built with it is GPL-3.0 as a whole). */
+#include "../seq/chords.h"
 #include "synth.h"
 #include "../diag.h"
 #include "efx.h"
@@ -60,8 +61,6 @@ static inline float glide_to(float from, float to)
     float d = to - from;
     return d < SLEW_SNAP && d > -SLEW_SNAP ? to : from + d * BRIGHT_SLEW;
 }
-#define LD_PITCH (-2)                         /* the LFO destination "pitch" (no TP_* holds it) */
-#define LD_NONE (-1)
 /* the sample loops must be inlined into their callers (the compiler folds their constant arguments
  * away); left to itself it outlines the bigger ones, at a call with thirty spills a sub-block */
 #if defined(__GNUC__) || defined(__clang__)
@@ -103,6 +102,8 @@ static const char *const VSHAPE_N[5] = {"square", "sine", "ramp", "saw", "random
 static const char *const TSHAPE_N[5] = {"sine", "saw", "expo", "square", "blip"};
 static const char *const LDEST_N[NLD] = {"synth", "envelope", "filter", "voice", "synth free", "env free", "filter free",
                                          "voice free"};
+static const char *const MRUN_N[NLD] = {"per note", "free", "free", "free", "free", "free", "free", "free"};   /* a MIDI
+                                                  * track's LFO: TP_LDEST 0 restarts on its notes, any other runs free */
 static const char *const DUCK_N[DUCK_KICK + 1] = {"track 1", "track 2", "track 3", "track 4", "track 5", "track 6", "track 7",
                                        "track 8", "conductor", "throws", "metro", "kicks"};
 static const char *const PLAYER_N[NPL] = {"off", "arp", "strum", "hold", "random"};
@@ -126,7 +127,7 @@ static const char *const AMPP_N[4] = {"volume", "pitch", "pan", "insert 1"};
 static const char *const OCT_N[5] = {"-2", "-1", "0", "+1", "+2"};
 static const char *const EF_N[NEF] = {"off", "drive", "rat", "fold", "crush", "ring", "tilt", "tape", "sampler", "lofi",
                                      "tremolo", "phaser", "univibe", "chorus", "juno", "autowah", "delay", "rumble",
-                                     "reverb"};   /* (dsp/efx.c EFX[]'s names: synth_test checks they agree) */
+                                     "reverb", "gate"};   /* (dsp/efx.c EFX[]'s names: synth_test checks they agree) */
 static const char *const SMODE_N[NSM] = {"one-shot", "loop", "reverse", "ping-pong"};
 static const char *const SLICES_N[SL_NCOUNT] = {"4", "8", "16", "32", "custom"};
 static const char *const DFTYPE_N[NDF] = {"off", "lp", "hp", "bp"};
@@ -246,7 +247,7 @@ static smp_cache_t smp_xc[SMP_NXF];
 static uint8_t smp_xo[SMP_NXF] = {NVOICE, NVOICE, NVOICE, NVOICE};
 
 #define NTP_LOCK TP_DRUM0             /* the synth's locks: the kit's own parameters never reach a voice */
-#define NTP_LOCK2 (NTP - TP_O2FINE)   /* and the ones after the kit's (knit's osc 2: fine, wave, shape), after them */
+#define NTP_LOCK2 (TP_DFE0 - TP_O2FINE)   /* and the ones after the kit's (knit's osc 2: fine, wave, shape), after them */
 typedef struct {
     uint8_t lock[NTP_LOCK + NTP_LOCK2];
     perf_t perf;
@@ -295,7 +296,8 @@ struct synth {
     trk_t t[NTRK];
     voice_t v[NVOICE];
     float goff[NCK];                  /* the shared LFO's offset at each chunk of the block (knob units, +-127) */
-    float g_ph, g_sh, g_now;          /* its phase, its random value, its value at the block's end (-1..1) */
+    float g_ph, g_sh, g_now;          /* its phase, its random value, its value at the block's end (-1..1); a pump
+                                       * (GS_PUMP) has neither: g_ph its hit's hold (s), g_sh its duck (1 at a hit) */
     uint32_t g_rng;                   /* (its random steps' generator)*/
     uint8_t grp[NVOICE];              /* this block: a voice on its track's bus, its track + 1 (bus_prepare; 0: on its own) */
     int8_t lead[NTRK];                /* each track's bus's first voice this block, which renders them all (-1 none) */
@@ -433,7 +435,7 @@ static inline int P(const synth_t *s, int trk, int p)      /* the knob, or its l
 }
 static inline int lock_at(int p)                           /* a parameter's place in lock[], -1 none */
 {
-    return p >= 0 && p < NTP_LOCK ? p : p >= TP_O2FINE && p < NTP ? NTP_LOCK + p - TP_O2FINE : -1;
+    return p >= 0 && p < NTP_LOCK ? p : p >= TP_O2FINE && p < TP_DFE0 ? NTP_LOCK + p - TP_O2FINE : -1;
 }
 static inline int P2(const synth_t *s, int trk, int p)     /* P for one past the kit's (TP_O2FINE on) */
 {
@@ -871,7 +873,7 @@ static inline float knit_detune(float x)
         return 0.02f + (x - 0.1f) * 0.575f;
     return 0.25f + (x - 0.5f) * 1.5f;
 }
-SY_INLINE void knit_hp(float *x, float *lo, float *bp, float f, int m)
+static __attribute__((noinline)) void knit_hp(float *x, float *lo, float *bp, float f, int m)
 {
     float l = *lo, b = *bp;
     int i;
@@ -1213,6 +1215,30 @@ static __attribute__((noinline)) void knit_analog(voice_t *v, float *xl, float *
         v->kan_lp[ch] = fm_flush(y);
     }
 }
+static __attribute__((noinline)) void knit_osc_add_m(float *ph, float d, float pw, float mix, float gl,
+                                                     float *xl, int m)
+{
+    knit_osc_seg(ph, d, pw, mix, gl, gl, xl, xl, m, 0, 0);
+}
+static __attribute__((noinline)) void knit_osc_add_s(float *ph, float d, float pw, float mix, float gl, float gr,
+                                                     float *xl, float *xr, int m)
+{
+    knit_osc_seg(ph, d, pw, mix, gl, gr, xl, xr, m, 1, 0);
+}
+static __attribute__((noinline)) void knit_sub_sine(voice_t *v, float *xl, float *xr, int m, int stereo, float drs)
+{
+    const cfg_t *c = &v->c;
+    float p = v->o[8], d = c->ex[15] * drs, gs = c->ex[16], gn = c->ex[17];
+    for (int i = 0; i < m; i++) {
+        float x;
+        p = step1(p, d);
+        x = fm_sin_pi((p < 0.5f ? p : p - 1.0f) * FM_TWO_PI) * gs + frand(&v->rng) * gn;
+        xl[i] += x;
+        if (stereo)
+            xr[i] += x;
+    }
+    v->o[8] = p;
+}
 SY_INLINE void knit_loop(voice_t *v, float *xl, float *xr, int m, const int stereo)
 {
     const cfg_t *c = &v->c;
@@ -1223,7 +1249,7 @@ SY_INLINE void knit_loop(voice_t *v, float *xl, float *xr, int m, const int ster
                                                                       v->flt.level)
                                            : c->ex[4];   /* (the sweep on its width: the Prophet's Poly-Mod on PW) */
     float d[KNIT_MAX + 1], gg[2 * KNIT_MAX + 2];
-    int i, k;
+    int k;
     for (k = 0; k < n; k++) {                    /* the voices: the centre, then the pairs (upper right, lower left); an
                                                   * even count's last voice has no lower one: the centre is its partner,
                                                   * on the left (fm1-loom#15: it leaned right) */
@@ -1241,9 +1267,12 @@ SY_INLINE void knit_loop(voice_t *v, float *xl, float *xr, int m, const int ster
     for (k = 0; k < n; k++)                      /* the voices: the centre first (it sets the buffers), then the pairs */
         if (ix > 0.0f)
             knit_osc_fm(&v->o[k], d[k], pw, mix, gg[2 * k], gg[2 * k + 1], xl, xr, m, stereo, !k, x2, ix);
-        else if (k)
-            knit_osc_seg(&v->o[k], d[k], pw, mix, gg[2 * k], gg[2 * k + 1], xl, xr, m, stereo, 0);
-        else
+        else if (k) {
+            if (stereo)
+                knit_osc_add_s(&v->o[k], d[k], pw, mix, gg[2 * k], gg[2 * k + 1], xl, xr, m);
+            else
+                knit_osc_add_m(&v->o[k], d[k], pw, mix, gg[2 * k], xl, m);
+        } else
             knit_osc_seg(&v->o[0], d[0], pw, mix, gg[0], gg[1], xl, xr, m, stereo, 1);
     if (n > 1) {
         knit_hp(xl, &v->o[12], &v->o[13], c->ex[11], m);
@@ -1263,23 +1292,16 @@ SY_INLINE void knit_loop(voice_t *v, float *xl, float *xr, int m, const int ster
                 m2 = s2 < 0.5f ? s2 * 2.0f : 1.0f;
                 w2 = s2 < 0.5f ? 0.5f : 0.5f - (s2 - 0.5f) * 0.8f;
             }
-            knit_osc_seg(&v->o[7], d, w2, m2, c->ex[14], c->ex[14], xl, xr, m, stereo, 0);
+            if (stereo)
+                knit_osc_add_s(&v->o[7], d, w2, m2, c->ex[14], c->ex[14], xl, xr, m);
+            else
+                knit_osc_add_m(&v->o[7], d, w2, m2, c->ex[14], xl, m);
         }
     }
     if (v->ksub && c->ex[16] > 0.0f)             /* the sub a square or a narrow pulse (the 101's), and the noise */
         knit_sub_sq(v, xl, xr, m, stereo, drs);
-    else if (c->ex[16] > 0.0f || c->ex[17] > 0.0f) {  /* the sub (a sine an octave down) and the noise */
-        float p = v->o[8], d = c->ex[15] * drs, gs = c->ex[16], gn = c->ex[17];
-        for (i = 0; i < m; i++) {
-            float x;
-            p = step1(p, d);
-            x = fm_sin_pi((p < 0.5f ? p : p - 1.0f) * FM_TWO_PI) * gs + frand(&v->rng) * gn;
-            xl[i] += x;
-            if (stereo)
-                xr[i] += x;
-        }
-        v->o[8] = p;
-    }
+    else if (c->ex[16] > 0.0f || c->ex[17] > 0.0f)   /* the sub (a sine an octave down) and the noise */
+        knit_sub_sine(v, xl, xr, m, stereo, drs);
     if (v->kanalog)                              /* analog's softer edges and saturation, last */
         knit_analog(v, xl, xr, m, stereo);
 }
@@ -1467,7 +1489,7 @@ static float tl_cached(int own, const cs_src_t *fs, float span, uint32_t *rng, i
     return -1.0f;
 }
 #endif
-static tl_grain_t *tl_spawn(voice_t *v, unsigned ranges, int mine, const tl_cw_t *cw)
+static __attribute__((noinline)) tl_grain_t *tl_spawn(voice_t *v, unsigned ranges, int mine, const tl_cw_t *cw)
 {
     const cfg_t *c = &v->c;
     tl_grain_t *g = 0;
@@ -1564,6 +1586,50 @@ static tl_grain_t *tl_spawn(voice_t *v, unsigned ranges, int mine, const tl_cw_t
     g->on = 1;
     return g;
 }
+#if FM1B_SD
+static __attribute__((noinline)) void tl_scat_mark(const voice_t *v)
+{
+    cs_stream_t *st = &smp_cs[v->vi % NVOICE];
+    const cs_src_t *const ssrc = st->src;    /* (each read once: the other core may stop it meanwhile) */
+    void *const sring = st->ring;
+    const uint32_t ns = st->cap;
+    if (ssrc && ssrc->fmt == CS_DD4 && st->scat && sring && CS_TILES_OK(ns)) {   /* (tiles only on a packed file's ring) */
+        cs_tiles_t *t = (cs_tiles_t *)(void *)((uint8_t *)sring + ns * 512u);
+        const uint16_t mk = t->clk;   /* (once: the pump may move it meanwhile, on the other core) */
+        uint32_t nrq = 0;
+        for (int q = 0; q < TL_POOL; q++) {  /* (every grain reading this stream: any note's) */
+            const tl_grain_t *g = &tl_mem[q];
+            if (!g->on || g->c.st != (uint8_t)(v->vi % NVOICE + 1u))
+                continue;
+            const float fps = (float)ssrc->fps;
+            const float left = (1.0f - g->ph) / fm_maxf(g->dph, 1e-6f) * g->inc + (float)SMP_WIN,
+                        ah = fm_minf(left, (4.0f + fm_floorf(g->inc)) * fps);   /* (what it reads next: kept,
+                                              * and asked for; tiles further on may go, and come again) */
+            const float lo = g->dir < 0 ? (float)g->pos - ah : (float)g->pos - (float)SMP_WIN,
+                        hi = g->dir < 0 ? (float)g->pos + (float)SMP_WIN : (float)g->pos + ah;
+            const uint32_t a = lo > 0.0f ? (uint32_t)lo : 0u, b = (uint32_t)hi;
+            for (uint32_t r = 0; r < ns; r++)
+                if (t->n[r] && t->L0[r] < b && t->L0[r] + t->n[r] > a)
+                    t->use[r] = mk;
+            if (nrq < 8u && b > a && !cs_scat_has(st, a, b - a)) {
+                const uint32_t s0 = a / ssrc->fps, s1 = (b - 1u) / ssrc->fps;
+                t->rq_sec[nrq] = s0;
+                t->rq_n[nrq] = (uint8_t)(s1 - s0 + 1u > 255u ? 255u : s1 - s0 + 1u);
+                nrq++;
+            }
+        }
+        t->nrq = (uint8_t)nrq;               /* (the grains' next sectors: the pump reads these first) */
+        if (st->sw_n)
+            for (uint32_t r = 0; r < ns; r++)
+                if (t->n[r] && t->L0[r] < st->sw_at + st->sw_n && t->L0[r] + t->n[r] > st->sw_at)
+                    t->use[r] = mk;
+        for (uint32_t r = 0; r < ns; r++)    /* (long unread: kept within reach of the 16-bit clock) */
+            if ((int16_t)(uint16_t)(mk - t->use[r]) > 8000)
+                t->use[r] = (uint16_t)(mk - 8000u);
+        t->mk = mk;                          /* (the pass done: tiles not marked now may be replaced) */
+    }
+}
+#endif
 static __attribute__((noinline)) void tl_run(voice_t *v, float *xl, float *xr, int m)
 {
     const cfg_t *c = &v->c;
@@ -1691,48 +1757,8 @@ static __attribute__((noinline)) void tl_run(voice_t *v, float *xl, float *xr, i
 #if FM1B_SD
     if (cw && !cw->scat)
         tl_card_rd(v, cw->back);
-    if (cw && cw->scat) {                        /* (the tiles its grains will still read, and the place asked for:
-                                                  * marked read now, so the pump replaces others) */
-        cs_stream_t *st = &smp_cs[v->vi % NVOICE];
-        const cs_src_t *const ssrc = st->src;    /* (each read once: the other core may stop it meanwhile) */
-        void *const sring = st->ring;
-        const uint32_t ns = st->cap;
-        if (ssrc && ssrc->fmt == CS_DD4 && st->scat && sring && CS_TILES_OK(ns)) {   /* (tiles only on a packed file's ring) */
-            cs_tiles_t *t = (cs_tiles_t *)(void *)((uint8_t *)sring + ns * 512u);
-            const uint16_t mk = t->clk;   /* (once: the pump may move it meanwhile, on the other core) */
-            uint32_t nrq = 0;
-            for (int q = 0; q < TL_POOL; q++) {  /* (every grain reading this stream: any note's) */
-                const tl_grain_t *g = &tl_mem[q];
-                if (!g->on || g->c.st != (uint8_t)(v->vi % NVOICE + 1u))
-                    continue;
-                const float fps = (float)ssrc->fps;
-                const float left = (1.0f - g->ph) / fm_maxf(g->dph, 1e-6f) * g->inc + (float)SMP_WIN,
-                            ah = fm_minf(left, (4.0f + fm_floorf(g->inc)) * fps);   /* (what it reads next: kept,
-                                                  * and asked for; tiles further on may go, and come again) */
-                const float lo = g->dir < 0 ? (float)g->pos - ah : (float)g->pos - (float)SMP_WIN,
-                            hi = g->dir < 0 ? (float)g->pos + (float)SMP_WIN : (float)g->pos + ah;
-                const uint32_t a = lo > 0.0f ? (uint32_t)lo : 0u, b = (uint32_t)hi;
-                for (uint32_t r = 0; r < ns; r++)
-                    if (t->n[r] && t->L0[r] < b && t->L0[r] + t->n[r] > a)
-                        t->use[r] = mk;
-                if (nrq < 8u && b > a && !cs_scat_has(st, a, b - a)) {
-                    const uint32_t s0 = a / ssrc->fps, s1 = (b - 1u) / ssrc->fps;
-                    t->rq_sec[nrq] = s0;
-                    t->rq_n[nrq] = (uint8_t)(s1 - s0 + 1u > 255u ? 255u : s1 - s0 + 1u);
-                    nrq++;
-                }
-            }
-            t->nrq = (uint8_t)nrq;               /* (the grains' next sectors: the pump reads these first) */
-            if (st->sw_n)
-                for (uint32_t r = 0; r < ns; r++)
-                    if (t->n[r] && t->L0[r] < st->sw_at + st->sw_n && t->L0[r] + t->n[r] > st->sw_at)
-                        t->use[r] = mk;
-            for (uint32_t r = 0; r < ns; r++)    /* (long unread: kept within reach of the 16-bit clock) */
-                if ((int16_t)(uint16_t)(mk - t->use[r]) > 8000)
-                    t->use[r] = (uint16_t)(mk - 8000u);
-            t->mk = mk;                          /* (the pass done: tiles not marked now may be replaced) */
-        }
-    }
+    if (cw && cw->scat)                          /* (the tiles its grains will still read, and the place asked for) */
+        tl_scat_mark(v);
 #endif
     v->o[1] += c->ex[7] * (float)m;              /* the scan */
     v->o[1] -= fm_floorf(v->o[1]);
@@ -3648,12 +3674,32 @@ static int track_voices(const synth_t *s, int trk)
     return n;
 }
 
-/* knit's cap (brocade's, whose unison it took): at most knit_cap() of its voices in the pool, by the unison of the
- * track that wants one (six at six or fewer, five at seven: such a voice costs about two and a half ordinary ones).
- * A voice counts as what it will play (a steal's pending note: its track's engine). */
-static int knit_cap(const synth_t *s, int trk)
+/* a track whose voices are cheap (synth_voice_cost: about 3 to 7 units): it may have more of them */
+static int trk_light(const synth_t *s, int trk)
 {
-    return P(s, trk, TP_E3) >= 7 ? 5 : 6;
+    switch (P(s, trk, TP_ENGINE)) {
+    case EG_KNIT: return P(s, trk, TP_E3) <= 2 && !P2(s, trk, TP_KSYNC) && !P2(s, trk, TP_KSWEEP) &&
+                         !P2(s, trk, TP_KCROSS);
+    case EG_RAYON: return !P2(s, trk, TP_ROPS);
+    case EG_JACQUARD: case EG_BELLOWS: return 1;
+    default: return 0;
+    }
+}
+static int trk_cap(const synth_t *s, int trk)     /* the voices one track may have */
+{
+    int e = P(s, trk, TP_ENGINE);
+    return e == EG_TARTAN ? TT_VOICES : SY_MULTI(e) ? MS_VOICES :   /* (tartan: a chord and the last one's tail; each
+                                                                     * note four oscillators) */
+           trk_light(s, trk) && NVOICE_LIGHT > NVOICE_TRK ? NVOICE_LIGHT : NVOICE_TRK;
+}
+
+/* knit's cap (brocade's, whose unison it took): its voices in the pool weigh at most KNIT_POOL, each by its track's
+ * unison: ten light ones, six ordinary, five at seven (such a voice costs about two and a half ordinary ones). A voice
+ * counts as what it will play (a steal's pending note: its track's engine). */
+#define KNIT_POOL 30
+static int knit_weight(const synth_t *s, int trk)
+{
+    return trk_light(s, trk) ? 3 : P(s, trk, TP_E3) >= 7 ? 6 : 5;
 }
 static int knit_voice(const synth_t *s, const voice_t *v)
 {
@@ -3677,10 +3723,10 @@ static int knit_find(const synth_t *s, int trk) /* the knit voice to take when t
     uint32_t oldest = 0xFFFFFFFFu;
     for (i = 0; i < s->max_voices; i++)
         if (knit_voice(s, &s->v[i])) {
-            n++;
+            n += knit_weight(s, s->v[i].trk);
             saws += knit_saws(s, s->v[i].trk);
         }
-    over_cap = n >= knit_cap(s, trk);
+    over_cap = n + knit_weight(s, trk) > KNIT_POOL;
     if (!over_cap && saws + knit_saws(s, trk) <= KNIT_SAWS)
         return -1;
     for (i = 0; i < s->max_voices; i++) {        /* releasing first (the quietest), then the track's own oldest */
@@ -3856,12 +3902,20 @@ static void acid_reserve(synth_t *s, int vi, int trk)   /* the slot for an acid 
 /* the load check at a note's start (the FM-1's: there each track knows its voices' measured time): a free voice
  * adds the track's cost to this block's predicted load, scaled by LOAD_SHARE (the two cores share the voices); one
  * that would take it past LOAD_ADMIT % takes the quietest release tail instead (find_voice). The overload guard
- * (engine.c) only sees a block once it has overrun: a chord change's new voices could. 80, not 92: the block a chord
- * lands in also carries its sequencing and note starts (~10 %), and the FM-1 drops out a little under 100 % (pop's
- * chord change on the FM-1, 2026-11-14: 92 -> 103 % and 2-3 dropouts, 85 -> 97 % and 2, 80 -> 94 % and none) */
-#define LOAD_ADMIT 80.0f
+ * (engine.c) only sees a block once it has overrun: a chord change's new voices could. 80 until 2026-12-14, set when one
+ * block over 100 % was a dropout (pop's chord change, 2026-11-14); since then the render runs a block ahead
+ * (audio_ahead), and at 80 a song averaging 81 % lost ~25 tails a second. While Bluetooth audio plays it stays 80: its
+ * encoder and radio take their share, and at 92 the song missed 129 blocks a minute (made up later: fm1-base
+ * bt_catch.c) against 39, and the screen stood still longer */
+#define LOAD_ADMIT 92.0f
+#define LOAD_ADMIT_BT 80.0f
+static float load_admit = LOAD_ADMIT;
 #define LOAD_SHARE 0.6f
-void synth_load_hint(synth_t *s, uint32_t pct) { s->load_pred = (float)pct; }
+void synth_load_hint(synth_t *s, uint32_t pct, int bt)
+{
+    s->load_pred = (float)pct;
+    load_admit = bt ? LOAD_ADMIT_BT : LOAD_ADMIT;
+}
 static float load_add(const synth_t *s, int trk)
 {
     return s->t[trk].cost_m * (100.0f / 544.0f) * LOAD_SHARE;   /* (ticks a frame; 544 a frame's budget) */
@@ -3919,10 +3973,9 @@ static int find_voice(synth_t *s, int trk)
         return best;
     if (P(s, trk, TP_ENGINE) == EG_ACID && (best = acid_find(s, trk)) >= 0)
         return best;
-    if (track_voices(s, trk) >= (P(s, trk, TP_ENGINE) == EG_TARTAN ? TT_VOICES : SY_MULTI(P(s, trk, TP_ENGINE)) ? MS_VOICES : NVOICE_TRK)) {   /* (tartan: a chord
-                                                  * and the last one's tail; each note four oscillators) */
+    if (track_voices(s, trk) >= trk_cap(s, trk)) {
         for (i = 0; i < s->max_voices; i++)
-            if (s->v[i].trk == trk && s->v[i].steal_phase == 0 && s->v[i].age < oldest) {
+            if (s->v[i].trk == trk && v_sounding(&s->v[i]) && s->v[i].steal_phase == 0 && s->v[i].age < oldest) {
                 oldest = s->v[i].age;
                 best = i;
             }
@@ -3942,7 +3995,7 @@ static int find_voice(synth_t *s, int trk)
     /* a free voice, unless the load check says over and a release tail can make room (a held note is never cut for
      * the load); else the quietest tail, as a full pool does */
     add = load_add(s, trk);
-    over = free >= 0 && best >= 0 && add > 0.0f && s->load_pred > 0.0f && s->load_pred + add > LOAD_ADMIT;
+    over = free >= 0 && best >= 0 && add > 0.0f && s->load_pred > 0.0f && s->load_pred + add > load_admit;
     if (free >= 0 && !over) {
         s->load_pred += add;
         return free;
@@ -4019,7 +4072,8 @@ static void lfo_retrigger(synth_t *s, int trk)
 {
     trk_t *t = &s->t[trk];
     int type = P(s, trk, TP_LTYPE);
-    if ((type != LT_WAVE && type != LT_DRIFT) || P(s, trk, TP_LDEST) >= LD_FREE)
+    if ((type != LT_WAVE && type != LT_DRIFT) ||
+        (P(s, trk, TP_ENGINE) == EG_MIDI ? P(s, trk, TP_LDEST) != 0 : P(s, trk, TP_LDEST) >= LD_FREE))
         return;
     t->lfo_ph = 0.0f;
     if (type == LT_DRIFT) {
@@ -4042,8 +4096,11 @@ void synth_note_on(synth_t *s, int trk, int note, int vel, int glide_ms, uint32_
     if (tag & MS_REL_TAG)
         goto take;
 #endif
-    if (!eg_synth(P(s, trk, TP_ENGINE)))
+    if (!eg_synth(P(s, trk, TP_ENGINE))) {
+        if (P(s, trk, TP_ENGINE) == EG_MIDI)
+            lfo_retrigger(s, trk);               /* (its LFO: engine.c sends it) */
         return;                                  /* dsp/drumline.c plays a kit's; a MIDI track's go out only */
+    }
     t = &s->t[trk];
     mode = trk_vmode(s, trk);
     lfo_retrigger(s, trk);
@@ -4382,6 +4439,8 @@ int synth_voice_cost(const synth_t *s, int vi)
 void synth_duck_trigger(synth_t *s, int src)
 {
     int i;
+    if (s->par[SY_GLFO_TRK][TP_LTYPE] == 1 + GS_PUMP && s->par[SY_GLFO_TRK][TP_LSPEED] == src)
+        s->g_sh = 1.0f, s->g_ph = 0.01f;         /* (the shared LFO's pump: its duck, held 10 ms) */
     for (i = 0; i < NTRK; i++)
         if (P(s, i, TP_LTYPE) == LT_PUMP && P(s, i, TP_LSPEED) == src) {
             s->t[i].duck = 1.0f;
@@ -4473,6 +4532,22 @@ static float glfo_shape(int sh, float ph, float rnd)
 }
 void synth_glfo_restart(synth_t *s) { s->g_reset = 1; }
 float synth_glfo_now(const synth_t *s) { return s->g_now; }
+float synth_duck_now(const synth_t *s, int trk)
+{
+    return s->t[trk].duck * (float)P(s, trk, TP_LAMT) * (1.0f / 127.0f);
+}
+void synth_midi_lfo(const synth_t *s, int trk, synth_mlfo_t *o)
+{
+    const trk_t *t = &s->t[trk];
+    const int k = s->nck - 1;                    /* (the block's last chunk) */
+    o->type = (int16_t)P(s, trk, TP_LTYPE);
+    o->dest = t->ldest;
+    o->off = t->loff[k];
+    o->cents = t->lpitch[k];
+    o->gain = t->lgain[k];
+    o->lf_in = t->lf_in;
+    o->lf_out = t->lf_out;
+}
 /* the shared LFO over the block's chunks (synth.h GS_*, GD_*): its offset per chunk, which voice_chunk adds to the
  * routed tracks' destination */
 static void glfo_prepare(synth_t *s)
@@ -4490,6 +4565,22 @@ static void glfo_prepare(synth_t *s)
         s->g_now = 0.0f;
         return;
     }
+    if (type == 1 + GS_PUMP) {                    /* a pump: its duck on the tracks' volume (voice_chunk's GD_VOL:
+                                                  * 1 + goff / 127 a gain), down by the depth at a hit */
+        const float rel = fm_expf(-6.9f * CHUNK_S / env_seconds((float)g[TP_LDEST] * (1.0f / 127.0f)));
+        const float depth = (float)g[TP_LAMT] * (1.0f / 127.0f);
+        for (k = 0; k < s->nck; k++) {
+            if (s->g_ph > 0.0f)
+                s->g_ph -= CHUNK_S;
+            else
+                s->g_sh = fm_flush(s->g_sh * rel);
+            s->g_now = -depth * s->g_sh;
+            s->goff[k] = s->g_now * 127.0f;
+        }
+        return;
+    }
+    if (!(s->g_ph >= 0.0f && s->g_ph < 1.0f))   /* (after a pump: its hold left behind) */
+        s->g_ph = 0.0f;
     dph = glfo_hz(g[TP_LSPEED], s->bpm) * CHUNK_S;
     amt = fm_clampf(((float)g[TP_LAMT] - 64.0f) * (127.0f / 63.0f), -127.0f, 127.0f);
     for (k = 0; k < s->nck; k++) {
@@ -4515,7 +4606,7 @@ static void mod_publish(const synth_t *s, const voice_t *v, int trk)
     volatile synth_mod_t *m = &synth_mod;
     const trk_t *t = &s->t[trk];
     const uint8_t *gp = s->par[SY_GLFO_TRK];
-    int gd = ((gp[TP_LX] & 15) | (gp[TP_LX2] & 15) << 4) >> trk & 1 ? gp[TP_LDEST] % NGD : -1;
+    int gd = ((gp[TP_LX] & 15) | (gp[TP_LX2] & 15) << 4) >> trk & 1 ? glfo_dest(gp) : -1;
     float lenv = 1.0f, lo, cut;
     m->ast = m->fst = m->mst[0] = m->mst[1] = 0;
     m->mp[0] = m->mp[1] = -1;
@@ -4635,9 +4726,12 @@ void synth_prepare(synth_t *s, uint32_t n)
         t->lscale = 0.0f;
         t->lf_in = t->lf_out = 0.0f;
         if (type == LT_WAVE || type == LT_DRIFT) {
-            int d = lx < 4 ? LD_TP[P(s, i, TP_LDEST) & 3][lx] : lfo_ext(engine, P(s, i, TP_LDEST) & 3, lx - 4);
+            int d = engine == EG_MIDI ? midi_lfo_knob(lx > 8 ? 8 : lx)   /* (a MIDI track's: its knobs, the bend) */
+                    : lx < 4 ? LD_TP[P(s, i, TP_LDEST) & 3][lx] : lfo_ext(engine, P(s, i, TP_LDEST) & 3, lx - 4);
             t->ldest = (int16_t)d;
-            if (d >= 0) {
+            if (engine == EG_MIDI) {
+                t->lscale = 1.0f;                /* (0..127: as a CC) */
+            } else if (d >= 0) {
                 const tp_info_t *in = tp_info(d, engine);
                 lfo_x[i][0] = (uint8_t)(lx >= 4);
                 lfo_x[i][1] = in->lo;
@@ -4889,7 +4983,7 @@ static void voice_chunk(synth_t *s, voice_t *v)
     const uint8_t *gp = s->par[SY_GLFO_TRK];
     const int groute = (gp[TP_LX] & 15) | (gp[TP_LX2] & 15) << 4;
     const float g = groute >> trk & 1 ? s->goff[k] : 0.0f;   /* the shared LFO on this track (synth.h GD_*) */
-    const int gd = g != 0.0f ? gp[TP_LDEST] % NGD : -1;
+    const int gd = g != 0.0f ? glfo_dest(gp) : -1;
     v->ck = (uint8_t)(v->ck + 1);
     v->nchunk = (uint8_t)(v->nchunk + 1);
     if (!v_sounding(v))
@@ -5243,20 +5337,21 @@ static void voice_subblock(synth_t *s, voice_t *v, int aligned)
  *   hp12:    its high-pass output, 12 dB
  *   bp12:    its band-pass output, scaled by 1 / Q so the peak stays at unity
  *   dynamic: the drum tracks' filter (drumline.c): on a synth voice it is a bypass */
-SY_INLINE void sample_loop(voice_t *v, float *xl, float *xr, float *l, float *r, float *s1, float *s2,
-                               int k, const int ftype, const int stereo, const int chr)
+/* Mono fused filter + output ramp loop for one sub-block (used when !stereo && ctype == EF_OFF). */
+SY_INLINE void sample_loop(voice_t *v, const float *xl, float *l, float *r, float *s1, float *s2,
+                           int k, const int ftype)
 {
     const cfg_t *c = &v->c;
     const float a1 = v->a1, a2 = v->a2, a3 = v->a3, b1 = v->b1, b2 = v->b2, b3 = v->b3, kq = c->kq;
     const float es = v->amp_step, sgs = v->sg_step, gls = v->gl_step, grs = v->gr_step;
-    const float g1 = c->g1, g2 = c->g2, wide = stereo ? 1.41421356f : 1.0f;
+    const float g1 = c->g1, g2 = c->g2;
     const float lcomp = 1.0f + b2 * 0.25f;       /* the ladder: its passband falls as the feedback rises */
     const int sends = g1 > 0.0f || g2 > 0.0f;
-    float f0 = v->f[0], f1 = v->f[1], f2 = v->f[2], f3 = v->f[3], f4 = v->f[4], f5 = v->f[5], f6 = v->f[6], f7 = v->f[7];
+    float f0 = v->f[0], f1 = v->f[1], f2 = v->f[2], f3 = v->f[3];
     float e = v->amp_cur, sg = v->steal_gain, glc = v->glc, grc = v->grc, pk = 0.0f;
     int j;
     for (j = 0; j < k; j++) {
-        float yl, yr, ol, or_, a;
+        float yl, ol, or_, a;
         if (ftype == FT_LADDER) {
             float x = xl[j] - b2 * soft3(f3);
             f0 += b1 * (x - f0);
@@ -5264,8 +5359,6 @@ SY_INLINE void sample_loop(voice_t *v, float *xl, float *xr, float *l, float *r,
             f2 += b1 * (f1 - f2);
             f3 += b1 * (f2 - f3);
             yl = f3 * lcomp;
-        } else if (ftype == FT_DYNAMIC) {
-            yl = xl[j];
         } else {
             float t3 = xl[j] - f1, t1 = a1 * f0 + a2 * t3, t2 = f1 + a2 * f0 + a3 * t3;
             f0 = 2.0f * t1 - f0;
@@ -5278,44 +5371,13 @@ SY_INLINE void sample_loop(voice_t *v, float *xl, float *xr, float *l, float *r,
                 yl = w2;
             }
         }
-        if (stereo) {
-            if (ftype == FT_LADDER) {
-                float x = xr[j] - b2 * soft3(f7);
-                f4 += b1 * (x - f4);
-                f5 += b1 * (f4 - f5);
-                f6 += b1 * (f5 - f6);
-                f7 += b1 * (f6 - f7);
-                yr = f7 * lcomp;
-            } else if (ftype == FT_DYNAMIC) {
-                yr = xr[j];
-            } else {
-                float u3 = xr[j] - f5, u1 = a1 * f4 + a2 * u3, u2 = f5 + a2 * f4 + a3 * u3;
-                f4 = 2.0f * u1 - f4;
-                f5 = 2.0f * u2 - f5;
-                yr = ftype == FT_HP12 ? xr[j] - kq * u1 - u2 : ftype == FT_BP12 ? kq * u1 : u2;
-                if (ftype == FT_LP24) {
-                    float w3 = yr - f7, w1 = b1 * f6 + b2 * w3, w2 = f7 + b2 * f6 + b3 * w3;
-                    f6 = 2.0f * w1 - f6;
-                    f7 = 2.0f * w2 - f7;
-                    yr = w2;
-                }
-            }
-        } else {
-            yr = yl;
-        }
-        if (chr) {
-            xl[j] = yl;
-            if (stereo)
-                xr[j] = yr;
-            continue;
-        }
         e += es;
         sg += sgs;
         glc += gls;
         grc += grs;
-        a = e * sg * wide;
+        a = e * sg;
         ol = yl * a * glc;
-        or_ = yr * a * grc;
+        or_ = yl * a * grc;
         l[j] += ol;
         r[j] += or_;
         if (sends) {
@@ -5331,13 +5393,10 @@ SY_INLINE void sample_loop(voice_t *v, float *xl, float *xr, float *l, float *r,
     v->steal_gain = sg;
     v->glc = glc;
     v->grc = grc;
-    pk *= e * sg * wide * (glc > grc ? glc : grc);   /* the meter: this block's loudest, roughly */
+    pk *= e * sg * (glc > grc ? glc : grc);   /* the meter: this block's loudest, roughly */
     if (pk > v->peak)
         v->peak = pk;
     v->f[0] = fm_flush(f0); v->f[1] = fm_flush(f1); v->f[2] = fm_flush(f2); v->f[3] = fm_flush(f3);
-    if (stereo) {
-        v->f[4] = fm_flush(f4); v->f[5] = fm_flush(f5); v->f[6] = fm_flush(f6); v->f[7] = fm_flush(f7);
-    }
 }
 
 /* a stereo voice's filter, one channel at a time (ch 0: f[0..3], 1: f[4..7]), its output back into x: the same
@@ -5378,7 +5437,7 @@ SY_INLINE void flt_loop(voice_t *v, float *x, int k, const int ftype, const int 
     f[2] = fm_flush(f2);
     f[3] = fm_flush(f3);
 }
-static void flt_channel(voice_t *v, float *x, int k, int ch)
+static __attribute__((noinline)) void flt_channel(voice_t *v, float *x, int k, int ch)
 {
     switch (v->c.ftype) {
     case FT_LP24: flt_loop(v, x, k, FT_LP24, ch); break;
@@ -5532,7 +5591,7 @@ static void voice_samples(synth_t *s, voice_t *v, float *l, float *r, float *s1,
             if (v->c.stereo)
                 low_cut(v->c.hpk, v->hp + 2, xr, k);
         }
-#define SL(ft, ch) sample_loop(v, xl, xr, l + i, r + i, s1 + i, s2 + i, k, ft, 0, ch)
+#define SL(ft) sample_loop(v, xl, l + i, r + i, s1 + i, s2 + i, k, ft)
         if (v->c.stereo) {                       /* the filter a channel at a time, the character, the outputs */
             flt_channel(v, xl, k, 0);
             flt_channel(v, xr, k, 1);
@@ -5541,22 +5600,19 @@ static void voice_samples(synth_t *s, voice_t *v, float *l, float *r, float *s1,
             out_stereo(v, xl, xr, l + i, r + i, s1 + i, s2 + i, k);
         } else if (v->c.ctype == EF_OFF) {
             switch (v->c.ftype) {
-            case FT_LP24: SL(FT_LP24, 0); break;
-            case FT_LADDER: SL(FT_LADDER, 0); break;
-            case FT_LP12: SL(FT_LP12, 0); break;
-            case FT_HP12: SL(FT_HP12, 0); break;
-            case FT_BP12: SL(FT_BP12, 0); break;
-            default: SL(FT_DYNAMIC, 0); break;
+            case FT_LP24: SL(FT_LP24); break;
+            case FT_LADDER: SL(FT_LADDER); break;
+            case FT_LP12: SL(FT_LP12); break;
+            case FT_HP12: SL(FT_HP12); break;
+            case FT_BP12: SL(FT_BP12); break;
+            default:
+                for (int q = 0; q < 4; q++)
+                    v->f[q] = fm_flush(v->f[q]);
+                out_mono(v, xl, l + i, r + i, s1 + i, s2 + i, k);
+                break;
             }
-        } else {                                 /* the filter, the character stage, then the outputs */
-            switch (v->c.ftype) {
-            case FT_LP24: SL(FT_LP24, 1); break;
-            case FT_LADDER: SL(FT_LADDER, 1); break;
-            case FT_LP12: SL(FT_LP12, 1); break;
-            case FT_HP12: SL(FT_HP12, 1); break;
-            case FT_BP12: SL(FT_BP12, 1); break;
-            default: break;                      /* (dynamic: a bypass, xl / xr as they are) */
-            }
+        } else {                                 /* the filter (same arithmetic as flt_channel), character, outputs */
+            flt_channel(v, xl, k, 0);
             efx_char_stage(v->c.cx, v->cz, v->c.ctype, v->c.stereo, xl, xr, k);
             out_mono(v, xl, l + i, r + i, s1 + i, s2 + i, k);
         }
@@ -5646,11 +5702,18 @@ static __attribute__((noinline)) void tap_voice(const synth_tap_t *tp, const voi
                                                 const float *was, uint32_t at, int m)
 {
     const float k = tp->k / (v->pan_l + v->pan_r);
-    for (int j = 0; j < m; j++) {
-        uint32_t f = at + (uint32_t)j;
-        int16_t *q = (f < tp->run ? tp->p + f * tp->stride : tp->p2 + (f - tp->run) * tp->stride) + v->trk;
-        float x = fm_clampf((l[j] + r[j] - was[j]) * k, -65536.0f, 65536.0f) + (float)*q;
-        *q = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int32_t)x);
+    const uint32_t st = tp->stride, n = (uint32_t)m;
+    uint32_t j = 0, e = at < tp->run ? (tp->run - at < n ? tp->run - at : n) : 0u;   /* (to the ring's end, then on) */
+    int16_t *q = tp->p + at * st + v->trk;
+    for (;;) {
+        for (; j < e; j++, q += st) {
+            float x = fm_clampf((l[j] + r[j] - was[j]) * k, -65536.0f, 65536.0f) + (float)*q;
+            *q = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int32_t)x);
+        }
+        if (j >= n)
+            break;
+        q = tp->p2 + (at + j - tp->run) * st + v->trk;
+        e = n;
     }
 }
 
@@ -5775,7 +5838,8 @@ static float bus_sp[2][NSPLIT][2][BUS_N] __attribute__((section(".pool")));
  * blocks, cleared a slice at a time: slots_clear), kept while its effect (and the reverb's mode) stays, given back when it changes (or its mix goes to
  * 0: the slot off); never taken by another (a send, the master: they find theirs beside it). A project loaded: all given
  * back at once (efx_send_wait 2), then the tracks in order */
-static inline int slot_mode(const efx_slot_t *sl) { return sl->ef == EF_REVERB && sl->xt[0] < NRV ? sl->xt[0] : 0; }
+static inline int slot_mode(const efx_slot_t *sl) { return sl->ef == EF_REVERB && sl->xt[0] < NRV ? sl->xt[0]
+                                                            : sl->ef == EF_PHASER && sl->xt[1] <= 2 ? sl->xt[1] : 0; }   /* (the phaser's STYLE) */
 static inline int slot_need(const synth_t *s, const efx_slot_t *sl)   /* (a delay: what its time needs at the tempo,
                                                   * never fewer than it holds: efx_delay_blocks) */
 {
@@ -5920,7 +5984,7 @@ static void bus_prepare(synth_t *s, uint32_t n)
         const int dest = t->ldest,
                   vr = kit ? 0 : ef0 == EF_RING ? 1 : ef1 == EF_RING ? 2 : 0;
         float off = t->loff[last], g = groute >> i & 1 ? s->goff[last] : 0.0f, vol, lev, ct = 0.0f;
-        int gd = g != 0.0f ? gp[TP_LDEST] % NGD : -1;
+        int gd = g != 0.0f ? glfo_dest(gp) : -1;
         s->lead[i] = -1;
         t->nbus = t->nins = t->wowon = 0;
         for (int q = 0; q < 2; q++) {            /* (a kit's knobs as the engine has them: its LFOs write them) */
@@ -6130,11 +6194,18 @@ static void bus_out(synth_t *s, int core, int trk, float *bl, float *br, float *
                                                   * sum over the centre's gains) */
         const synth_tap_t *tp = &synth_tap[core != 0];
         const float k = tp->k * 0.70710678f;
-        for (j = 0; j < n; j++) {
-            uint32_t f = at + j;
-            int16_t *q = (f < tp->run ? tp->p + f * tp->stride : tp->p2 + (f - tp->run) * tp->stride) + trk;
-            float x = fm_clampf(bl[j] * k, -65536.0f, 65536.0f) + (float)*q;
-            *q = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int32_t)x);
+        const uint32_t st = tp->stride;
+        uint32_t e = at < tp->run ? (tp->run - at < n ? tp->run - at : n) : 0u;   /* (to the ring's end, then on) */
+        int16_t *q = tp->p + at * st + trk;
+        for (j = 0;;) {
+            for (; j < e; j++, q += st) {
+                float x = fm_clampf(bl[j] * k, -65536.0f, 65536.0f) + (float)*q;
+                *q = (int16_t)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int32_t)x);
+            }
+            if (j >= n)
+                break;
+            q = tp->p2 + (at + j - tp->run) * st + trk;
+            e = n;
         }
     }
 }
@@ -6203,6 +6274,7 @@ void synth_bus_join(synth_t *s, float *l, float *r, float *s1, float *s2, uint32
 void synth_split(synth_t *s, int on) { s->split_on = (uint8_t)(on == 2 ? 2 : on != 0); }
 void synth_drum_tracks(synth_t *s, uint32_t mask) { s->drum_trk = (uint8_t)mask; }
 int synth_voice_trk(const synth_t *s, int vi) { return vi >= 0 && vi < NVOICE ? s->v[vi].trk : -1; }
+int synth_tap_trk(const synth_t *s, int vi) { return s->grp[vi] ? s->grp[vi] - 1 : s->v[vi].trk; }
 void synth_split_ready(synth_t *s, uint32_t n)
 {
     if (s->split_on != 2 || n > BUS_N)
@@ -6383,7 +6455,9 @@ static const tp_info_t DRUMP[DP_N] = {{"model", 0, NDM - 1, 0, PK_NAMES, DM_NAME
                                       {"env", 0, 127, 64, PK_BIP, 0}, {"drive", 0, 127, 0, PK_PCT, 0},
                                       {"type", 0, NDF - 1, DF_OFF, PK_NAMES, DFTYPE_N},
                                       {"fx I", 0, 127, 0, PK_PCT, 0}, {"fx II", 0, 127, 0, PK_PCT, 0}};
-/* a drumline track's kit pages: Kit env (TP_A..TP_R) and Kit filter (the bus: TP_CUT..TP_KTRK) */
+static const tp_info_t DFE_P[DFE_N] = {{"attack", 0, 127, 0, PK_DMS, 0}, {"decay", 0, 127, 127, PK_DECAY, 0}};
+/* a drumline track's kit values: TP_A..TP_R (the Kit env page until 2026-12-14: played as saved, no page) and Kit filter
+ * (the bus: TP_CUT..TP_KTRK) */
 static const tp_info_t DRUMENV[4] = {{"delay", 0, 127, 0, PK_PCT, 0}, {"attack", 0, 127, 0, PK_PCT, 0},
                                      {"random", 0, 127, 0, PK_PCT, 0}, {"length", 0, 127, 64, PK_PCT, 0}};
 static const tp_info_t DRUMFLT[4] = {{"low cut", 0, 127, 0, PK_HZ, 0}, {"comp", 0, 127, 0, PK_PCT, 0},
@@ -6430,6 +6504,8 @@ static const tp_info_t ITYPE_P = {"effect", 0, NEF - 1, EF_OFF, PK_NAMES, EF_N};
 static const tp_info_t SMIX_P = {"mix", 0, 127, 127, PK_PCT, 0};
 static const tp_info_t INS_ANY_P = {"", 0, 127, 0, PK_NN, 0};
 static const char *const JUNO_N[3] = {"I", "II", "I+II"};
+static const char *const PH_STYLE_N[3] = {"phaser", "jet", "deep"};   /* (efx.c efx_jet) */
+static const char *const PH_SYNC_N[5] = {"off", "1 bar", "2 bars", "4 bars", "8 bars"};
 static const tp_info_t *slot_info(const uint8_t *par, int q, int j)
 {
     static tp_info_t ring[8];                    /* (made on asking: a few held at once) */
@@ -6452,12 +6528,16 @@ static const tp_info_t *slot_info(const uint8_t *par, int q, int j)
         i->def = EFX[ef].def[k];
         i->kind = KIND[EFX[ef].kind[k]];
         if (EFX[ef].kind[k] == EK_LIST)
-            i->hi = 2, i->names = JUNO_N;
+            i->hi = ef == EF_GATE ? EFX_NGATE - 1 : 2, i->names = ef == EF_GATE ? EFX_GATE_N : JUNO_N;
     } else {
         i->def = EFX[ef].xdef[k - 3];
         i->kind = PK_NN;
         if (ef == EF_REVERB && k == 3)           /* (the reverb's mode) */
             i->hi = NRV - 1, i->kind = PK_NAMES, i->names = RV_NAME;
+        if (ef == EF_PHASER && k == 4)           /* (its style; the sweep synced to bars, jet's and deep's) */
+            i->hi = 2, i->kind = PK_NAMES, i->names = PH_STYLE_N;
+        if (ef == EF_PHASER && k == 5)
+            i->hi = 4, i->kind = PK_NAMES, i->names = PH_SYNC_N;
     }
     return i;
 }
@@ -6493,9 +6573,15 @@ static const tp_info_t MIDI_CC_P[8] = {{"knob 1", 0, NMIDI_CC - 1, 74, PK_NUM, 0
                                        {"knob 3", 0, NMIDI_CC - 1, 73, PK_NUM, 0}, {"knob 4", 0, NMIDI_CC - 1, 72, PK_NUM, 0},
                                        {"knob 5", 0, NMIDI_CC - 1, 1, PK_NUM, 0},  {"knob 6", 0, NMIDI_CC - 1, 75, PK_NUM, 0},
                                        {"knob 7", 0, NMIDI_CC - 1, 91, PK_NUM, 0}, {"knob 8", 0, NMIDI_CC - 1, 93, PK_NUM, 0}};
-static const char *const MIDI_CC_N[NMIDI_CC] = {"cc 0", "cc 1", "cc 2", "cc 3", "cc 4", "cc 5", "cc 6", "cc 7", "cc 8", "cc 9", "cc 10", "cc 11", "cc 12", "cc 13", "cc 14", "cc 15", "cc 16", "cc 17", "cc 18", "cc 19", "cc 20", "cc 21", "cc 22", "cc 23", "cc 24", "cc 25", "cc 26", "cc 27", "cc 28", "cc 29", "cc 30", "cc 31", "cc 32", "cc 33", "cc 34", "cc 35", "cc 36", "cc 37", "cc 38", "cc 39", "cc 40", "cc 41", "cc 42", "cc 43", "cc 44", "cc 45", "cc 46", "cc 47", "cc 48", "cc 49", "cc 50", "cc 51", "cc 52", "cc 53", "cc 54", "cc 55", "cc 56", "cc 57", "cc 58", "cc 59", "cc 60", "cc 61", "cc 62", "cc 63", "cc 64", "cc 65", "cc 66", "cc 67", "cc 68", "cc 69", "cc 70", "cc 71", "cc 72", "cc 73", "cc 74", "cc 75", "cc 76", "cc 77", "cc 78", "cc 79", "cc 80", "cc 81", "cc 82", "cc 83", "cc 84", "cc 85", "cc 86", "cc 87", "cc 88", "cc 89", "cc 90", "cc 91", "cc 92", "cc 93", "cc 94", "cc 95", "cc 96", "cc 97", "cc 98", "cc 99", "cc 100", "cc 101", "cc 102", "cc 103", "cc 104", "cc 105", "cc 106", "cc 107", "cc 108", "cc 109", "cc 110", "cc 111", "cc 112", "cc 113", "cc 114", "cc 115", "cc 116", "cc 117", "cc 118", "cc 119"};
+static const char *midi_cc_name(int c)
+{
+    static const char S0[] = "cc 0\0cc 1\0cc 2\0cc 3\0cc 4\0cc 5\0cc 6\0cc 7\0cc 8\0cc 9";
+    static const char S1[] = "cc 10\0cc 11\0cc 12\0cc 13\0cc 14\0cc 15\0cc 16\0cc 17\0cc 18\0cc 19\0cc 20\0cc 21\0cc 22\0cc 23\0cc 24\0cc 25\0cc 26\0cc 27\0cc 28\0cc 29\0cc 30\0cc 31\0cc 32\0cc 33\0cc 34\0cc 35\0cc 36\0cc 37\0cc 38\0cc 39\0cc 40\0cc 41\0cc 42\0cc 43\0cc 44\0cc 45\0cc 46\0cc 47\0cc 48\0cc 49\0cc 50\0cc 51\0cc 52\0cc 53\0cc 54\0cc 55\0cc 56\0cc 57\0cc 58\0cc 59\0cc 60\0cc 61\0cc 62\0cc 63\0cc 64\0cc 65\0cc 66\0cc 67\0cc 68\0cc 69\0cc 70\0cc 71\0cc 72\0cc 73\0cc 74\0cc 75\0cc 76\0cc 77\0cc 78\0cc 79\0cc 80\0cc 81\0cc 82\0cc 83\0cc 84\0cc 85\0cc 86\0cc 87\0cc 88\0cc 89\0cc 90\0cc 91\0cc 92\0cc 93\0cc 94\0cc 95\0cc 96\0cc 97\0cc 98\0cc 99";
+    static const char S2[] = "cc 100\0cc 101\0cc 102\0cc 103\0cc 104\0cc 105\0cc 106\0cc 107\0cc 108\0cc 109\0cc 110\0cc 111\0cc 112\0cc 113\0cc 114\0cc 115\0cc 116\0cc 117\0cc 118\0cc 119";
+    return c < 10 ? S0 + c * 5 : c < 100 ? S1 + (c - 10) * 6 : S2 + (c - 100) * 7;
+}
 static const tp_info_t STRUM_P[4] = {{"roll", 0, 63, 30, PK_NUM, 0}, {"pattern", 0, 3, 0, PK_NAMES, MPAT_N},
-                                       {"-", 0, 0, 0, PK_NUM, 0}, {"hold", 0, 1, 0, PK_SWITCH, 0}};
+                                       {"chord", 0, NCHORD - 1, CH_HELD, PK_NAMES, CHORD_N}, {"hold", 0, 1, 0, PK_SWITCH, 0}};
 /* random: P1..P4 page 1 (TP_P1..TP_AP4 are contiguous); AP1..AP4 page 2 (seq.c rand_notes) */
 static const tp_info_t RAND_P[8] = {
     {"density", 0, 127, 64, PK_PCT, 0},   /* P1: chance a grid step sounds */
@@ -6616,6 +6702,48 @@ static void eknob_init(void)
     }
     eknob_ready = 1;
 }
+/* the voice controls (LD_AMP): volume, pitch, pan, then the inserts' knobs by their effects' names ("ins1 time"; #61),
+ * at fixed places (insert 1's three, insert 2's three) whatever the effects are (in .bss: the card build's .spare
+ * is full) */
+static char amp_nm[6][14];
+static const char *amp_names[9];
+static tp_info_t amp_p;
+static const tp_info_t *lparam_amp(const uint8_t *par, int e)
+{
+    if (e == EG_DRUMLINE || e == EG_MIDI)
+        return &LFO_PARAM_AMP;
+    for (int i = 0; i < 3; i++)
+        amp_names[i] = AMPP_N[i];
+    for (int j = 0; j < 6; j++) {
+        const int ef = par[j < 3 ? TP_S1TYPE : TP_ITYPE] % NEF;
+        const char *kn = ef ? efx_knob_name(ef, j % 3) : "-";
+        char *o = amp_nm[j];
+        int n = 0;
+        o[n++] = 'i', o[n++] = 'n', o[n++] = 's', o[n++] = (char)('1' + j / 3), o[n++] = ' ';
+        for (int c = 0; kn && kn[c] && n < 13; c++)
+            o[n++] = kn[c];
+        o[n] = 0;
+        amp_names[3 + j] = o;
+    }
+    amp_p = LFO_PARAM_AMP;
+    amp_p.names = amp_names;
+    amp_p.hi = 8;
+    return &amp_p;
+}
+/* a MIDI track's LFO control (TP_LX): its eight knobs by their CCs ("cc 74"), then the pitch bend */
+static const tp_info_t MIDI_RUN = {"run", 0, 1, 0, PK_NAMES, MRUN_N};
+static const char *mid_names[9];
+static tp_info_t mid_p;
+static const tp_info_t *lparam_midi(const uint8_t *par)
+{
+    for (int k = 0; k < 8; k++)
+        mid_names[k] = midi_cc_name(par[midi_cc_par(k)] % NMIDI_CC);
+    mid_names[8] = "bend";
+    mid_p = LFO_PARAM_AMP;
+    mid_p.names = mid_names;
+    mid_p.hi = 8;
+    return &mid_p;
+}
 static const tp_info_t *lparam_of(int e)
 {
     int n = 0, p;
@@ -6728,7 +6856,9 @@ const tp_info_t *tp_info(int p, int engine)
         return &ITYPE_P;
     if (p == TP_S2MIX)
         return &SMIX_P;
-    if (p >= TP_ME0 && p < NTP)
+    if (tp_is_dfe(p))
+        return &DFE_P[(p - TP_DFE0) % DFE_N];
+    if (p >= TP_ME0 && p < TP_DFE0)
         return &ME_P[(p - TP_ME0) % ME_N];
     if ((p >= TP_I1 && p <= TP_I3) || p >= TP_S1K3)   /* (a slot's knobs and extras as its effect names them:
                                                   * tp_info_par) */
@@ -6749,6 +6879,10 @@ _Static_assert(sizeof ME_TARGET / sizeof ME_TARGET[0] == NME_TARGET, "ME_P's tar
  * that order; the filter's, the low cut (the 303's fourth already). The n-th: its TP_*, LD_NONE past the last */
 static int lfo_ext(int engine, int mod, int n)
 {
+    static const int16_t AX[5] = {TP_CTONE, TP_S1K3, TP_I1, TP_I2, TP_I3};   /* (voice: insert 1's knobs 2 and 3, insert
+                                                  * 2's three, after insert 1's first: #61) */
+    if (mod == LD_AMP)
+        return engine != EG_DRUMLINE && engine != EG_MIDI && n >= 0 && n < 5 ? AX[n] : LD_NONE;
     if (mod == LD_FILTER)
         return n || engine == EG_ACID ? LD_NONE : TP_HPF;
     if (mod == LD_SYNTH)
@@ -6829,7 +6963,7 @@ const tp_info_t *tp_info_par(int p, const uint8_t *par)
     if (engine == EG_MIDI && midi_knob(p) >= 0) {   /* a knob named by its CC: "cc 74" */
         tp_info_t *i = &dk_ring[dk_at++ & 15u];
         *i = *tp_info(p, engine);
-        i->name = MIDI_CC_N[par[midi_cc_par(midi_knob(p))] % NMIDI_CC];
+        i->name = midi_cc_name(par[midi_cc_par(midi_knob(p))] % NMIDI_CC);
         return i;
     }
     if (lt >= NLT)
@@ -6838,15 +6972,19 @@ const tp_info_t *tp_info_par(int p, const uint8_t *par)
     case TP_LSPEED: return lt == LT_OFF ? &NONE_P : lt == LT_PUMP ? &LFO_SPEED_DUCK : &FIXED[p];
     case TP_LAMT: return &LFO_AMT[lt];
     case TP_LDEST:
+        if (engine == EG_MIDI && (lt == LT_WAVE || lt == LT_DRIFT))
+            return &MIDI_RUN;
         return lt == LT_WAVE || lt == LT_DRIFT ? &FIXED[p] : lt == LT_WOBBLE ? &LFO_DEST_TREM
                : lt == LT_PUMP ? &LFO_DEST_DUCK : &NONE_P;
     case TP_LX:
+        if (engine == EG_MIDI && (lt == LT_WAVE || lt == LT_DRIFT))
+            return lparam_midi(par);
         if (lt == LT_WAVE || lt == LT_DRIFT) {
             switch (par[TP_LDEST] & 3) {
             case LD_SYNTH: return lparam_of(engine < NENGINE ? engine : EG_KNIT);
             case LD_ENV: return engine == EG_ACID ? &LFO_PARAM_ACIDE : &LFO_PARAM_ENV;
             case LD_FILTER: return engine == EG_ACID ? &LFO_PARAM_ACID : &LFO_PARAM_FLT;
-            default: return &LFO_PARAM_AMP;
+            default: return lparam_amp(par, engine);
             }
         }
         return lt == LT_WOBBLE ? &LFO_X_TREM : lt == LT_PUMP ? &LFO_X_DUCK : &NONE_P;
@@ -7105,7 +7243,7 @@ void tp_text_par(int p, int v, const uint8_t *par, char *num, char *unit)
             return;
         }
     }
-    if (q >= 0 && j == SL_K1 && ef == EF_DELAY) {   /* a division of the tempo: 1/8, 1/8T, 1/8D */
+    if (q >= 0 && ((j == SL_K1 && ef == EF_DELAY) || (j == SL_K2 && ef == EF_GATE))) {   /* a division of the tempo: 1/8, 1/8T, 1/8D */
         int d = fx_delay_div(v);
         char *e = put_i(put_s(num, "1/"), FX_DL_NOTE[d]);
         if (FX_DL_MARK[d])
@@ -7121,7 +7259,12 @@ void tp_text_par(int p, int v, const uint8_t *par, char *num, char *unit)
         unit[0] = 0;
         return;
     }
-    if (p >= TP_ME0 && (p - TP_ME0) % ME_N == ME_TGT) {   /* a mod envelope's target: its name ("-": not this
+    if (tp_is_dfe(p) && (p - TP_DFE0) % DFE_N == DFE_D && v >= 127) {
+        unit[0] = 0;
+        put_s(num, "as amp");
+        return;
+    }
+    if (p >= TP_ME0 && p < TP_DFE0 && (p - TP_ME0) % ME_N == ME_TGT) {   /* a mod envelope's target: its name ("-": not this
                                                   * engine's) */
         const int t = menv_target_par(v - 1);
         unit[0] = 0;
@@ -7167,10 +7310,16 @@ void sound_default(uint8_t *par, int engine)
     for (k = 0; k < 4; k++)
         par[TP_S1X1 + k] = par[TP_S2X1 + k] = 0;
     menv_defaults(par);
+    dfe_defaults(par);
+}
+void dfe_defaults(uint8_t *par)
+{
+    for (int k = 0; k < DL_NSOUND; k++)
+        par[TP_DFE(k, DFE_A)] = 0, par[TP_DFE(k, DFE_D)] = 127;
 }
 void menv_defaults(uint8_t *par)                 /* the mod envelopes off, at their defaults */
 {
-    for (int p = TP_ME0; p < NTP; p++)
+    for (int p = TP_ME0; p < TP_DFE0; p++)
         par[p] = (uint8_t)menv_def(p - TP_ME0);
 }
 int menv_def(int f) { return ME_P[f % ME_N].def; }

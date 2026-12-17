@@ -122,6 +122,8 @@ enum { OFF_NOTE, OFF_PUNCH, OFF_DRUM };
 typedef struct {                      /* one track's runtime (interrupt only) */
     uint8_t pos;                      /* the step playing */
     uint8_t started;
+    uint8_t dir_was;                  /* the direction the last step was found in (seq.c dir_after: another, and the
+                                       * position comes from the count) */
     uint8_t grid_h, grid_len;         /* the scale (half-sixteenths a step) and length - 1 it last stepped with */
     uint32_t origin_h8;               /* when its step 1 began: half-sixteenths since start, Q8 (the phase) */
     uint8_t stall;                    /* pulse / hold: steps it still covers (the playhead goes on, in time) */
@@ -178,7 +180,10 @@ typedef struct {                      /* one track's runtime (interrupt only) */
     uint32_t age;                     /* samples since the step fired, Q8 (live record quantise) */
     int32_t off_q8;                   /* the current step's timing offset (groove, nudge), Q8 */
     step_t wv_st;                     /* the woven step playing (weave_step), while the track weaves */
+    step_t eu_st;                     /* the step playing with Euclid's hits added (seq.c eu_at), when it has some */
+    uint16_t eu_mask;                 /* a kit's sounds Euclid adds on the step playing (bit k: sound k + 1) */
     uint8_t wv_on;                    /* 1: the step playing is wv_st (its ratchets repeat it) */
+    uint8_t none;                     /* stopped by its scene's "-" (no pattern): from step 1 when it has one again */
 } seq_trk_t;
 
 /* a kit sound's tricks as it plays (seq.c kit_step): each sound of a kit its own ratchets or flam, its pulse or hold, its
@@ -277,6 +282,8 @@ typedef struct {
     uint16_t ksub[NTRK];              /* bit i: sound i of track t has ratchets to come (krt[t][i].sub) */
     lane_rt_t lrt[NLANE];
     player_t player[NTRK];
+    uint8_t pl_lock[NTRK][10];        /* a track's player settings as a lock or a MOD lane sets them (LOCK_NONE: its
+                                       * knob's; seq.c s_pp: TP_PLAYER, TP_P1..P4, TP_AP1..AP4, TP_RUP) */
     uint32_t bar_to_next;             /* Q8 */
     int32_t clk_to_next;              /* Q8; the MIDI clock's goes below 0 when it waits for a stretch to end */
     uint32_t ext_since;               /* samples since the last clock tick */
@@ -286,6 +293,8 @@ typedef struct {
     volatile uint32_t ext_pending;
     volatile uint8_t req_start, req_stop, req_cont, req_from_start;
     volatile int16_t req_at;          /* seq_start_at: the step the start is from (0: step 1) */
+    volatile int32_t req_spp;         /* a MIDI Song Position Pointer while stopped (seq_song_position): sixteenths + 1,
+                                       * the next Continue's place; 0 none */
     volatile uint8_t req_at_trk;      /* and the track whose step it is (its scale: the others' steps at that time) */
     uint8_t ext_src;                  /* the port followed while ext is on (seq_ext_from) */
     uint32_t rng;
@@ -307,7 +316,9 @@ typedef struct {
     uint32_t six_to_next;             /* samples to the next sixteenth, Q8 */
     uint32_t bar_six;                 /* sixteenths since the bar count started */
     uint32_t bar_len;                 /* the bar in sixteenths (track 1's span, at least 16) */
-    uint8_t bar16;                    /* the sixteenth of the bar, 0..15 */
+    uint8_t bar16;                    /* the sixteenth of the bar, from 0 (the time signature's: seq_bar_six) */
+    uint8_t meter;                    /* the time signature in_bar counts (changed while playing: counted again) */
+    uint8_t in_bar;                   /* the next sixteenth's place in its bar (the bar's length: the bar is over) */
     uint8_t countin_six;
     uint8_t bar_fresh;                /* the bar count just restarted: the next sixteenth is not a bar's end */
     uint16_t to_change;               /* sixteenths to the next scene change, this one counted (0 none): FILL, LAST */
@@ -373,6 +384,9 @@ void seq_start(seq_t *s, int from_start);
 void seq_start_at(seq_t *s, int trk, int step);   /* from the top, but from track trk's step (0..): every track from
                                                   * the step it would be on then, in its loop */
 void seq_stop(seq_t *s);
+/* MIDI's Song Position Pointer (F2, sixteenths from the start): heard while stopped, the next Continue starts there
+ * (the song: its slot and the bars into it; else each track at the step it would be on); Start (FA) is the top */
+void seq_song_position(seq_t *s, int six);
 /* looping a change: the song from lead bars (2 / 4 / 8) before slot k's start to CL_AFTER bars after it, again and
  * again (each pass a start from there: the notes held end, the effects' tails ring on); seq_stop ends it */
 #define CL_AFTER 2
@@ -388,8 +402,11 @@ void seq_set_scene(seq_t *s, int scene);       /* now: the scene's patterns, mut
 void seq_bar_go(seq_t *s, int trk, int go, int from, int to);   /* jump to step GO and play the loop FROM .. TO (to 0 = all), at the next bar line (at once while stopped) */
 void seq_cue_pattern(seq_t *s, int trk, int pat);   /* one track's pattern at its wrap */
 float seq_tempo(const seq_t *s);
+float seq_song_six(const seq_t *s, uint32_t round);   /* the song's place now in sixteenths, round and round; -1: stopped, counting
+                                                * in, or on another's clock (its place between two ticks is not known) */
 uint32_t seq_step_q8(const seq_t *s, int trk);     /* a step of track trk in samples Q8 (its scale, no groove) */
-int seq_bar_step(const seq_t *s);                   /* 0..15: the sixteenth of the bar (UI, metronome) */
+int seq_bar_step(const seq_t *s);                   /* the sixteenth of the bar, from 0 (UI, metronome) */
+uint32_t seq_bar_six(const patterns_t *P);          /* the time signature's bar in sixteenths */
 
 /* the keys (main loop): through the track's player and the brain, to the engine; tag = the key */
 void seq_key(seq_t *s, int trk, int note, int on, int vel);

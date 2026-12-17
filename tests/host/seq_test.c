@@ -801,6 +801,44 @@ static void t_jump(void)
     printf("ok %s\n", cur);
 }
 
+/* a pattern's play direction (#76; pattern.h DIR_*, seq.c dir_after): reverse from the last step down; ping-pong up and
+ * back, each end once; turned on halfway, where it would be by then (the track's count of steps) */
+static void t_direction(void)
+{
+    static const int REV[8] = {65, 64, 62, 60, 65, 64, 62, 60}, PING[8] = {60, 62, 64, 65, 64, 62, 60, 62};
+    static const int NOTE[4] = {60, 62, 64, 65};
+    int i, ok;
+    cur = "direction";
+    reset();
+    tp_len_set(&P.pat[0][0], 4);
+    for (i = 0; i < 4; i++)
+        note(0, i, NOTE[i], 100);
+    P.pat[0][0].scale = (uint8_t)(TS_1 | DIR_REV << 4);
+    start();
+    run(8 * L16);
+    for (i = 0, ok = 1; i < 8; i++)
+        ok &= on_n(i)->a == REV[i];
+    CHECK(ok);
+    stop();
+    nev = 0;
+    P.pat[0][0].scale = (uint8_t)(TS_1 | DIR_PING << 4);
+    start();
+    run(8 * L16);
+    for (i = 0, ok = 1; i < 8; i++)
+        ok &= on_n(i)->a == PING[i];
+    CHECK(ok);
+    stop();
+    nev = 0;
+    P.pat[0][0].scale = TS_1;                 /* forward two steps, then reverse: D (reverse's third), C, F */
+    start();
+    run(2 * L16 - L16 / 2);                   /* (halfway through the second step: the sequencer fires a step a little
+                                               * ahead of its time) */
+    P.pat[0][0].scale = (uint8_t)(TS_1 | DIR_REV << 4);
+    run(3 * L16);
+    CHECK(on_n(0)->a == 60 && on_n(1)->a == 62 && on_n(2)->a == 62 && on_n(3)->a == 60 && on_n(4)->a == 65);
+    stop();
+    printf("ok %s\n", cur);
+}
 /* a step's chance and its pass tricks decide whether the step happens, its jump included; a jump back (or stay)
  * starts a new pass, so the pass tricks keep counting inside a jump loop */
 static void t_jump_chance(void)
@@ -3730,6 +3768,121 @@ static void t_cue_bar(void)
     printf("ok %s\n", cur);
 }
 
+/* a pattern's length changed just after one of its steps played (or before, or between): that step is not played again,
+ * and the pattern comes round on its new length's grid (a step late from there until 2026-12-14) */
+static void t_len_live(void)
+{
+    static const uint32_t O[] = {20, 100, 160, 300, 2000, 5400};
+    cur = "len-live";
+    for (int i = 0; i < 6; i++) {
+        reset();
+        note(0, 0, 60, 100);
+        note(0, 5, 62, 100);
+        start();
+        run_to(T16(5) + O[i]);
+        tp_len_set(&P.pat[0][0], 12);
+        run_to(T16(13));
+        CHECK(count(E_ON, 0) == 3 && near(on_n(1)->t, T16(5), 3) && near(on_n(2)->t, T16(12), 3));
+    }
+    printf("ok %s\n", cur);
+}
+
+/* the time signature: the patterns of whole bars resized with it and back, the others left; a song slot's bars, a cue
+ * and a looped change count it, so scenes change where the patterns end; changed while playing, the bars count on */
+static void t_meter(void)
+{
+    static const uint32_t AT[] = {0, 24, 36, 48};    /* S1 twice (12), S2 once, S1, S2 */
+    lens_t l;
+    cur = "meter";
+    reset();
+    CHECK(sizeof(scene_t) == 26 && sizeof(song_t) == 4 + 2 * NSONG);
+    tp_len_set(&P.pat[0][1], 32);
+    tp_len_set(&P.pat[1][0], 12);                    /* (an odd one: left) */
+    tp_len_set(&P.pat[2][0], 256);
+    P.pat[3][0].scale = TS_4;                        /* (16 beats: four bars) */
+    tp_len_set(&P.pat[4][0], 64);
+    lens_get(&P, &l);
+    meter_fit(&P, &l, MET_44, MET_74, 1);
+    CHECK(tp_len(&P.pat[0][0]) == 28 && tp_len(&P.pat[0][1]) == 56 && tp_len(&P.pat[1][0]) == 12);
+    CHECK(tp_len(&P.pat[2][0]) == 252 && tp_len(&P.pat[3][0]) == 28 && tp_len(&P.pat[4][0]) == 112);
+    CHECK(md_len(&P.mod[0]) == 28 && P.weave[0].len == 28);
+    meter_fit(&P, &l, MET_44, MET_34, 1);            /* (from the lengths it began with) */
+    CHECK(tp_len(&P.pat[0][0]) == 12 && tp_len(&P.pat[0][1]) == 24 && tp_len(&P.pat[1][0]) == 12);
+    CHECK(tp_len(&P.pat[2][0]) == 192 && tp_len(&P.pat[3][0]) == 12 && P.weave[0].len == 12);
+    meter_fit(&P, &l, MET_44, MET_44, 1);
+    CHECK(tp_len(&P.pat[0][0]) == 16 && tp_len(&P.pat[2][0]) == 256 && P.pat[2][0].nst == 0);
+    /* a song in 3/4 */
+    reset();
+    lens_get(&P, &l);
+    P.song.meter = MET_34;
+    meter_fit(&P, &l, MET_44, MET_34, 1);
+    note(0, 0, 60, 100);
+    P.scene[1].used = 1;
+    P.scene[1].pat[0] = 1;
+    P.song.len = 4;
+    P.song.loop = 0;
+    for (int k = 0; k < 4; k++)
+        P.song.slot[k].scene = k & 1, P.song.slot[k].rep = k ? 1 : 2;
+    P.song.slot[1].rise = 1;
+    S.song_on = 1;
+    start();
+    run_to(T16(12) + 100);
+    CHECK(S.song_pos == 0 && S.rise_kind == 1 && S.rise_len == 12 && S.rise_at == 0 && S.to_change == 12);
+    CHECK(count(E_ON, 0) == 2 && near(on_n(1)->t, T16(12), 3));   /* (the pattern again at 12) */
+    for (int k = 1; k < 4; k++) {
+        run_to(T16(AT[k] - 1) + 100);
+        CHECK(S.song_pos == k - 1 && S.to_change == 1);
+        run_to(T16(AT[k]) + 100);
+        CHECK(S.song_pos == k && S.scene == (k & 1) && seq_bar_step(&S) == 0);
+    }
+    run_to(T16(59) + 100);
+    CHECK(S.playing);
+    run_to(T16(60) + 100);
+    CHECK(!S.playing);
+    /* cued to the next bar of 28, though track 1's pattern (kept at 16) comes round before it */
+    reset();
+    P.song.meter = MET_74;
+    P.scene[1].used = 1;
+    P.scene[1].pat[0] = 1;
+    start();
+    run_to(T16(5) + 100);
+    seq_cue_scene(&S, 1, 0);
+    CHECK(seq_cue_left(&S) == 22);
+    run_to(T16(27) + 100);
+    CHECK(S.scene == 0 && seq_cue_left(&S) == 0);
+    run_to(T16(28) + 100);
+    CHECK(S.scene == 1);
+    /* changed while playing: 4/4 to 3/4 in sixteenth 5, the next bar line at 12, the pattern's step 1 with it */
+    reset();
+    note(0, 0, 60, 100);
+    start();
+    run_to(T16(5) + 100);
+    lens_get(&P, &l);
+    P.song.meter = MET_34;
+    meter_fit(&P, &l, MET_44, MET_34, 1);
+    run_to(T16(11) + 100);
+    CHECK(seq_bar_step(&S) == 11 && count(E_ON, 0) == 1);
+    run_to(T16(12) + 100);
+
+    CHECK(seq_bar_step(&S) == 0 && count(E_ON, 0) == 2 && near(on_n(1)->t, T16(12), 3));
+    /* a change looped: a bar of S1, then S2's and S1's, back */
+    reset();
+    P.song.meter = MET_34;
+    P.scene[1].used = 1;
+    P.scene[1].pat[0] = 1;
+    P.song.len = 3;
+    for (int k = 0; k < 3; k++)
+        P.song.slot[k].scene = k & 1, P.song.slot[k].rep = k == 0 ? 2 : 1;
+    seq_loop_change(&S, 1, 1);
+    run_to(T16(12) + 100);
+    CHECK(S.song_pos == 1 && S.scene == 1);
+    run_to(T16(35) + 100);
+    CHECK(S.song_pos == 2);
+    run_to(T16(36) + 100);
+    CHECK(S.song_pos == 0);
+    printf("ok %s\n", cur);
+}
+
 /* a scene cued while playing starts at the next bar line, or (cued to the end) when track 1's pattern ends; the
  * scene playing cued takes the cue off; seq_cue_left counts the sixteenths before it */
 static void t_cue_scene(void)
@@ -4854,6 +5007,8 @@ int main(void)
     t_cue_bar();
     t_flam();
     t_cue_scene();
+    t_len_live();
+    t_meter();
     t_weave();
     t_timing();
     t_scale();
@@ -4874,6 +5029,7 @@ int main(void)
     t_portamento();
     t_bend();
     t_jump();
+    t_direction();
     t_loop();
     t_jump_chance();
     t_skip();

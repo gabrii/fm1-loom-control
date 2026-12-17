@@ -17,8 +17,8 @@
 /* tracks 1-8: the CC, what it sets on a synth, on a kit */
 static const struct { uint8_t cc, syn, kit; } CC_TRK[] = {
     {7, TP_LEVEL, TP_LEVEL}, {10, TP_PAN, TP_PAN},  {91, TP_SEND1, CC_KSEND1}, {93, TP_SEND2, CC_KSEND2},
-    {9, CC_MUTE, CC_MUTE},   {74, TP_CUT, TP_KTRK}, {71, TP_RES, TP_CUT},      {73, TP_A, TP_D},
-    {72, TP_R, TP_R},        {75, TP_D, CC_NONE},   {5, TP_PORTA, CC_NONE},     {1, TP_LAMT, CC_NONE},
+    {9, CC_MUTE, CC_MUTE},   {74, TP_CUT, TP_KTRK}, {71, TP_RES, TP_CUT},      {73, TP_A, CC_NONE},
+    {72, TP_R, CC_NONE},        {75, TP_D, CC_NONE},   {5, TP_PORTA, CC_NONE},     {1, TP_LAMT, CC_NONE},
     {76, TP_LSPEED, CC_NONE}, {94, TP_S1MIX, TP_S1MIX}, {95, CC_S2MIX, CC_S2MIX}};   /* (#37: 76 the LFO's speed, as
                                               * GM2's vibrato rate; 94 / 95 the inserts' mixes, effects depths 4 / 5) */
 /* a kit's sounds 1-11: CC first + sound */
@@ -172,8 +172,8 @@ static void key_midi(int ch, int note, int on, int vel)
     int trk = sel_trk(), t = engine_ch_tracks(ch) >> trk & 1 ? trk : -1, raw = note;
     int srec = ui.rec_armed && !playing(), cmode = ui.chordmode && ui.page == P_STEPS && !is_drum(trk);
     uint8_t *m = &md[note & 127];
-    if (is_drum(trk))                              /* a kit: sound i on note 36 + i (C1 up), the key i + 1 */
-        note = note - KIT_NOTE0 + 1;
+    if (is_drum(trk))                              /* a kit: sound i on its first note + i, the key i + 1 */
+        note = note - kit_note0(proj.trk[trk].par) + 1;
     if (!on) {                                     /* a release: let go from whatever counted it */
         ctl_ext_note(trk, raw, 0);
         if ((*m & MD_SREC) && srec)

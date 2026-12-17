@@ -22,6 +22,10 @@
 #ifndef NVOICE_TRK
 #define NVOICE_TRK 6                  /* the most one track takes (LOOM_TRK_VOICES=N ./build.sh --card: N, to measure) */
 #endif
+#ifndef NVOICE_LIGHT
+#define NVOICE_LIGHT 8                /* and of a light sound (synth.c trk_light: knit at one or two voices of unison, rayon
+                                       * without its ops, jacquard, bellows) */
+#endif
 #define TT_VOICES 2                   /* tartan's voices a track: the chord playing and the last one ringing out
                                        * (each note a chord of four oscillators; a third takes the oldest) */
 
@@ -211,7 +215,9 @@ enum {
     TP_S2MIX, TP_S2X1, TP_S2X2, TP_S2X3, TP_S2X4,   /* slot 2's mix and extras (format 28: the one effects list). Last,
                                                      * so format 27's indices stay */
     TP_ME0,                                         /* the two mod envelopes (format 35): TP_ME(e, ME_*), below */
-    NTP = TP_ME0 + 14
+    TP_DFE0 = TP_ME0 + 14,                          /* each drum's filter envelope (format 39): TP_DFE(s, DFE_*), below.
+                                                     * Last, so format 38's indices stay */
+    NTP = TP_DFE0 + 11 * 2
 };
 /* knit's extras (its SEL list, 2026-11-27: the Prophet's), in rayon's Ops page's bytes (an engine change resets them;
  * 0 on any other engine's, so old projects and presets are knit as before): osc 1 turned down (0 full .. 127 silent: a
@@ -220,12 +226,19 @@ enum { TP_K1CUT = TP_RDEPTH, TP_KSWTO = TP_RFB };
 /* slice's PLAY MODE (its SEL list, 2026-12-12; in the same bytes): 0 one-shot, the slice plays its length whatever the
  * key does, as before; 1 gated: the key let go (a step's note ended) releases it, by the amp's release */
 enum { TP_SLGATED = TP_RDEPTH };
+/* a kit's FIRST NOTE (EDIT's SEL list, 2026-12-16, #81): its sounds' MIDI notes, in and out, start there (sound i on
+ * the first + i), stored as a signed offset from C1 (KIT_NOTE0) in rayon's feedback byte: 0, C1, on every track
+ * sound_default made (old projects too). -36..81: notes 0..117, the eleventh at most 127 */
+enum { TP_KNOTE = TP_RFB };
+#define KNOTE_LO (-36)
+#define KNOTE_HI 81
+static inline int kit_note0(const uint8_t *par) { return 36 + (int8_t)par[TP_KNOTE]; }
 /* the mod envelopes (ENV's Mod env 1 and 2; docs/superpowers/specs/2026-11-27-mod-envelopes-design.md): on each voice
  * from its note, each moving one target (ME_TGT: 0 off, else 1 + an index of ME_TARGET[], synth.c) by AMOUNT (64 = 0,
  * +-100 % of its range; pitch +-12 semitones); LOOP: attack and decay again while the key is held */
 enum { ME_TGT, ME_A, ME_D, ME_S, ME_R, ME_AMT, ME_LOOP, ME_N };
 #define TP_ME(e, f) (TP_ME0 + (e) * ME_N + (f))
-_Static_assert(TP_ME(1, ME_N) == NTP, "two mod envelopes of ME_N");
+_Static_assert(TP_ME(1, ME_N) == TP_DFE0, "two mod envelopes of ME_N");
 int menv_targets(void);                          /* ME_TARGET[]'s length (TGT's values 1..this) */
 int menv_target_ok(int engine, int i);           /* the engine has target i (0-based), a continuous one */
 int menv_target_par(int i);                      /* its TP_* (-2: pitch) */
@@ -270,11 +283,18 @@ enum { BM_NO, BM_DIATONIC, BM_TRANSPOSE, BM_HARMONY, BM_DEGREE, NBM };
 #define TP_DRUM(s, k) (TP_DRUM0 + (s) * DP_N + (k))
 #define DPX_N 4                                      /* knobs 5..8 of a key's model */
 #define TP_DRUMX(s, j) (TP_DRUMX0 + (s) * DPX_N + (j))
+/* a drum's filter envelope, its reach DP_FENV: attack (a rise, 0 none), decay (a fall from the attack's end, 127: as the
+ * amp envelope's, which it all was before 2026-12-14) */
+enum { DFE_A, DFE_D, DFE_N };
+#define TP_DFE(s, j) (TP_DFE0 + (s) * DFE_N + (j))
+static inline int tp_is_dfe(int p) { return p >= TP_DFE0 && p < TP_DFE0 + 11 * DFE_N; }
+void dfe_defaults(uint8_t *par);                     /* par's: none of their own, as the amp envelopes */
 static inline int tp_is_dkey(int p) { return p >= TP_DRUM0 && p < TP_DRUMX0; }   /* a key's DP_* */
 static inline int tp_is_dknob2(int p) { return p >= TP_DRUMX0 && p < TP_O2FINE; }   /* a key's knob 5..8 */
 static inline int tp_dkey(int p)                     /* the kit's key (0..10) a parameter is of, -1 none */
 {
-    return tp_is_dkey(p) ? (p - TP_DRUM0) / DP_N : tp_is_dknob2(p) ? (p - TP_DRUMX0) / DPX_N : -1;
+    return tp_is_dkey(p) ? (p - TP_DRUM0) / DP_N : tp_is_dknob2(p) ? (p - TP_DRUMX0) / DPX_N
+         : tp_is_dfe(p) ? (p - TP_DFE0) / DFE_N : -1;
 }
 /* the MIDI engine (EG_MIDI): its knob k 0..7 (TP_E1..E4, TP_X1..X4) from a parameter, -1 none; the parameter
  * holding knob k's CC number (TP_A..TP_R, TP_FA..TP_FR) */
@@ -320,8 +340,15 @@ enum { LT_OFF, LT_WAVE, LT_WOBBLE, LT_DRIFT, LT_PUMP, NLT };
  * the destination's range), TP_LDEST the destination (GD_*), TP_LX / TP_LX2 the tracks it moves (T1-T4, T5-T8: a bit
  * each), TP_P1 a kit's sound it moves (0 every one, 1..11 that key: engine.c glfo_kits). It restarts when the
  * transport starts. */
-enum { GS_SINE, GS_TRI, GS_UP, GS_DOWN, GS_SQUARE, GS_RANDOM, NGS };
+enum { GS_SINE, GS_TRI, GS_UP, GS_DOWN, GS_SQUARE, GS_RANDOM, GS_PUMP, NGS };   /* GS_PUMP (2026-12-15): it ducks the
+                                                  * tracks it moves on its source's hits, as a track's pump does:
+                                                  * TP_LSPEED the source (DUCK_*), TP_LAMT the depth (0..127), TP_LDEST
+                                                  * the release (as the track pump's); the volume its destination */
 enum { GD_CUT, GD_RES, GD_PITCH, GD_PAN, GD_VOL, GD_SEND1, GD_SEND2, GD_CHAR, NGD };
+static inline int glfo_dest(const uint8_t *g)     /* the shared LFO's destination: a pump's is the volume */
+{
+    return g[TP_LTYPE] == 1 + GS_PUMP ? GD_VOL : g[TP_LDEST] % NGD;
+}
 #define GL_SYNC_N 9
 #define TP_BSNAP TP_X1                           /* the conductor's SNAP (Engine's knob 4): 1 = a diatonic
                                                   * follower's notes go into the scale at degree 0 too; 0 (the
@@ -442,6 +469,15 @@ typedef struct {
 typedef struct synth synth_t;         /* opaque: dsp/synth.c */
 void synth_glfo_restart(synth_t *s);              /* the shared LFO from its start (the transport started) */
 float synth_glfo_now(const synth_t *s);            /* its value now, -1..1 (the page's picture) */
+float synth_duck_now(const synth_t *s, int trk);     /* a track's pump: how far it ducks now, 0..1 (its LFO page) */
+/* a MIDI track's own LFO now (engine.c sends it as CCs, pitch bend and CC 7): its type (LT_*), destination (a knob,
+ * TP_E1..E4 / TP_X1..X4, LD_PITCH for the bend, LD_NONE), offset (knob units, +-127), vibrato (cents), gain (wobble's
+ * or the pump's, 1 = none), and its fade's seconds in and out from a note (0 none) */
+#define LD_PITCH (-2)                         /* the LFO destination "pitch" (no TP_* holds it) */
+#define LD_NONE (-1)
+typedef struct { int16_t type, dest; float off, cents, gain, lf_in, lf_out; } synth_mlfo_t;
+void synth_midi_lfo(const synth_t *s, int trk, synth_mlfo_t *o);
+static inline int midi_lfo_knob(int lx) { return lx < 4 ? TP_E1 + lx : lx < 8 ? TP_X1 + lx - 4 : LD_PITCH; }   /* (TP_LX) */
 #ifdef PLAT_HOST
 #define SYNTH_BYTES 16752             /* (the host's pointers are wider) */
 #else
@@ -495,6 +531,8 @@ void synth_split(synth_t *s, int on);
  * cores, the engine renders their voices into the drums' sum (synth_voice_trk: a voice's track) */
 void synth_drum_tracks(synth_t *s, uint32_t mask);
 int synth_voice_trk(const synth_t *s, int vi);
+int synth_tap_trk(const synth_t *s, int vi);        /* the track a voice's render adds to (a bus's: its slots' tail rings on
+                                                    * a voice of any track) */
 void synth_sound_new(int trk);        /* a preset loaded on trk: its voices' next notes start afresh (lace's resonators) */         /* the modes lace runs, 4..12 (12: all; fewer: the highest left out, the level kept) */
 /* the first core's own buses' buffers, free from synth_prepare until it renders its voices: synth_kit_scratch(k), five
  * of BUS_N (256) floats each (k 0..4: its pair for a bus on one core, then its pairs for the split buses), for the
@@ -576,7 +614,8 @@ typedef struct {
     uint8_t trk, of, ast, fst, mst[2];
 } synth_mod_t;
 extern volatile synth_mod_t synth_mod;
-void synth_load_hint(synth_t *s, uint32_t pct);              /* the last block's load, %: the note-start check */
+void synth_load_hint(synth_t *s, uint32_t pct, int bt);      /* the last block's load, %: the note-start check (bt: while
+                                                              * Bluetooth audio plays, a lower limit) */
 extern uint32_t synth_load_steals;
 enum { SC_TRACK, SC_ALL, SC_CARD, SC_RING };       /* (SC_RING: no room in the pool for its ring) */                  /* synth_notes_cut: a track's NVOICE_TRK, all NVOICE (or the load), the card's */
 extern volatile uint16_t synth_notes_cut[4];               /* notes cut for a new one, by what was full */

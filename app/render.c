@@ -31,7 +31,7 @@ static uint32_t scene_six(int sc)
         uint32_t len;
         int f, e, notes = 0;
         pat_loop(p, &f, &e);
-        len = (uint32_t)(e - f) * HALVES[p->scale < NTS ? p->scale : TS_1] / 2u;
+        len = (uint32_t)(e - f) * HALVES[TP_SC(p) < NTS ? TP_SC(p) : TS_1] / 2u;
         if (!t)
             first = len;
         for (int k = f; k < e && !notes; k++)
@@ -45,11 +45,14 @@ static int render_song(int scene, int loops)     /* scene < 0: the song once; el
 {
     song_t *sg = &pats.song;
     int bars = 0;
-    if (scene >= 0) {                            /* (a song slot counts bars of 16 sixteenths: the passes rounded up
+    if (scene >= 0) {                            /* (a song slot counts bars: the passes rounded up
                                                   * to whole bars) */
         int sc = scene % NSCENE;
-        int left = (int)((scene_six(sc) * (uint32_t)(loops < 1 ? 1 : loops) + 15u) / 16u);
+        const uint32_t bar = seq_bar_six(&pats);
+        int left = (int)((scene_six(sc) * (uint32_t)(loops < 1 ? 1 : loops) + bar - 1u) / bar);
+        const uint8_t m = sg->meter;
         memset(sg, 0, sizeof *sg);
+        sg->meter = m;
         while (left > 0 && sg->len < NSONG) {    /* (a slot plays SONG_BARS at most) */
             int b = left > SONG_BARS ? SONG_BARS : left;
             sg->slot[sg->len].scene = (uint8_t)sc;
@@ -80,10 +83,24 @@ int loom_render_playing(void) { return seq.playing || seq.req_start; }
  * (384 a quarter: a step's nudge, 1/24 of it, is whole at every scale, the half's too, where it moves half as far) */
 #define RM_SIX 96u
 typedef struct { uint32_t at, len; uint8_t note, vel, rsv[2]; } rm_ev_t;   /* (12 bytes: render.js reads them) */
-static rm_ev_t rm_ev[SONG_BARS * 32 * NDRUM];    /* a song slot of a track: half-sixteenth steps of every sound */
+static rm_ev_t rm_ev[SONG_BARS * 2 * METER_MAX * NDRUM];    /* a song slot of a track: half-sixteenth steps of every sound */
 /* track t's notes in song slot k (of the song render_song left): how many, in rm_ev. As the sequencer: a track starts
  * its pattern's loop again when a slot gives it another pattern, else it carries on; muted tracks and kit sounds are
  * silent meanwhile */
+/* Euclid's entry e (pattern.h LANE_EUC) hits the j-th step since the pattern started (q0: its place, f the loop's start,
+ * span its length): its velocity, 0 none. As seq.c eu_on: its own length counts the steps, else the place */
+static int rm_eu(int t, int pat, int e, uint32_t j, int q0, int f, int span)
+{
+    const int k = lane_val(pats.lane, NLANE, t, pat, LANE_EUC, EU_AT(e) + EU_PULSES);
+    const int own = lane_val(pats.lane, NLANE, t, pat, LANE_EUC, EU_AT(e) + EU_LEN);
+    const int r = lane_val(pats.lane, NLANE, t, pat, LANE_EUC, EU_AT(e) + EU_ROT);
+    const int v = lane_val(pats.lane, NLANE, t, pat, LANE_EUC, EU_AT(e) + EU_VEL);
+    const int n = own != LOCK_NONE && own ? own : span;
+    const int i = own != LOCK_NONE && own ? (int)(j % (uint32_t)own) : q0 - f;
+    if (k == LOCK_NONE || !k || !eu_hit(k, n, r == LOCK_NONE ? 0 : r, i))
+        return 0;
+    return v == LOCK_NONE || !v ? 100 : v;
+}
 static int render_midi(int t, int k)
 {
     static const uint8_t HALVES[NTS] = {1, 2, 4, 6, 8, 10, 12, 16, 32};
@@ -98,22 +115,22 @@ static int render_midi(int t, int k)
     for (int i = 0; i <= k; i++) {                   /* where its pattern started */
         sc = &pats.scene[sg->slot[i].scene];
         if (i)
-            at += (sg->slot[i - 1].rep ? sg->slot[i - 1].rep : 1u) * 16u * RM_SIX;
-        f = sc->pat[t] < NPATT ? sc->pat[t] : 0;
+            at += (sg->slot[i - 1].rep ? sg->slot[i - 1].rep : 1u) * seq_bar_six(&pats) * RM_SIX;
+        f = sc->pat[t] == PAT_NONE ? -2 : sc->pat[t] < NPATT ? sc->pat[t] : 0;   /* ("-": stopped, from step 1 after) */
         if (f != pat) {
             pat = f;
             from = at;
         }
     }
-    if (sc->mute >> t & 1u)
+    if ((sc->mute >> t & 1u) || sc->pat[t] == PAT_NONE)
         return 0;
     for (int i = 0; i < t; i++)
         kn += proj.trk[i].par[TP_ENGINE] == EG_DRUMLINE;
     if (kit && kn < NKITM)
         km = sc->kmute[kn];
-    to = at + (sg->slot[k].rep ? sg->slot[k].rep : 1u) * 16u * RM_SIX;
+    to = at + (sg->slot[k].rep ? sg->slot[k].rep : 1u) * seq_bar_six(&pats) * RM_SIX;
     p = &pats.pat[t][pat];
-    step = RM_SIX / 2u * HALVES[p->scale < NTS ? p->scale : TS_1];
+    step = RM_SIX / 2u * HALVES[TP_SC(p) < NTS ? TP_SC(p) : TS_1];
     pat_loop(p, &f, &e);
     for (uint32_t j = (at - from) / step; from + j * step < to + step; j++) {   /* (a nudge: half a step at most. A step
                                                   * is the slot's it sounds in, as one early before a new pattern) */
@@ -121,18 +138,27 @@ static int render_midi(int t, int k)
         const step_t *st0 = pat_st(&pats, p, q0);
         const int32_t nd = (int32_t)(step / 24u) * st0->nudge / (step == RM_SIX / 2u ? 2 : 1);
         const uint32_t on = from + j * step + (uint32_t)(j || nd > 0 ? nd : 0);   /* (the first can't start early) */
-        if ((step_empty(st0) && !kit) || on < at || on >= to)
+        const int ev = !kit && step_empty(st0) ? rm_eu(t, pat, 0, j, q0, f, e - f) : 0;   /* (Euclid's note there) */
+        if ((step_empty(st0) && !kit && !ev) || on < at || on >= to)
             continue;
         len = st0->len ? (uint32_t)step_len_q(st0->len) * step / 4u : step * (p->nlen > 100 ? 100u : p->nlen) / 100u;
         for (int i = 0; i < (kit ? NDRUM : SN); i++) {
             const int own = kit ? drum_len_plays(drum_len(pats.lane, t, pat, i), p) : 0, q = own ? (int)(j % (uint32_t)own) : q0;
             const step_t *st = own ? pat_st(&pats, p, q) : st0;   /* (a drum with a length of its own: its step) */
-            int note = kit ? (kit_has(st, i + 1) && !(km >> i & 1u) ? KIT_NOTE0 + i : 0) : st->note[i], v = st->vel ? st->vel : 100;
+            int note = kit ? (kit_has(st, i + 1) && !(km >> i & 1u) ? kit_note0(proj.trk[t].par) + i : 0) : st->note[i], v = st->vel ? st->vel : 100;
+            if (kit && !note && !(km >> i & 1u) && (v = rm_eu(t, pat, i, j, q0, f, e - f)) > 0)
+                note = kit_note0(proj.trk[t].par) + i;                /* (Euclid's sound, its velocity) */
+            else if (!kit && ev && !i) {
+                const int en = lane_val(pats.lane, NLANE, t, pat, LANE_EUC, EU_NOTE);
+                note = en == LOCK_NONE || !en ? 60 : en;
+                v = ev;
+            } else if (!note)
+                v = st->vel ? st->vel : 100;
             if (own)
                 len = st->len ? (uint32_t)step_len_q(st->len) * step / 4u : step * (p->nlen > 100 ? 100u : p->nlen) / 100u;
             if (!note || note > 127 || n >= (int)(sizeof rm_ev / sizeof rm_ev[0]))
                 continue;
-            if (kit) {                               /* a sound's own velocity */
+            if (kit && kit_has(st, i + 1)) {          /* a sound's own velocity */
                 const int l = lane_find(pats.lane, t, pat, LANE_VEL0 + i, q);
                 if (l >= 0 && pats.lane[l].val[LV(q)] != LOCK_NONE)
                     v = pats.lane[l].val[LV(q)];

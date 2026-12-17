@@ -30,6 +30,8 @@ CMD_TEMPO_SET = 0x0F
 CMD_MUTE_SET = 0x10
 CMD_PATTERN_SELECT = 0x11
 CMD_BYE = 0x13
+CMD_DRUM_STEPS_GET = 0x14
+CMD_DRUM_STEP_TOGGLE = 0x15
 CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
 
@@ -49,6 +51,8 @@ MSG_METERS = 0x4B
 MSG_DRUM_HITS = 0x4C
 MSG_PATTERNS = 0x4E
 MSG_SONG = 0x4F
+MSG_DRUM_STEPS = 0x50
+MSG_PLAYHEAD = 0x51
 
 
 def s7(v: int) -> int:
@@ -139,6 +143,12 @@ def decode_lcp(frame: bytes) -> dict | None:
         out.update(rev=d[0], pats=list(d[1:9]), cued=list(d[9:17]), used=u)
     elif msg == MSG_SONG:
         out.update(rev=d[0], len=d[1], loop=d[2], song_on=d[3], pos=d[4], rep=d[5], scene=d[6])
+    elif msg == MSG_DRUM_STEPS:
+        n_m = (len(d) - 6) // 3
+        masks = [d[6 + 3 * i] | (d[7 + 3 * i] << 7) | ((d[8 + 3 * i] & 3) << 14) for i in range(n_m)]
+        out.update(rev=d[0], trk=d[1], sound=d[2], pg=d[3], len=d[4] | (d[5] << 7), masks=masks)
+    elif msg == MSG_PLAYHEAD:
+        out.update(trk=d[0], step_lo=d[1], step_hi=d[2])
     return out
 
 
@@ -187,7 +197,7 @@ def test_t01_handshake_and_reconnect():
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
     h = hellos[0]
-    assert h["ver"] == 1 and h["fw"] == (0, 34) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    assert h["ver"] == 1 and h["fw"] == (0, 38) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
     bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
     assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
     trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
@@ -196,9 +206,9 @@ def test_t01_handshake_and_reconnect():
     assert trks[0]["rgb"] != (0, 0, 0)  # real theme RGB color reported
     pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:16]
     assert len(pdescs) == 16 and [p["pid"] for p in pdescs] == list(range(16))
-    # T1 is kit: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 are kit env; 12..15 are kit filter
+    # T1 is kit: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 are drum Amp env; 12..15 are kit filter
     assert pdescs[0]["name"] == "fx I" and pdescs[3]["name"] == "level"
-    assert pdescs[4]["name"] == "delay" and pdescs[7]["name"] == "length"
+    assert [pdescs[i]["name"] for i in range(4, 8)] == ["attack", "hold", "decay", "delay"]
     assert pdescs[12]["flags"] & 0x01 and pdescs[15]["flags"] & 0x01
     smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
     assert smasks[0]["mask"] & 1 == 1
@@ -497,7 +507,7 @@ def test_usb_unplug_stall_and_ble_failover():
     h1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 1]
     h2 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 2]
     assert h1 and h2 and h1[0] < h2[0], f"missing unplug/replug HELLO_REPLY: {h1} {h2}"
-    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 34) for m in msgs1)
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 38) for m in msgs1)
     # Between end of snapshot 1 and HELLO 2, tap PLAY must NOT have produced any TRANSPORT_STATE (TO_USB dropped!)
     e1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 1][0]
     between = [m for m in msgs1[e1 + 1 : h2[0]] if m.get("msg") == MSG_TRANSPORT]
@@ -641,6 +651,105 @@ def test_ui_nav_global_arp():
     print("  ok   LCP_CMD_UI_NAV (0x18): op=4 (B_GLO), op=5 (B_ARP), view paging & op>=6 ERR_FORMAT")
 
 
+def test_v038_adaptations():
+    """Verify upstream 0.38 adaptations: kit FIRST NOTE, kit Amp env + MIDI LFO + P_EUC wire ID, scene '-' PAT_NONE."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    # 1. Adaptation 1: Kit FIRST NOTE (60 = C4) reflected in HELLO_REPLY and ctl_ext_keys_mask LED mirror
+    out1, msgs1 = run_scenario([
+        "wait 100",
+        "tap EDIT",
+        "tap SEL",
+        "listgo FIRST_NOTE",
+        "turn ALGO 24",
+        "wait 60",
+        "tap SEQ",                          # kit edit/steps shows black key LEDs
+        "wait 40",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        "midi 90 3D 64",                    # note 61 = kit_note0(60) + 1 -> sound 1 -> black key 1 lit!
+        "wait 40",
+        "leds",
+        "midi 80 3D 00",
+        "wait 40",
+    ])
+    h1 = [m for m in msgs1 if m.get("msg") == MSG_HELLO_REPLY]
+    assert h1 and h1[0]["kit0"] == 60, f"expected kit0=60 in HELLO_REPLY, got {h1}"
+    # black key 0 (selected dsound=0) AND black key 1 (held MIDI note 61 = 60+1) must both be lit ('#')
+    assert "black ##" in out1, f"expected black key 1 lit for kit FIRST NOTE 60+1, got:\n{out1}"
+
+    # 2. Adaptation 2: Kit Row 2 = per-drum Amp env (P_ENV=wire 10), MIDI Track LFO (pid 8..11), P_EUC=wire 38
+    _, msgs2 = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        # Touch Kit Row 2 pid 4 (attack) from Arrange -> jumps to P_ENV (wire 10) and updates drum 0 attack
+        sx(CMD_PARAM_DELTA, 2, 0, 4, s7(10)),
+        "wait 60",
+        # Switch to P_EUC (SEQ -> UI_NAV next -> UI_NAV next = Steps -> Feel -> Euclid): verify wire page ID 38
+        "tap SEQ",
+        "wait 60",
+        sx(CMD_UI_NAV, 6, 1),
+        "wait 60",
+        sx(CMD_UI_NAV, 7, 1),
+        "wait 80",
+        # Switch T4 (idx 3) to EG_MIDI (9) and verify pids 8..11 (P_LFO) are AVAIL and settable while pid 12 is ERR_UNSUP
+        "param 4 0 9",
+        "wait 30",
+        sx(CMD_SELECT_TRACK, 3, 3),
+        "wait 200",
+        sx(CMD_PARAM_SET, 4, 3, 8, 1, 0),   # TP_LTYPE = 1 (wave) -> OK
+        "wait 60",
+        sx(CMD_PARAM_SET, 5, 3, 12, 40, 0), # Shift Filter on EG_MIDI -> ERR_UNSUP (2)
+        "wait 40",
+    ])
+    acks2 = {m["req"]: m for m in msgs2 if m.get("msg") == MSG_ACK}
+    assert acks2[2]["status"] == 0, f"kit Row 2 PARAM_DELTA failed: {acks2[2]}"
+    assert acks2[4]["status"] == 0, f"MIDI P_LFO PARAM_SET failed: {acks2[4]}"
+    assert acks2[5]["status"] == 2, f"MIDI Filter expected ERR_UNSUP(2): {acks2[5]}"
+    pages2 = [m["page"] for m in msgs2 if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
+    assert 10 in pages2, f"expected wire P_ENV(10) on kit Row 2 delta, got {pages2}"
+    assert 38 in pages2, f"expected wire P_EUC(38) on Euclid page, got {pages2}"
+    midi_lfo_d = [m for m in msgs2 if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 8]
+    assert midi_lfo_d and (midi_lfo_d[0]["flags"] & 1), f"expected AVAIL MIDI LFO desc pid=8, got {midi_lfo_d}"
+
+    # 3. Adaptation 3: Scene '-' (PAT_NONE = 0x7F) in PATTERN_STATE, PATTERN_SELECT, DRUM_STEPS, TOGGLE, PLAYHEAD
+    _, msgs3 = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        # Toggle step 0 on T1 P1 so P1 is non-empty, then select '-' (0x7F) on T1
+        sx(CMD_DRUM_STEP_TOGGLE, 2, 0, 0, 0, 0),
+        "wait 60",
+        sx(CMD_PATTERN_SELECT, 3, 0, 0x7F),
+        "wait 80",
+        sx(CMD_DRUM_STEPS_GET, 4, 0, 0x7F, 0),
+        "wait 40",
+        sx(CMD_DRUM_STEP_TOGGLE, 5, 0, 0, 1, 0),   # must fail with ERR_STATE (3) on '-'
+        "wait 40",
+        sx(CMD_TRANSPORT_SET, 6, 1),               # play while T1 is '-' -> playhead stays stopped (0x7F, 0x7F)
+        "wait 120",
+        sx(CMD_TRANSPORT_SET, 7, 0),
+        "wait 40",
+        # Exit '-' back to P1 (0) even though seq.ppat[0] is already 0!
+        sx(CMD_PATTERN_SELECT, 8, 0, 0),
+        "wait 80",
+        sx(CMD_DRUM_STEP_TOGGLE, 9, 0, 0, 1, 0),   # must succeed again!
+        "wait 60",
+    ])
+    acks3 = {m["req"]: m for m in msgs3 if m.get("msg") == MSG_ACK}
+    assert acks3[2]["status"] == 0 and acks3[3]["status"] == 0 and acks3[4]["status"] == 0
+    assert acks3[5]["status"] == 3, f"expected ERR_STATE(3) toggling step on '-', got {acks3[5]}"
+    assert acks3[8]["status"] == 0 and acks3[9]["status"] == 0, f"exit '-' -> P1 failed: {acks3[8]} {acks3[9]}"
+    pats3 = [m for m in msgs3 if m.get("msg") == MSG_PATTERNS]
+    assert any(p["pats"][0] == 0x7F and p["cued"][0] == 0x7F for p in pats3), f"expected 0x7F in PATTERN_STATE: {pats3}"
+    assert pats3[-1]["pats"][0] == 0, f"expected exit '-' back to P1 (0), got {pats3[-1]}"
+    dsteps3 = [m for m in msgs3 if m.get("msg") == MSG_DRUM_STEPS]
+    assert any(d["len"] == 0 and all(mk == 0 for mk in d["masks"]) for d in dsteps3), f"expected empty len=0 DRUM_STEPS on '-': {dsteps3}"
+    phs3 = [m for m in msgs3 if m.get("msg") == MSG_PLAYHEAD]
+    assert all(p["step_lo"] == 0x7F and p["step_hi"] == 0x7F for p in phs3), f"expected no running playhead while T1 is '-': {phs3}"
+    print("  ok   0.38 adaptations: kit FIRST NOTE, kit Amp env + MIDI LFO + P_EUC(38), scene '-' (PAT_NONE)")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -652,6 +761,7 @@ def main():
     test_usb_unplug_stall_and_ble_failover()
     test_pattern_clone()
     test_ui_nav_global_arp()
+    test_v038_adaptations()
     print("ALL LCP HOST TESTS PASSED")
 
 

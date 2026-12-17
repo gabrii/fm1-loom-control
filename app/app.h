@@ -38,14 +38,19 @@
  * keep its own platform's (four slots); it does, but for the fourth slot: the same numbers at the same places, so
  * what a development build saved in slots 1 to 3 and the presets carry over (the sample bank moved: upload it
  * again) */
-#define NPROJ 3                         /* project slots in flash */
+char *slot_num(char *p, int slot);       /* slot (from 0) as its number from 1, "1".."16" at p: the end */
+#define NPLACE 3                        /* projects' places in the flash (the store map's); NPROJ, the slots, below */
 #define PROJ_NOSLOT 0xFFu                /* proj_slot of a new project when every slot is taken: SAVE TO gives it one */
 #define PROJ_NOBJ 7
 /* OBJ_UP0, OBJ_UP1: the user presets, 32 each (presets format 19, 2026-11-27: 64 of them; the presets object the kits
  * alone), pooled after the projects' objects; OBJ_BLE after them (its id moved from 23: the radio's pairing kept in
  * Felucca's settings pair under its old id is read as none once, and made again) */
-enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPROJ * PROJ_NOBJ, OBJ_UP1, OBJ_BLE, OBJ_NOBJ };
-#define OBJ_PROJ(slot, k) (OBJ_PROJ0 + (slot) * PROJ_NOBJ + (k))
+enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPLACE * PROJ_NOBJ, OBJ_UP1, OBJ_BLE, OBJ_NOBJ };
+#define OBJ_PROJ(place, k) (OBJ_PROJ0 + (place) * PROJ_NOBJ + (k))
+/* a slot's place: slots 1..3 their own; the card build's 4..16 the first's (one project in the flash at a time there,
+ * the open one; which slot is in the first place: its settings' rsv[0] high nibble, PROJ_TAG) */
+#define PROJ_PLACE(slot) ((slot) < NPLACE ? (slot) : 0)
+#define OBJ_SLOT(slot, k) OBJ_PROJ(PROJ_PLACE(slot), k)
 #define APP_STORE_MAP {0xDC000u, 0xDE000u, \
     0x97000u, 0x99000u, 0x9B000u, 0x9D000u, 0x9F000u, 0xA1000u, 0xA3000u, \
     0xA5000u, 0xA7000u, 0xA9000u, 0xAB000u, 0xAD000u, 0xAF000u, 0xB1000u, \
@@ -72,8 +77,11 @@ enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPROJ * PROJ_NOB
  * their numbers, so either build reads what the other left as what it is; what the standard build kept in
  * 0x97000..0x9EFFF is the card build's code (back up first: the installer asks) */
 #define LOOM_CARD 1
+#define NPROJ 16                         /* project slots: the open one in the flash, the rest files on the card (lproj.c) */
 #define APP_BACKUP_ELSEWHERE                     /* backup and restore: the projects not open are files on the card (lproj.c) */
-void lproj_mount(void);                          /* the card read: its projects (lproj.c) */
+int lproj_mount(void);                           /* the card read: its projects (lproj.c); 1: the flash holds none, the card one */
+void lproj_flush(void);
+void lproj_tick(int busy);                       /* the main loop: the open project's copy to the card, when not busy */
 void lproj_gone(void);                           /* the card gone: its projects out of reach */
 #define DRIVE_USB 1u                             /* proj.rsv[9]: CARD is a USB drive (fm1.toml usb_drive: the FM-1's own
                                                   * setting, project.c DEV_BITS9; rsv[3] is full); the port a host */
@@ -134,6 +142,7 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
 #define APP_STORE_POOL_OLD 10u
 #else
 #define LOOM_CARD 0
+#define NPROJ NPLACE                     /* project slots, each in its place in the flash */
 #define APP_STORE_POOL_BASE 0x97000u
 #define APP_STORE_POOL_N 20u
 #define APP_STORE_POOL_OLD 42u
@@ -142,7 +151,7 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
 #define CYMBALS_OK() d909_res_ok()                /* the 909 cymbals there (the card build's: lcard.c) */
 #endif
 #define APP_STORE_POOL_OBJ0 OBJ_PROJ0
-#define APP_STORE_POOL_OBJN (NPROJ * PROJ_NOBJ + 2)   /* (and OBJ_UP0, OBJ_UP1) */
+#define APP_STORE_POOL_OBJN (NPLACE * PROJ_NOBJ + 2)   /* (and OBJ_UP0, OBJ_UP1) */
 /* up to 0.12 a save wrote every stream object past the packed stream as its format word alone (project.c st_flush:
  * PROJ_STREAM, 4 bytes): nothing to keep, so not moved into the pool (a stream object holds data after the word) */
 /* the resource region (fm1-base device/res.c; fm1.toml resources): the 909 cymbals' samples (tools/gen_909res.py), in
@@ -256,7 +265,9 @@ void loom_lights(uint32_t buttons, uint32_t keys, int glow, uint32_t dim_keys, i
 #define DEBUG_BUILD (APP_VERSION[0] == 'D' && APP_VERSION[1] == 'E' && APP_VERSION[2] == 'V' && \
                      (!APP_VERSION[3] || APP_VERSION[3] == 'T'))   /* DEV, or the load test's DEVTEST */
 #define PROJ_MAGIC 0x384D4F4Cu          /* "LOM8" (was "XXY1": XY-1's projects start fresh) */
-#define PROJ_FORMAT 38u                 /* (10, 0.5-beta's, to 12 load too: project.c migrate_old; older ones do not)
+#define PROJ_FORMAT 39u                 /* (10, 0.5-beta's, to 12 load too: project.c migrate_old; older ones do not)
+                                         * 39: each drum's filter envelope (synth.h TP_DFE0: 22 values a track; older: as
+                                         *     its amp envelope);
                                          * 38: the arp's gate (TP_AP1 6..127, 5..100 % of its period; older: short /
                                          *     medium / long, 0..2: 25 / 50 / 90 %, its locks and motion too; #50);
                                          * 37: the patterns' steps on pages (pattern.h page_t; older: 64 steps each,
@@ -393,7 +404,8 @@ int user_preset_put(int k, const uint8_t *src, uint32_t fmt, uint32_t len);   /*
 #define KIT_KEYS (TP_O2FINE - TP_DRUM0)          /* (the keys and their knobs 5..8: not knit's osc 2 fine after them) */
 #define KIT_NSLOT 6                              /* (TP_ITYPE .. TP_I3, TP_S1K3, TP_S2MIX: ui.c kit_pack) */
 #define KIT_LEN16 (NAME_LEN + NTP_SOUND + KIT_KEYS)   /* (presets formats 8..16: without them) */
-#define KIT_LEN (KIT_LEN16 + KIT_NSLOT)
+#define KIT_LEN17 (KIT_LEN16 + KIT_NSLOT)        /* (presets formats 17..20: without the drums' filter envelopes) */
+#define KIT_LEN (KIT_LEN17 + DL_NSOUND * DFE_N)
 extern char user_kit_name[NUSER_KITS][NAME_LEN];   /* "" = an empty slot */
 int kit_put(int k, const uint8_t *src, uint32_t fmt, uint32_t len);   /* KIT_PUT: into user kit k, saved: 0 or rc */
 int kit_load(int slot, uint8_t *img);  /* img: KIT_LEN bytes; 0 = the slot holds a kit, 1 = one saved before presets

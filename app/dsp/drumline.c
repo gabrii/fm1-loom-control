@@ -251,6 +251,8 @@ typedef struct {
     float eatt, ehold, edec;          /* the attack's end, the hold's end (samples); the decay's log a sample (0: off) */
     float eg;                         /* the envelope now (at the sub-block's start) */
     float fz1, fz2;                   /* the filter's states */
+    uint8_t fea, fed;                 /* the filter's envelope: its attack and decay (TP_DFE, as the hit found them), */
+    uint16_t feg;                     /* its level now, 65535 = 1 (unused while it is the key's) */
     uint8_t ftype, sidx, sci, mq;     /* the filter's type (DF_*); the sample model's sample, its cache + 1; the Mix
                                        * page's mute of its key, faded: 0 heard .. 255 silent (control) */
 } dvoice_t;
@@ -962,6 +964,12 @@ static void start(drumline_t *d, dvoice_t *v, int sound, int vel, int pitch_semi
         v->edec = dk > 0.0f ? -6.9078f / (fm_maxf(dk, 0.001f) * SR) : 0.0f;
         v->eg = a > 0.0f ? 0.0f : 1.0f;
         v->et = 0;
+        {   /* the filter's own: a rise, a fall (127: the key's) */
+            const uint8_t *q = par + TP_DFE(sound, 0);
+            v->fea = q[DFE_A];
+            v->fed = q[DFE_D];
+            v->feg = v->fea ? 0u : 65535u;
+        }
     }
     {
         float at = (float)par[TP_D] * (0.100f / 127.0f) * SR;
@@ -1238,13 +1246,32 @@ static inline float x_blep(uint32_t p, uint32_t i)
     }
     return 0.0f;
 }
+/* Cold edge-crossing PolyBLEP pair kept out of line so DM_XHAT's 6 squares share one copy. */
+static __attribute__((noinline)) float x_blep_pair(uint32_t p, uint32_t i)
+{
+    return x_blep(p, i) - x_blep(p ^ 0x80000000u, i);
+}
 /* a square's band-limiting, added to its naive +1 / -1 (the six naive squares are counted from their top bits): 0
  * unless an edge is within a step (p and p +- i straddle one), the usual case */
 static inline float x_sqfix(uint32_t p, uint32_t i)
 {
     if (!(((p ^ (p + i)) | (p ^ (p - i))) >> 31))
         return 0.0f;
-    return x_blep(p, i) - x_blep(p ^ 0x80000000u, i);
+    return x_blep_pair(p, i);
+}
+/* Shared waveshaper + 15 Hz DC blocker + gain stage for x-models (DM_XHAT/XKICK/XSNARE/XFM). */
+static __attribute__((noinline)) void x_post(float *t, int m, float sa, float sn, float *dxp, float *dyp, float g)
+{
+    float dx = *dxp, dy = *dyp;
+    for (int i = 0; i < m; i++) {
+        float y = x_shape(t[i], sa, sn);
+        float o = y - dx + XDC_R * dy;
+        dx = y;
+        dy = o;
+        t[i] = o * g;
+    }
+    *dxp = dx;
+    *dyp = fm_flush(dy);
 }
 #define XWRAP2(ph) do { if ((ph) >= 0.5f || (ph) < -0.5f) (ph) -= fm_floorf((ph) + 0.5f); } while (0)   /* (an FM'd
                                                                                  * phase may move a turn or more) */
@@ -1261,9 +1288,9 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
         uint32_t p0 = v->hp[0], p1 = v->hp[1], p2 = v->hp[2], p3 = v->hp[3], p4 = v->hp[4], p5 = v->hp[5];
         const uint32_t i0 = v->hi[0], i1 = v->hi[1], i2 = v->hi[2], i3 = v->hi[3], i4 = v->hi[4], i5 = v->hi[5];
         xsvf_t f0 = v->hf[0], f1 = v->hf[1], f2 = v->hf[2];
-        float he = v->he, hk = v->hk, sa = v->hsa, sn = v->hsn, dx = v->hdx, dy = v->hdy;
+        float he = v->he, hk = v->hk;
         for (i = 0; i < m; i++) {
-            float r = XRISE(cnt, XA_DRUM), sq, y;
+            float r = XRISE(cnt, XA_DRUM), sq;
             if (cnt > 0)
                 cnt--;
             else {
@@ -1273,22 +1300,14 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
             sq = (float)(6 - 2 * (int32_t)((p0 >> 31) + (p1 >> 31) + (p2 >> 31) + (p3 >> 31) + (p4 >> 31) + (p5 >> 31))) +
                  x_sqfix(p0, i0) + x_sqfix(p1, i1) + x_sqfix(p2, i2) + x_sqfix(p3, i3) + x_sqfix(p4, i4) + x_sqfix(p5, i5);
             p0 += i0; p1 += i1; p2 += i2; p3 += i3; p4 += i4; p5 += i5;
-            y = xsvf_bp(&f1, xsvf_hp(&f0, sq * env2 * r)) + xsvf_hp(&f2, xnoise(&rng) * he * r);
-            y = x_shape(y, sa, sn);
-            {
-                float o = y - dx + XDC_R * dy;
-                dx = y;
-                dy = o;
-                t[i] = o * g;
-            }
+            t[i] = xsvf_bp(&f1, xsvf_hp(&f0, sq * env2 * r)) + xsvf_hp(&f2, xnoise(&rng) * he * r);
         }
+        x_post(t, m, v->hsa, v->hsn, &v->hdx, &v->hdy, g);
         v->hp[0] = p0; v->hp[1] = p1; v->hp[2] = p2; v->hp[3] = p3; v->hp[4] = p4; v->hp[5] = p5;
         f0.s1 = fm_flush(f0.s1); f0.s2 = fm_flush(f0.s2); f1.s1 = fm_flush(f1.s1); f1.s2 = fm_flush(f1.s2);
         f2.s1 = fm_flush(f2.s1); f2.s2 = fm_flush(f2.s2);
         v->hf[0] = f0; v->hf[1] = f1; v->hf[2] = f2;
         v->he = he;
-        v->hdx = dx;
-        v->hdy = fm_flush(dy);
         if (cnt == 0 && env2 < 2e-5f && he < 2e-5f)
             env = 0.0f;
     } else {
@@ -1296,11 +1315,12 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
         int32_t n1 = v->xn1, n2 = v->xn2;
         float e0 = v->xe[0], e1 = v->xe[1], e2 = v->xe[2], k0 = v->xk[0], k1 = v->xk[1], kk2 = v->xk[2];
         xsvf_t f0 = v->xf[0], f1 = v->xf[1], f2 = v->xf[2];
-        float sa = v->xsa, sn = v->xsn, dx = v->xdx, dy = v->xdy;
+        float sa = v->xsa, sn = v->xsn;
+        int dc_post = 1;
         switch (model) {
         case DM_XKICK:
             for (i = 0; i < m; i++) {
-                float r = XRISE(cnt, XA_DRUM), y, o;
+                float r = XRISE(cnt, XA_DRUM);
                 if (cnt > 0)
                     cnt--;
                 else {
@@ -1314,19 +1334,14 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
                 WRAP(ph);
                 ph2 += inc2;
                 WRAP(ph2);
-                y = xsvf_lp(&f0, (sin_t(ph) * env2 + x_tri(ph2) * e0) * r) + xsvf_hp(&f1, xnoise(&rng) * e1 * r);
-                y = x_shape(y, sa, sn);
-                o = y - dx + XDC_R * dy;
-                dx = y;
-                dy = o;
-                t[i] = o * g;
+                t[i] = xsvf_lp(&f0, (sin_t(ph) * env2 + x_tri(ph2) * e0) * r) + xsvf_hp(&f1, xnoise(&rng) * e1 * r);
             }
             if (cnt == 0 && env2 < 2e-5f && e0 < 2e-5f && e1 < 2e-5f)
                 env = 0.0f;
             break;
         case DM_XSNARE:
             for (i = 0; i < m; i++) {
-                float r = XRISE(cnt, XA_DRUM), y, o, n;
+                float r = XRISE(cnt, XA_DRUM), n;
                 if (cnt > 0)
                     cnt--;
                 else {
@@ -1342,19 +1357,14 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
                 ph2 += inc2;
                 WRAP(ph2);
                 n = xnoise(&rng) * r;
-                y = xsvf_lp(&f0, (x_tri(ph) * env2 + sin_t(ph2) * e0) * r) + xsvf_bp(&f1, n * e1) + xsvf_hp(&f2, n * e2);
-                y = x_shape(y, sa, sn);
-                o = y - dx + XDC_R * dy;
-                dx = y;
-                dy = o;
-                t[i] = o * g;
+                t[i] = xsvf_lp(&f0, (x_tri(ph) * env2 + sin_t(ph2) * e0) * r) + xsvf_bp(&f1, n * e1) + xsvf_hp(&f2, n * e2);
             }
             if (cnt == 0 && env2 < 2e-5f && e0 < 2e-5f && e1 < 2e-5f && e2 < 2e-5f)
                 env = 0.0f;
             break;
         case DM_XFM:
             for (i = 0; i < m; i++) {
-                float r = XRISE(cnt, XA_DRUM), y, o, mo;
+                float r = XRISE(cnt, XA_DRUM), mo;
                 if (cnt > 0)
                     cnt--;
                 else {
@@ -1364,15 +1374,10 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
                 mo = sin_t(ph2);
                 ph2 += inc2;
                 WRAP(ph2);
-                y = xsvf_lp(&f0, sin_t(ph) * env2 * r) + xsvf_hp(&f1, xnoise(&rng) * e1 * r);
+                t[i] = xsvf_lp(&f0, sin_t(ph) * env2 * r) + xsvf_hp(&f1, xnoise(&rng) * e1 * r);
                 ph += inc + e0 * mo;                  /* the carrier's frequency, modulated in Hz */
                 XWRAP2(ph);
                 e0 *= k0;
-                y = x_shape(y, sa, sn);
-                o = y - dx + XDC_R * dy;
-                dx = y;
-                dy = o;
-                t[i] = o * g;
             }
             if (cnt == 0 && env2 < 2e-5f && e1 < 2e-5f)
                 env = 0.0f;
@@ -1381,6 +1386,7 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
                                                        * the envelope */
             int32_t tt = n2;
             float lv = e1;
+            dc_post = 0;
             for (i = 0; i < m; i++) {
                 float r = XRISE(cnt, XA_SIMPLE), x = 0.0f, y, nl = lv;
                 if (cnt > 0)
@@ -1422,6 +1428,8 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
             break;
         }
         }
+        if (dc_post)
+            x_post(t, m, sa, sn, &v->xdx, &v->xdy, g);
         v->xph2 = ph2;
         v->xinc2 = inc2;
         v->xn1 = n1;
@@ -1430,8 +1438,6 @@ static __attribute__((noinline)) void x_render(dvoice_t *v, float *t, int m, flo
         f0.s1 = fm_flush(f0.s1); f0.s2 = fm_flush(f0.s2); f1.s1 = fm_flush(f1.s1); f1.s2 = fm_flush(f1.s2);
         f2.s1 = fm_flush(f2.s1); f2.s2 = fm_flush(f2.s2);
         v->xf[0] = f0; v->xf[1] = f1; v->xf[2] = f2;
-        v->xdx = dx;
-        v->xdy = fm_flush(dy);
     }
     if (k != 1.0f)                                    /* a choke: the gate falls (it is 1 otherwise) */
         for (i = 0; i < m; i++) {
@@ -1810,9 +1816,16 @@ static inline float key_env(const dvoice_t *v, float t)
         return 1.0f;
     return fm_expf(v->edec * (t - v->ehold));
 }
-/* m samples (<= SUB) of the voice's output in t[], in place. A neutral key (no filter, no drive, the
- * envelope flat at 1) is left as it is */
-static void key_post(const uint8_t *p, dvoice_t *v, float *t, int m)
+/* the filter's envelope there, e the key's: its rise times the key's, or its own fall from the rise's end */
+static float key_fenv(const dvoice_t *v, float t, float e)
+{
+    const float a = key_secs(v->fea) * SR;
+    if (t < a)
+        return t / a * (v->fed < 127 ? 1.0f : e);
+    return v->fed < 127 ? fm_expf(-6.9078f * (t - a) / (fm_maxf(key_secs(v->fed), 0.001f) * SR)) : e;
+}
+/* m samples (<= SUB) of the voice's output in t[], in place (non-neutral keys: filter, drive, or envelope). */
+static __attribute__((noinline)) void key_post_run(const uint8_t *p, dvoice_t *v, float *t, int m)
 {
     int i, ft = p[DP_FTYPE] % NDF, filt = ft != DF_OFF, drv = p[DP_DRIVE] > 0;
     float e0 = v->eg, e1, de;
@@ -1829,7 +1842,9 @@ static void key_post(const uint8_t *p, dvoice_t *v, float *t, int m)
     de = (e1 - e0) * (1.0f / (float)m);
     if (filt) {                                      /* a TPT state-variable section, its cutoff on the envelope */
         /* cutoff 50 Hz .. 20 kHz, the envelope's reach +-6 octaves, Q 0.5 .. 10 */
-        float oct = (float)p[DP_CUT] * (8.64385619f / 127.0f) + ((float)p[DP_FENV] - 64.0f) * (6.0f / 64.0f) * 0.5f * (e0 + e1);
+        const int own = v->fea || v->fed < 127;
+        const float f0 = own ? (float)v->feg * (1.0f / 65535.0f) : e0, f1 = own ? key_fenv(v, (float)t1, e1) : e1;
+        float oct = (float)p[DP_CUT] * (8.64385619f / 127.0f) + ((float)p[DP_FENV] - 64.0f) * (6.0f / 64.0f) * 0.5f * (f0 + f1);
         float hz = 50.0f * fm_exp2f(oct), g, a1, a2, a3, k = 2.0f * fm_exp2f((float)p[DP_RES] * (-4.3f / 127.0f));
         float z1 = v->fz1, z2 = v->fz2;
         hz = hz > 0.45f * SR ? 0.45f * SR : hz < 20.0f ? 20.0f : hz;
@@ -1845,6 +1860,7 @@ static void key_post(const uint8_t *p, dvoice_t *v, float *t, int m)
         }
         v->fz1 = fm_flush(z1);
         v->fz2 = fm_flush(z2);
+        v->feg = (uint16_t)(f1 * 65535.0f + 0.5f);
     }
     if (drv) {                                       /* gain 1..16; a peak of 0.5 (a drum's, about) keeps its level */
         float d = (float)p[DP_DRIVE] * (1.0f / 127.0f), dg = 1.0f + 15.0f * d * d, mk = 0.5f / tanh_r(0.5f * dg);
@@ -1862,6 +1878,15 @@ static void key_post(const uint8_t *p, dvoice_t *v, float *t, int m)
     v->et = t1;
     if (v->edec < 0.0f && (float)t1 > v->ehold && e1 < 1e-4f)
         v->on = 0;                                   /* the key's decay has run out: the voice ends */
+}
+static inline void key_post(const uint8_t *p, dvoice_t *v, float *t, int m)
+{
+    int ft = p[DP_FTYPE] % NDF;
+    if (ft == DF_OFF && v->ftype == DF_OFF && !p[DP_DRIVE] && v->eatt == 0.0f && v->edec == 0.0f) {
+        v->et += (uint32_t)m;
+        return;
+    }
+    key_post_run(p, v, t, m);
 }
 
 /* the key's volume in dB: 0 silent, 1..76 = -30..0 dB, 76..127 = 0..+20 dB */

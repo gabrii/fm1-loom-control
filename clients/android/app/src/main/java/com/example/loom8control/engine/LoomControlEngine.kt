@@ -1331,7 +1331,8 @@ class LoomControlEngine(
             val ink = if (effMuted) th.faint else tt.rgb
             val pCur = pats[t - 1]
             val pCue = patCued[t - 1]
-            val patStr = if (pCue != null && pCue != pCur) "P${pCur + 1}→${pCue + 1}" else "P${pCur + 1}"
+            val pCurTag = if (pCur in 0..7) "P${pCur + 1}" else "—"
+            val patStr = if (pCue != null && pCue != pCur) "$pCurTag→${pCue + 1}" else pCurTag
             val (stTxt, stKind) = when {
                 solo -> "SOLO" to TrackStatusKind.SOLO
                 effMuted -> "mute" to TrackStatusKind.MUTE
@@ -1367,11 +1368,7 @@ class LoomControlEngine(
             r2Crumb = "SHIFT · K5–K8"
         } else {
             r1Title = if (tr.eng == LcpConstants.EG_MIDI) "MIDI > CC 1–4" else "FX > Sends"
-            val r2nm = if (r2Page == 12 && tr.eng == LcpConstants.EG_KIT) {
-                "All Sounds"
-            } else {
-                LcpConstants.PAGE_NAMES[r2Page] ?: "Envelope"
-            }
+            val r2nm = LcpConstants.PAGE_NAMES[r2Page] ?: "Envelope"
             r2Title = if (r2Page == 10 || r2Page == 12) "ENV > $r2nm" else "FM-1 > $r2nm"
             r1Crumb = "K1–K4"
             r2Crumb = "K5–K8"
@@ -1451,13 +1448,16 @@ class LoomControlEngine(
             }
 
             footer.isNotEmpty() -> footer
-            middleView == MiddleView.PATTERNS ->
-                "PATTERNS  ·  T$instTrack P${pats[instTrack - 1] + 1}  ·  Hold+tap empty clone  ·  Hold 3s delete"
+            middleView == MiddleView.PATTERNS -> {
+                val pTag = pats[instTrack - 1].let { if (it in 0..7) "P${it + 1}" else "—" }
+                "PATTERNS  ·  T$instTrack $pTag  ·  Hold+tap empty clone  ·  Hold 3s delete"
+            }
 
             link == LinkStatus.LINKED -> {
                 val navHint = if (arrowMode() == ArrowMode.NAV) "  ·  ◀ ▶ pages" else ""
                 val velHint = if (fixedVelocity) "  ·  VEL ${LcpConstants.FM1_DEFAULT_KEY_VEL}" else ""
-                "T$instTrack $engName  >  P${pats[instTrack - 1] + 1}  >  S${sceneActive + 1}$navHint$velHint"
+                val pTag = pats[instTrack - 1].let { if (it in 0..7) "P${it + 1}" else "—" }
+                "T$instTrack $engName  >  $pTag  >  S${sceneActive + 1}$navHint$velHint"
             }
 
             else -> if (link == LinkStatus.OFFLINE) "FM-1 offline — tap status dot to connect" else "Linking with FM-1..."

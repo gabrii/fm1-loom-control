@@ -1838,7 +1838,19 @@ static void char_tests(void)
     p[TP_LTYPE] = LT_WAVE;
     p[TP_LDEST] = LD_AMP;
     tp_text_par(TP_LX, 3, p, num, unit);
-    check("the LFO's voice module, knob 4: Insert 1's amount", !strcmp(num, "insert 1"));
+    {
+        char want[24];
+        snprintf(want, sizeof want, "ins1 %s", efx_knob_name(EF_TILT, 0));
+        check("the LFO's voice module, knob 4: Insert 1's first knob, by its name", !strcmp(num, want));
+    }
+    p[TP_ITYPE] = EF_DELAY;
+    tp_text_par(TP_LX, 8, p, num, unit);
+    {
+        char want[24];
+        snprintf(want, sizeof want, "ins2 %s", efx_knob_name(EF_DELAY, 2));
+        check("the LFO's voice module, its ninth: Insert 2's third knob (#61)", !strcmp(num, want));
+    }
+    p[TP_ITYPE] = EF_OFF;
 
     /* every type, the knobs at their ends and the middle, a resonant filter and a stereo engine: finite,
      * bounded, silent after the release */
@@ -3168,6 +3180,7 @@ static void mod_env_test(void)
     reset();
 }
 
+static uint32_t fake_clock(void) { static uint32_t t; return t += 500u; }   /* (a render takes 500 ticks) */
 int main(void)
 {
     breaks_attach();                             /* the breaks installed, as a player has them */
@@ -3723,7 +3736,60 @@ int main(void)
     reset();
     for (k = 0; k < 8; k++)
         synth_note_on(S, 0, 40 + k, 100, 0, (uint32_t)k);
-    check("one track takes at most NVOICE_TRK voices (the rest steal its own)", synth_voices_used(S) <= NVOICE_TRK + 1);
+    check("one track takes at most its voices (the rest steal its own)", synth_voices_used(S) <= NVOICE_LIGHT);
+    {   /* the limits by a voice's cost: knit's unison, ten light notes, six, five at seven; a track at most eight */
+        static const struct { int uni, trks, want; } C[] = {{1, 1, 8}, {2, 2, 10}, {4, 1, 6}, {4, 2, 6}, {7, 2, 5}};
+        int c, t;
+        for (c = 0; c < (int)(sizeof C / sizeof C[0]); c++) {
+            char what[80];
+            reset();
+            for (t = 0; t < C[c].trks; t++)
+                par[t][TP_E3] = (uint8_t)C[c].uni;
+            for (k = 0; k < 16; k++) {
+                synth_note_on(S, k % C[c].trks, 40 + k, 100, 0, (uint32_t)(300 + k));
+                for (b = 0; b < 4; b++)
+                    block(N, &finite);
+            }
+            snprintf(what, sizeof what, "knit, unison %d on %d track(s): %d voices (%d)", C[c].uni, C[c].trks, C[c].want,
+                     synth_voices_used(S));
+            check(what, synth_voices_used(S) == C[c].want);
+        }
+        for (c = 0; c < 4; c++) {                    /* sync, sweep, cross and rayon's ops make a sound an ordinary one */
+            static const uint16_t K[4] = {TP_KSYNC, TP_KSWEEP, TP_KCROSS, TP_ROPS};
+            reset();
+            if (c == 3)
+                sound_default(par[0], EG_RAYON);
+            else
+                par[0][TP_E3] = 1;
+            par[0][K[c]] = 1;
+            for (k = 0; k < 16; k++) {
+                synth_note_on(S, 0, 40 + k, 100, 0, (uint32_t)(400 + k));
+                for (b = 0; b < 4; b++)
+                    block(N, &finite);
+            }
+            check(c == 3 ? "rayon with its ops: six voices" : "knit with sync, sweep or cross: six voices", synth_voices_used(S) == 6);
+        }
+        reset();
+    }
+    synth_clock = fake_clock;
+    for (k = 0; k < 3; k++) {                        /* the load check: at 88 % a new note takes a tail while Bluetooth plays only */
+        uint32_t was;
+        reset();
+        synth_note_on(S, 0, 50, 100, 0, 500);
+        for (b = 0; b < 40; b++) {
+            synth_vinfo[0] = 0;                      /* (as the engine does each block) */
+            block(N, &finite);
+        }
+        synth_all_off(S, 0);
+        block(N, &finite);
+        was = synth_load_steals;
+        synth_load_hint(S, k == 2 ? 60u : 88u, k != 0);
+        synth_note_on(S, 0, 57, 100, 0, 501);
+        check(k == 0 ? "88 % on the FM-1's own output: the tail stays" : k == 1 ? "88 % with Bluetooth: the tail makes room"
+                     : "60 % with Bluetooth: the tail stays", (synth_load_steals != was) == (k == 1));
+    }
+    synth_clock = 0;
+    reset();
     synth_limit(S, 4);
     synth_all_off(S, -1);
     for (b = 0; b < 400 && synth_sounding(S, 0, NVOICE); b++)

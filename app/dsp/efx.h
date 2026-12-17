@@ -12,7 +12,7 @@
 
 /* ---- the catalog: numbers fixed, a new effect only ever appended ---- */
 enum { EF_OFF, EF_DRIVE, EF_RAT, EF_FOLD, EF_CRUSH, EF_RING, EF_TILT, EF_TAPE, EF_SAMPLER, EF_LOFI, EF_TREMOLO,
-       EF_PHASER, EF_UNIVIBE, EF_CHORUS, EF_JUNO, EF_AUTOWAH, EF_DELAY, EF_RUMBLE, EF_REVERB, NEF };
+       EF_PHASER, EF_UNIVIBE, EF_CHORUS, EF_JUNO, EF_AUTOWAH, EF_DELAY, EF_RUMBLE, EF_REVERB, EF_GATE, NEF };
 enum { EFG_NONE, EFG_DIRT, EFG_COLOR, EFG_MOVE, EFG_SPACE, NEFG };   /* the groups (PRESETS steps through them) */
 extern const char *const EFG_NAME[NEFG];
 /* how a knob's value reads: 00..99, a percentage, bipolar (64 = 0), the LFO's rate (synced divisions, then Hz), one of
@@ -34,6 +34,8 @@ typedef struct {
     uint8_t xdef[4];                         /* the extras' */
 } efx_info_t;
 extern const efx_info_t EFX[NEF];
+extern const uint8_t EFX_ORDER[NEF];         /* the effects as the list shows them and PRESETS turns through them, their groups
+                                              * together (their numbers are what is saved, a new one's always the last) */
 const char *efx_knob_name(int ef, int k);    /* k 0..2 a knob ("-": none), 3..6 an extra (0: none) */
 const char *efx_knob_word(int ef, int mode, int k);   /* the same, in the reverb's mode (the plate's knob 2 its motion,
                                                        * shimmer's damp its shimmer) */
@@ -179,7 +181,11 @@ typedef struct {
     int32_t len;                              /* a line's length: what its memory gives (efx_delay_len), FX_DLY_LEN at
                                                * most */
     int32_t w, quiet, ph;                     /* (the line at half rate: ph, the pair's second frame) */
-    float cur, lpl, lpr, al, ar;              /* (the pair being summed into the slot at w) */
+    float cur, lpl, lpr;
+    float zl[16], zr[16], zs[16];             /* the last 16 frames into each line (the send's own while it is lag),
+                                               * for the half-band filter to 22.05 kHz (#91) */
+    float lpo[2][4];                          /* the low-pass on what each line gives back (#91) */
+    uint8_t zi;
     float wa, wb, ta, tb;                     /* PING WIDTH: a side's echo into its own side, into the other, gliding
                                                * to ta, tb (efx_delay_width) */
     float wph, wdl, wdr, wsl, wsr, hl, hr;    /* wobble: the LFO's phase, the drifts, the offsets as they glide; the loop's
@@ -208,11 +214,14 @@ typedef struct {                              /* lush's */
     int32_t len[EFX_LU_N];                    /* the lines' lengths at the size now, 22.05 kHz samples */
     uint32_t base;
     int32_t clear, quiet;                     /* (as the SPU's) */
-    float lp, hold, lfo, dmp[2], fb[2], prev[2], cur[2], tl, th, tr, thr, scale, pre;   /* (scale, pre: the size and
-                                              * the pre-delay as they glide; 0: fresh) */
+    float lp, lfo, dmp[2], fb[2], cur[2], tl, th, tr, thr, scale, pre;   /* (scale, pre: the size and the pre-delay
+                                              * as they glide; 0: fresh) */
     float sh_d, sh_lp, sh_hp, sh_x1;          /* shimmer: its heads' distance, its low-pass, its high-pass */
-    uint8_t phase;
+    float in[128], up[2][64], out[2][2];      /* to 22.05 kHz and back through the SPU's half-band filter, as an SPU
+                                              * mode's rings (the same room in the union: lush's own stays smaller) */
+    uint8_t phase, ip, up_w;
 } efx_lush_t;
+_Static_assert(sizeof(efx_lush_t) <= sizeof(efx_spu_t), "lush's state in the SPU's room (efx_reverb_t's union)");
 typedef struct {
     int16_t *line;                            /* its line: n long (the plate uses 11.4 k of it; an SPU mode and lush wrap
                                                * their addresses at n) */
@@ -277,6 +286,15 @@ typedef union {
 } efx_ins_t;
 void efx_insert(int ef, efx_ins_t *st, float *ph, int16_t *mem, int nb, const float *kn, const uint8_t *xt, int mix, float rate,
                 float bpm, const float *in, float *bl, float *br, uint32_t n);
+/* the gate (EF_GATE): its patterns' names, and pattern pat's 16 levels (0..255) with vary (0..127) taking steps away */
+#define EFX_NGATE 24
+/* the song's place in sixteenths as the stretch being rendered begins: the engine's, set before either core starts on it
+ * (the voices' slots, then the master's: both done before the next stretch's). It counts round at EFX_SONG: whole rounds
+ * of every rate's 16 steps */
+#define EFX_SONG 384
+extern volatile float efx_song;
+extern const char *const EFX_GATE_N[EFX_NGATE];
+void efx_gate_levels(int pat, int vary, uint8_t lv[16]);
 /* the dirt and the color (efx_char_stage: drive, fold, crush, ring, tilt, tape, sampler), against the rest (efx_insert) */
 static inline int efx_is_char(int ef) { return ef == EF_DRIVE || (ef >= EF_FOLD && ef <= EF_SAMPLER); }
 /* a track's slot (synth.c, its bus; a kit's too): this block's effect, knobs, mix and extras, its states */

@@ -89,6 +89,7 @@ _Static_assert(offsetof(settings_t, mixm) == offsetof(settings_t, trk) + sizeof(
 #define NTP24 ((uint32_t)TP_KANALOG)                      /* format 24's: up to rayon's Ops page */
 #define NTP25 ((uint32_t)TP_ITYPE)                        /* format 25's: up to knit's analog */
 #define NTP27 ((uint32_t)TP_S1K3)                         /* formats 26..27's: up to the insert and the low cut */
+#define NTP38 ((uint32_t)TP_DFE0)                         /* formats 36..38's: up to the mod envelopes */
 #define NTP35 ((uint32_t)TP_ME0)                          /* formats 28..35's: up to the slots' extras */
 /* before 29 an FX track's effect was TP_ENGINE's pick, its knobs TP_E1..E4, the delay's PING WIDTH, WOBBLE and SMEAR
  * TP_X1..X3, the return TP_LEVEL: its slot 1 now (fx.h fx_pick_slot: the delay's time, repeats, tone, its fine, width,
@@ -273,14 +274,16 @@ typedef char preset_packed[(sizeof(user_preset_t) == NAME_LEN + 42u + NTP_SOUND 
 #define PRESETS_V16 (PRESETS_KITS16 + NUSER_KITS * KIT_LEN16)
 #define PRESET_V19 ((uint32_t)sizeof(user_preset_t) - 14u)       /* 17 .. 19: without the mod envelopes */
 #define PRESETS_KITS18 (4u + 16u * PRESET_V19)                     /* 17, 18: where the kits start (16 presets) */
-#define PRESETS_LEN18 (PRESETS_KITS18 + NUSER_KITS * KIT_LEN)
+#define PRESETS_LEN18 (PRESETS_KITS18 + NUSER_KITS * KIT_LEN17)
 #define PRESETS_KITS 4u                                            /* 19: the kits alone (the presets: OBJ_UP0, 1) */
+#define PRESETS_LEN20 (PRESETS_KITS + NUSER_KITS * KIT_LEN17)      /* 19, 20: without the drums' filter envelopes */
 #define PRESETS_LEN (PRESETS_KITS + NUSER_KITS * KIT_LEN)
 #define UP_PER 32                                                  /* user presets an object (OBJ_UP0, OBJ_UP1) */
 #define UP_LEN (4u + UP_PER * (uint32_t)sizeof(user_preset_t))
-typedef char presets_fit[(PRESETS_LEN18 <= PLAT_STORE_MAX && UP_LEN <= PLAT_STORE_MAX && PRESETS_V7 == 836u &&
+typedef char presets_fit[(PRESETS_LEN <= PLAT_STORE_MAX && PRESETS_LEN18 <= PLAT_STORE_MAX && UP_LEN <= PLAT_STORE_MAX && PRESETS_V7 == 836u &&
                           NUSER_PRESETS == 2 * UP_PER && OBJ_UP1 == OBJ_UP0 + 1) ? 1 : -1];
-#define PRESETS_FORMAT 20u               /* 20: the mod envelopes (user_preset_t me; older: off);
+#define PRESETS_FORMAT 21u               /* 21: a kit's drums' filter envelopes (KIT_LEN; older: as their amp envelopes);
+                                          * 20: the mod envelopes (user_preset_t me; older: off);
                                           * 19: 64 user presets, 32 an object of their own in the pool (OBJ_UP0, OBJ_UP1:
                                           *     the presets object the kits alone; 17, 18 moved there at boot);
                                           * 18: the delay's 1/4D (as 17; a delay TIME's 122..127 as 121: dl_old);
@@ -634,8 +637,8 @@ static void patterns_clamp(void)
             tpat_t *tp = &pats.pat[t][p];
             if (tp_len(tp) < 1 || tp_len(tp) > NSTEP)
                 tp_len_set(tp, 16);
-            if (tp->scale >= NTS)
-                tp->scale = TS_1;
+            if (TP_SC(tp) >= NTS || tp->scale >> 6)   /* (the scale, and the direction in bits 4-5: pattern.h) */
+                tp->scale = (uint8_t)(TP_SC(tp) >= NTS ? TS_1 : TP_SC(tp)) | (uint8_t)(TP_DIR(tp) << 4);
             tp->lstart = tp->lend = 0;                    /* (a loop of bars: the Bar page's, gone 2026-12-04; nothing
                                                            * sets or clears one now, so none is kept) */
             if (tp->groove < -99 || tp->groove > 99)      /* the track's groove amount */
@@ -708,13 +711,15 @@ static void patterns_clamp(void)
     for (k = 0; k < NSCENE; k++) {
         scene_t *sc = &pats.scene[k];
         for (t = 0; t < NSEQT; t++)
-            if (sc->pat[t] >= NPATT)
+            if (sc->pat[t] >= NPATT && !(t < NTRK && sc->pat[t] == PAT_NONE))   /* ("-": tracks 1..8 only) */
                 sc->pat[t] = 0;
         if (sc->brain_scale >= NBS)
             sc->brain_scale = 0;
         if (sc->brain_key >= 12)
             sc->brain_key = 0;
     }
+    if (pats.song.meter >= NMETER)
+        pats.song.meter = MET_44;
     for (k = 0; k < NPATT; k++) {                     /* the MOD track: 1..64 steps, a sixteenth .. a bar each */
         if (md_len(&pats.mod[k]) < 1 || md_len(&pats.mod[k]) > MOD_STEPS)
             md_len_set(&pats.mod[k], 16);
@@ -746,8 +751,16 @@ static uint8_t stored_known[OBJ_NOBJ];
 /* which slots hold a project, as project_exists last read them (a bit a slot): HOME's list asks every frame (LOAD
  * PROJECT, SAVE TO on another slot), and a store read keeps interrupts off a while, so the LED scan stalls (the black
  * keys' mid level flickered). Forgotten at every write and a restore */
-static uint8_t slot_known, slot_have;
-_Static_assert(NPROJ <= 8, "a bit a slot");
+static uint16_t slot_known, slot_have;
+_Static_assert(NPROJ <= 16, "a bit a slot");
+char *slot_num(char *p, int slot)
+{
+    if (slot >= 9)
+        *p++ = (char)('0' + (slot + 1) / 10);
+    *p++ = (char)('0' + (slot + 1) % 10);
+    *p = 0;
+    return p;
+}
 static uint32_t hash_of(const uint8_t *p, uint32_t n)        /* FNV-1a */
 {
     uint32_t h = 2166136261u;
@@ -807,7 +820,7 @@ static int save_buf(uint32_t obj, uint32_t n)
 
 /* ---- the packed stream ---------------------------------------------------------------------- */
 
-static uint8_t stream_obj[NSTREAM];                   /* the slot's stream objects, OBJ_PROJ(slot, 1..) */
+static uint8_t stream_obj[NSTREAM];                   /* the slot's stream objects, OBJ_SLOT(slot, 1..) */
 
 /* the writer: fills io_buf after the object's header and writes it when full (measure: counts only) */
 typedef struct {
@@ -1067,11 +1080,11 @@ static int settings_unpack(int n)
             return -1;
         for (i = 0; i < hdr; i++)
             ((uint8_t *)&proj)[i] = io_buf[i];
-        uint32_t ntp = fmt >= 36u ? (uint32_t)NTP : fmt >= 28u ? NTP35 : fmt >= 26u ? NTP27 : fmt >= 25u ? NTP25
+        uint32_t ntp = fmt >= 39u ? (uint32_t)NTP : fmt >= 36u ? NTP38 : fmt >= 28u ? NTP35 : fmt >= 26u ? NTP27 : fmt >= 25u ? NTP25
                      : fmt >= 24u ? NTP24 : fmt >= 23u ? NTP23 : fmt >= 22u ? NTP22 : fmt >= 19u ? NTP21
                      : fmt >= 16u ? NTP18 : NTP15;
         uint32_t tl = ntp + NAME_LEN + 4u, mu = fmt >= 34u ? (uint32_t)(sizeof proj.mixm + sizeof proj.mixk) : 0u;
-        if (fmt >= 36u)                          /* (before 34 no mutes at the mixer: all on, project_defaults) */
+        if (fmt >= 39u)                          /* (before 34 no mutes at the mixer: all on, project_defaults) */
             return lz_decompress(&src, (uint8_t *)proj.trk, SET_TRK) ? -1 : 0;
         if (lz_decompress(&src, (uint8_t *)proj.trk, NALLTRK * tl + mu))   /* formats 15..35: their tracks shorter, */
             return -1;
@@ -1085,6 +1098,9 @@ static int settings_unpack(int n)
                 d[i + (NTP - ntp)] = o[i];
             for (i = ntp; i-- > 0;)
                 d[i] = o[i];
+            dfe_defaults(par);                   /* (no filter envelopes of the drums' own) */
+            if (ntp >= NTP38)
+                continue;
             menv_defaults(par);                  /* (no mod envelopes: off) */
             if (ntp >= NTP35)
                 continue;
@@ -1146,6 +1162,7 @@ static int settings_unpack(int n)
         tr->par[TP_ITYPE] = tr->par[TP_I1] = tr->par[TP_I2] = tr->par[TP_I3] = 0;
         tr->par[TP_HPF] = 0;
         slots_fresh(tr->par);
+        dfe_defaults(tr->par);
     }
     return 0;
 }
@@ -1158,26 +1175,27 @@ static void slot_objects(int slot)
 {
     int k;
     for (k = 0; k < NSTREAM; k++)
-        stream_obj[k] = (uint8_t)OBJ_PROJ(slot, k + 1);
+        stream_obj[k] = (uint8_t)OBJ_SLOT(slot, k + 1);
 }
 
 /* the defaults, then each object into its place: a load copies only what checks out */
 int project_load(int slot)
 {
-    int bad = 0, n;
+    int bad = 0, n, here = 1;
     if (slot < 0 || slot >= NPROJ)
         slot = 0;
 #if LOOM_CARD
     lproj_open(slot);                                 /* (in the flash, the other projects out; not there: defaults) */
+    here = lp_in_flash(slot);                         /* (its place perhaps another slot's: nothing of that read) */
 #endif
     proj_slot = (uint8_t)slot;
     slot_objects(slot);
     project_defaults();
     packed_len = 0;
     load_format = PROJ_FORMAT;
-    n = plat_store_load(OBJ_PROJ(slot, 0), io_buf, sizeof io_buf);
+    n = here ? plat_store_load(OBJ_SLOT(slot, 0), io_buf, sizeof io_buf) : -1;
     if (n > 0)
-        stored_hash[OBJ_PROJ(slot, 0)] = hash_of(io_buf, (uint32_t)n);
+        stored_hash[OBJ_SLOT(slot, 0)] = hash_of(io_buf, (uint32_t)n);
     if (settings_unpack(n) == 0 && settings_valid(&proj)) {
         load_format = (uint8_t)proj.format;
         proj.format = PROJ_FORMAT;                    /* (an older one migrated: saved as this format next) */
@@ -1240,7 +1258,7 @@ int project_load(int slot)
                                                        * from before C3, when it held the channel: on, its own) */
             if (proj.trk[t].par[TP_CHAN] > TP_CHAN_MAX || (load_format < 36u && proj.trk[t].par[TP_CHAN]))
                 proj.trk[t].par[TP_CHAN] = 1;
-        stored_known[OBJ_PROJ(slot, 0)] = 1;
+        stored_known[OBJ_SLOT(slot, 0)] = 1;
     } else {
         project_defaults();                           /* (an unpack may have left part of it) */
         bad = 1;
@@ -1249,7 +1267,7 @@ int project_load(int slot)
                                            * writes over it unasked (it took a song once, 2026-10-19); SAVE TO
                                            * chooses a slot */
     }
-    n = plat_store_load(stream_obj[0], io_buf, sizeof io_buf);
+    n = here ? plat_store_load(stream_obj[0], io_buf, sizeof io_buf) : -1;
     if (n >= 4 && get32(io_buf) == PROJ_STREAM) {
         if (load_stream(n, 0)) {                      /* torn (a power cut mid-save) or broken: the previous
                                                        * copies, fewest first (the newest save that checks out) */
@@ -1325,11 +1343,12 @@ int project_save(int slot)
     if (slot < 0 || slot >= NPROJ)
         return -1;
 #if LOOM_CARD
-    lproj_saving(slot);                               /* (the other projects to the card first: the pool's room) */
+    if (lproj_saving(slot))                           /* (the other projects to the card first: the pool's room) */
+        return -1;                                    /* (its place another slot's, the card out: nothing over it) */
 #endif
     if (slot != proj_slot) {                          /* a new slot: nothing known about its flash */
         for (i = 0; i < PROJ_NOBJ; i++)
-            stored_known[OBJ_PROJ(slot, i)] = 0;
+            stored_known[OBJ_SLOT(slot, i)] = 0;
     }
     proj_slot = (uint8_t)slot;
     slot_objects(slot);
@@ -1340,8 +1359,10 @@ int project_save(int slot)
     proj.scene = seq.scene;
 #if LOOM_CARD
     const int rc = project_write(slot);
-    if (rc == 0)
+    if (rc == 0) {
         lcard_saved(slot);                         /* (which files its samples are: a table on the card) */
+        lproj_saved(slot);                         /* (and a copy of it there, soon: lproj.c) */
+    }                         /* (which files its samples are: a table on the card) */
     return rc;
 #else
     return project_write(slot);
@@ -1353,6 +1374,9 @@ static int project_write(int slot)
 {
     int rc, n;
     count_next();
+#if LOOM_CARD
+    proj.rsv[0] = (uint8_t)((proj.rsv[0] & 15u) | (uint32_t)slot << 4);   /* (PROJ_TAG: lproj.c lp_in_flash) */
+#endif
     if ((n = settings_pack()) < 0)
         return store_err = -12, -1;
     if (stream_measure())
@@ -1363,7 +1387,7 @@ static int project_write(int slot)
         if (room >= 0 && room < save_objects())
             return store_err = -11, -7;
     }
-    if ((rc = save_buf(OBJ_PROJ(slot, 0), (uint32_t)n)) != 0)
+    if ((rc = save_buf(OBJ_SLOT(slot, 0), (uint32_t)n)) != 0)
         return rc < 0 ? -1 : rc;
     rc = save_stream();
     if (rc == 0 && migrated == slot)
@@ -1380,7 +1404,7 @@ static uint32_t slot_count(int slot)
 #if LOOM_CARD
     int n = lproj_head(slot, io_buf, (uint32_t)(COUNT_AT + 4u));
 #else
-    int n = plat_store_load(OBJ_PROJ(slot, 0), io_buf, (uint32_t)(COUNT_AT + 4u));
+    int n = plat_store_load(OBJ_SLOT(slot, 0), io_buf, (uint32_t)(COUNT_AT + 4u));
 #endif
     if (n < (int)(COUNT_AT + 4u) || get32(io_buf) != PROJ_MAGIC || !FORMAT_OK(get32(io_buf + 4)))
         return 0;
@@ -1419,7 +1443,7 @@ int app_cpu_396(void)                             /* a debug build's choice only
     int on = 0;
     if (!DEBUG_BUILD)
         return 0;
-    for (int s = 0; s < NPROJ; s++)
+    for (int s = 0; s < NPLACE; s++)
         if (plat_store_head(OBJ_PROJ(s, 0), h, sizeof h) == (int)sizeof h && get32(h) == PROJ_MAGIC &&
             FORMAT_OK(get32(h + 4)) && (c = get32(h + COUNT_AT)) > best) {
             best = c;
@@ -1432,11 +1456,23 @@ int project_touch(int slot)                       /* (only the settings change: 
     int n;
     if (slot < 0 || slot >= NPROJ)
         return -1;
+#if LOOM_CARD
+    if (lp_taken(slot))                           /* (its place another slot's: the card out when it opened) */
+        return -1;
+#endif
     if (migrated == slot)                         /* (an older format's patterns there: the whole project, now) */
         return project_write(slot) == 0 ? 0 : -1;
     count_next();
+#if LOOM_CARD
+    proj.rsv[0] = (uint8_t)((proj.rsv[0] & 15u) | (uint32_t)slot << 4);
+#endif
     n = settings_pack();
-    return n < 0 || save_buf(OBJ_PROJ(slot, 0), (uint32_t)n) < 0 ? -1 : 0;
+    if (n < 0 || save_buf(OBJ_SLOT(slot, 0), (uint32_t)n) < 0)
+        return -1;
+#if LOOM_CARD
+    lproj_saved(slot);
+#endif
+    return 0;
 }
 
 #ifdef PLAT_HOST
@@ -1458,7 +1494,7 @@ int project_exists(int slot)
 #if LOOM_CARD
     n = lproj_head(slot, io_buf, SLOT_HEAD);
 #else
-    n = plat_store_load(OBJ_PROJ(slot, 0), io_buf, SLOT_HEAD);
+    n = plat_store_load(OBJ_SLOT(slot, 0), io_buf, SLOT_HEAD);
 #endif
     n = n >= (int)SLOT_HEAD && get32(io_buf) == PROJ_MAGIC && FORMAT_OK(get32(io_buf + 4));
     if (n) {                                      /* (the tempo and scenes for GLO's list, read with it) */
@@ -1466,8 +1502,8 @@ int project_exists(int slot)
         slot_tempo[slot] = (uint16_t)(t[0] | t[1] << 8);
         slot_scenes[slot] = io_buf[offsetof(settings_t, rsv) + RSV_SCENES];
     }
-    slot_known |= (uint8_t)(1u << slot);
-    slot_have = (uint8_t)(n ? slot_have | 1u << slot : slot_have & ~(1u << slot));
+    slot_known |= (uint16_t)(1u << slot);
+    slot_have = (uint16_t)(n ? slot_have | 1u << slot : slot_have & ~(1u << slot));
     return n;
 }
 int project_slot_info(int slot, uint16_t *tempo_x10, uint8_t *scenes)
@@ -1482,9 +1518,9 @@ int project_slot_info(int slot, uint16_t *tempo_x10, uint8_t *scenes)
 /* where a presets object's kits are (fmt, n: its format and size): their place (0: none), how many, each one's length */
 static uint32_t kits_at(uint32_t fmt, int n, uint32_t *cnt, uint32_t *len)
 {
-    *len = fmt >= 17u ? KIT_LEN : KIT_LEN16;
+    *len = fmt >= 21u ? KIT_LEN : fmt >= 17u ? KIT_LEN17 : KIT_LEN16;
     *cnt = NUSER_KITS;
-    if (fmt >= 19u && fmt <= PRESETS_FORMAT && n == (int)PRESETS_LEN)   /* (the kits alone, unchanged since 19) */
+    if (fmt >= 19u && fmt <= PRESETS_FORMAT && n == (int)(fmt >= 21u ? PRESETS_LEN : PRESETS_LEN20))   /* (the kits alone) */
         return PRESETS_KITS;
     if ((fmt == 17u || fmt == 18u) && n == (int)PRESETS_LEN18)
         return PRESETS_KITS18;
@@ -1515,6 +1551,20 @@ static void kit_old(uint8_t *img)                /* a kit from before 17 (KIT_LE
     img[NAME_LEN + TP_CTYPE] = ct < 8u ? OLD_CT[ct] : EF_OFF;
     k[0] = k[1] = k[2] = k[3] = k[4] = 0;
     k[5] = 127;
+}
+static void kit_old20(uint8_t *img)              /* from before 21: its drums' filter envelopes as their amp envelopes */
+{
+    for (int i = 0; i < DL_NSOUND; i++)
+        img[KIT_LEN17 + i * DFE_N + DFE_A] = 0, img[KIT_LEN17 + i * DFE_N + DFE_D] = 127;
+}
+static void kit_now(uint8_t *img, uint32_t fmt, uint32_t len)   /* a kit of presets format fmt, len bytes, made one now */
+{
+    if (len < KIT_LEN17)
+        kit_old(img);
+    if (fmt < 18u)
+        kit_dl_old(img);
+    if (len < KIT_LEN)
+        kit_old20(img);
 }
 
 /* a user preset's bytes in presets format fmt (6 .. PRESETS_FORMAT) */
@@ -1728,14 +1778,15 @@ static void presets_image(void)
     int n = plat_store_load(OBJ_PRESETS, io_buf, sizeof io_buf);
     const uint32_t fmt = n >= 4 ? get32(io_buf) : 0u;
     uint32_t i, k, cnt, len, from = kits_at(fmt, n, &cnt, &len);
-    for (k = 0; from && k < cnt; k++) {
+    const int up = from == PRESETS_KITS;         /* (19, 20: from the same place, each longer now: the last first) */
+    for (uint32_t j = 0; from && j < cnt; j++) {
+        k = up ? cnt - 1u - j : j;
         const uint32_t dst = PRESETS_KITS + k * KIT_LEN;
-        for (i = 0; i < len; i++)                /* (forward: dst is never past the source) */
-            io_buf[dst + i] = io_buf[from + k * len + i];
-        if (len < KIT_LEN)
-            kit_old(io_buf + dst);
-        if (fmt < 18u)
-            kit_dl_old(io_buf + dst);
+        for (i = 0; i < len; i++) {              /* (up: from its end, as it moves over itself) */
+            const uint32_t q = up ? len - 1u - i : i;
+            io_buf[dst + q] = io_buf[from + k * len + q];
+        }
+        kit_now(io_buf + dst, fmt, len);
         if (fmt < 10u)
             kit_keys_dev(io_buf + dst);
     }
@@ -1763,10 +1814,7 @@ int kit_load(int slot, uint8_t *img)
         return -1;
     for (i = 0; i < len; i++)
         img[i] = io_buf[at + (uint32_t)slot * len + i];
-    if (len < KIT_LEN)
-        kit_old(img);
-    if (fmt < 18u)
-        kit_dl_old(img);
+    kit_now(img, fmt, len);
     img[NAME_LEN - 1] = 0;
     return img[NAME_LEN + TP_ENGINE] != EG_DRUMLINE ? -1 : fmt >= 10u ? 0 : 1;
 }
@@ -1797,13 +1845,10 @@ int kit_put(int k, const uint8_t *src, uint32_t fmt, uint32_t len)
     uint8_t img[KIT_LEN];
     if (fmt > PRESETS_FORMAT || fmt < 8u)
         return 9;
-    if (k < 0 || k >= NUSER_KITS || len != (fmt >= 17u ? KIT_LEN : KIT_LEN16))
+    if (k < 0 || k >= NUSER_KITS || len != (fmt >= 21u ? KIT_LEN : fmt >= 17u ? KIT_LEN17 : KIT_LEN16))
         return 1;
     memcpy(img, src, len);
-    if (len < KIT_LEN)
-        kit_old(img);
-    if (fmt < 18u)
-        kit_dl_old(img);
+    kit_now(img, fmt, len);
     if (fmt < 10u)
         kit_keys_dev(img);
     img[NAME_LEN - 1] = 0;

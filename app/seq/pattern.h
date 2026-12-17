@@ -14,6 +14,7 @@
 enum { AUX_BRAIN = NTRK, AUX_PUNCH, AUX_FX1, AUX_FX2, AUX_WEAVE, NALLTRK };   /* (WEAVE: its own steps, wvpat_t) */
 #define NSEQT (AUX_PUNCH + 1)         /* sequenced tracks: 1-8, brain, punch */
 #define NPATT 8                       /* patterns per track */
+#define PAT_NONE 0xFF                 /* a scene's pattern for tracks 1..8: none, the track stopped (seq.c trk_off) */
 #define NSTEP 256                     /* a pattern's most steps: 16 bars of 16 (format 37; before: 64) */
 #define NBAR 4                        /* bars shown at once (a group of four: ui.bar / NBAR) */
 #define WV_NSTEP 64                   /* the WEAVE track's steps (wvpat_t): 4 bars */
@@ -25,7 +26,8 @@ enum { AUX_BRAIN = NTRK, AUX_PUNCH, AUX_FX1, AUX_FX2, AUX_WEAVE, NALLTRK };   /*
 #define SONG_BARS 64                  /* the most bars a song slot plays */
 #define NLANE 96                      /* parameter lock lanes (the whole project) */
 #define NDRUM 11                      /* drumline keys: the black keys (a model instance each) */
-#define KIT_NOTE0 36                  /* a kit's sounds over MIDI, in and out: sound i on note 36 + i (C1 up) */
+#define KIT_NOTE0 36                  /* a kit's sounds over MIDI, in and out: sound i on its first note + i, C1 (36) up
+                                       * unless the track sets another (synth.h TP_KNOTE, kit_note0) */
 #define PPS 24                        /* ticks a step (a sixteenth at scale 1): nudge and lengths count in these */
 
 /* step components: the OP-XY's 14, in the cheat sheet's order, then LOOM-8's flam (append only: saved with the
@@ -105,6 +107,9 @@ int kit_add(step_t *st, int sound);               /* 1: added (0: there already,
 int kit_first(const step_t *st);                  /* the lowest sound on the step, 0 none */
 
 enum { TS_HALF, TS_1, TS_2, TS_3, TS_4, TS_5, TS_6, TS_8, TS_16, NTS };   /* track scale: sixteenths a step */
+enum { DIR_FWD, DIR_REV, DIR_PING, DIR_RAND, NDIR };   /* a pattern's play direction (tpat_t scale's bits 4-5) */
+#define TP_SC(tp) ((tp)->scale & 15u)
+#define TP_DIR(tp) ((tp)->scale >> 4 & 3u)
 /* groove types (the project's): swing, lilt, weave, stretch, drunk, jitter, accent, lazy, push pull, sway, swell
  * (the index is saved with the project: append, never reorder); a track's amount -99..99 scales its timing and
  * velocity tables (negative = early / narrow), the random ones roll per hit */
@@ -124,7 +129,8 @@ typedef struct {
 #define PAT_STEPS (NQUART * PAGE_STEPS)   /* a pattern's most steps: 256 */
 typedef struct {
     uint8_t nst;                      /* its steps 1..255, 0 = 256 (tp_len; a project before format 37: 1..64) */
-    uint8_t scale;                    /* TS_* */
+    uint8_t scale;                    /* TS_* in the low four bits (TP_SC); the play direction in bits 4-5 (TP_DIR, DIR_*:
+                                       * #76; 0 forward, so older projects play as they did) */
     int8_t groove;                    /* this track's groove amount -99..99 (the type is the project's) */
     uint8_t quant;                    /* live record quantise 0..100 */
     uint8_t nlen;                     /* note length 0..100 % of a step (50 = half a step, the default) */
@@ -170,7 +176,27 @@ static inline int lane_is_hit(unsigned param) { return param >= LANE_HIT0 && par
                                                * after (1..254; none: the pattern's), one lane for the whole pattern. A
                                                * firmware before 2026-12-13 drops it when it loads the project */
 #define DLEN_MAX 254
-static inline int lane_is_pool(unsigned param) { return param == LANE_POOL || param == LANE_DLEN; }   /* (no steps' values) */
+/* a pattern's Euclid (SEQ's Euclid page, 2026-12-15): hits of its own, spread evenly, played with the steps (seq.c
+ * eu_at), never written into them; one lane for the whole pattern. A kit's: EU_AT(k) for sound k + 1, a synth track's
+ * EU_AT(0), its note at EU_NOTE. Each: pulses (0 or none: off), length (none: the pattern's loop, the hits by its
+ * place; else its own, 1..EU_MAX, counted as a drum length is), rotate, velocity (none: 100). A firmware before it
+ * drops the lane when it loads the project */
+#define LANE_EUC 0xFFFAu
+#define EU_AT(k) ((k) * 4)
+enum { EU_PULSES, EU_LEN, EU_ROT, EU_VEL };
+#define EU_NOTE (EU_AT(NDRUM))
+#define EU_MAX 64
+/* hit i (0..n-1) of k pulses over n steps, turned rot to the right: the pulses as evenly as they go, the first on 0 */
+static inline int eu_hit(int k, int n, int rot, int i)
+{
+    if (k <= 0 || n <= 0)
+        return 0;
+    if (k > n)
+        k = n;
+    i = ((i - rot) % n + n) % n;
+    return i * k % n < k;
+}
+static inline int lane_is_pool(unsigned param) { return param == LANE_POOL || param == LANE_DLEN || param == LANE_EUC; }   /* (no steps' values) */
 static inline int lane_is_note(unsigned param)   /* a lane of notes, not locks (project keeps these) */
 {
     return lane_is_step_note(param) || lane_is_pool(param);
@@ -189,6 +215,14 @@ static inline int lane_page(const lane_t *l) { return (int)((l->used - 1u) & (NQ
 static inline int lane_on(const lane_t *l, int step) { return l->used && lane_page(l) == (int)((unsigned)step / PAGE_STEPS % NQUART); }
 #define LV(step) ((unsigned)(step) % PAGE_STEPS)   /* a step's place in its lane's val[] */
 
+/* the time signature (2026-12-14): a bar's sixteenths, song_t meter (0: 4/4, as every project saved before). Song slots,
+ * the next bar, FILL, risers and the metronome count these bars; setting it makes the patterns of whole bars as many of
+ * the new ones (meter_fit) */
+enum { MET_44, MET_34, MET_54, MET_64, MET_74, MET_68, MET_78, MET_128, NMETER };
+static const uint8_t METER_SIX[NMETER] = {16, 12, 20, 24, 28, 12, 14, 24};
+#define METER_MAX 28u                 /* the longest */
+static inline int meter_of(int m) { return m >= 0 && m < NMETER ? m : MET_44; }
+static inline int meter_beat(int m) { return m >= MET_68 ? 2 : 4; }   /* a beat's sixteenths: x/4 a quarter, x/8 an eighth */
 typedef struct {
     uint8_t pat[NSEQT];               /* each sequenced track's pattern */
     uint8_t used;                     /* 1 = the scene exists */
@@ -232,7 +266,7 @@ typedef struct {                      /* (two bytes: the scene and the bars in t
     uint8_t scene : 5;                /* 0..NSCENE-1 */
     uint8_t rise : 2;                 /* a riser into this slot: 0 off, 1 bar, 2 bars, 4 bars (RISE_BARS) */
     uint8_t tail_hi : 1;              /* its tail after the slot's start (slot_tail): cut, 1 beat, 1 bar, 2 bars */
-    uint8_t rep : 7;                  /* 1..SONG_BARS bars (16 sixteenths each, whatever the patterns' lengths; a project
+    uint8_t rep : 7;                  /* 1..SONG_BARS bars (the time signature's, whatever the patterns' lengths; a project
                                        * saved before counted track 1's spans: its value now reads as bars) */
     uint8_t tail_lo : 1;
 } song_slot_t;
@@ -245,7 +279,8 @@ static inline void slot_tail_set(song_slot_t *sl, int v) { sl->tail_hi = (uint8_
 typedef struct {
     uint8_t len;                      /* slots used, 0 = empty */
     uint8_t loop;                     /* 1 = loop, 0 = stop at the end */
-    uint8_t rsv[2];
+    uint8_t meter;                    /* the project's time signature (METER_SIX; kept over CLEAR SONG) */
+    uint8_t rsv;
     song_slot_t slot[NSONG];
 } song_t;
 
@@ -365,6 +400,12 @@ int mod_lane_add(lane_t *L, int pat, int tgt, int param, int shape);
  * pattern already has a lane on that target */
 int mod_lane_retarget(lane_t *L, int k, int tgt, int param);
 
+typedef struct { uint8_t pat[NSEQT][NPATT], mod[NPATT], weave[NPATT]; } lens_t;   /* every pattern's length, as saved */
+void lens_get(const patterns_t *P, lens_t *l);
+/* the time signature from -> to: every pattern whose length in l is whole bars of from that many bars of to (its steps
+ * past the end stay, there again when it is longer; more than 256: the whole bars that fit), the others as in l. WEAVE's
+ * too with weave */
+void meter_fit(patterns_t *P, const lens_t *l, int from, int to, int weave);
 void pattern_init(tpat_t *p);         /* empty, 16 steps, scale 1, no groove, note length half a step */
 void patterns_init(patterns_t *P);    /* everything empty, scene 1 used with pattern 1 on every track */
 /* lanes */

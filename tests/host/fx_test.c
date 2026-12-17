@@ -330,6 +330,8 @@ static void level_match(void)
         float a = level_db(ef, 0, 127), b = level_db(ef, 1, 127), c = level_db(ef, 0, 100), d = level_db(ef, 1, 100);
         int good = fm_fabsf(a + b) <= 3.0f && fm_fabsf(c + d) <= 3.0f && fm_fabsf(a) <= 3.0f && fm_fabsf(b) <= 3.0f &&
                    fm_fabsf(c) <= 3.0f && fm_fabsf(d) <= 3.0f;
+        if (ef == EF_GATE)                     /* (it takes steps away) */
+            good = 1;
         if (ef == EF_RUMBLE)                   /* (the dry whole and a tail added: its hit as dry, synth_test) */
             good = 1;
         printf("  %-8s %+5.1f %+5.1f  %+5.1f %+5.1f%s\n", EFX[ef].name, (double)a, (double)b, (double)c, (double)d,
@@ -339,12 +341,136 @@ static void level_match(void)
     check("every effect at its defaults as loud as the dry (within 1.5 dB)", ok);
 }
 
+/* the gate (EF_GATE): each open step starts on its place in the song, at any rate and swing, whatever pieces the render
+ * comes in; the sound the same cut in pieces or whole; its mix its depth; vary takes steps away and never adds one */
+static void gate_test(void)
+{
+    static float l[2][44100 * 4], r[2][44100 * 4];
+    static const float SIX[3] = {1.0f, 2.0f, 4.0f / 3.0f};
+    static const uint8_t RATE[3] = {45, 84, 58};   /* 1/16, 1/8, 1/8T */
+    const float bpm = 137.3f, inc = bpm / (15.0f * 44100.0f);
+    int late = 0, n_open = 0, want = 0, vary_ok = 1;
+    float apart = 0.0f;
+    for (int c = 0; c < 6; c++) {
+        const int rate = c % 3, swing = c >= 3 ? 64 : 0;
+        for (int cut = 0; cut < 2; cut++) {
+            efx_slot_t s;
+            int at = 0, pc = 0;
+            float song = 383.5f;                 /* (over the song's round: EFX_SONG) */
+            memset(&s, 0, sizeof s);
+            s.ef = EF_GATE, s.mix = 127, s.at = -1;
+            s.k[0] = 3.0f, s.k[1] = (float)RATE[rate], s.k[2] = 64.0f;
+            s.xt[1] = 5, s.xt[2] = (uint8_t)swing;
+            for (int i = 0; i < 44100 * 4; i++)
+                l[cut][i] = r[cut][i] = 0.5f;
+            while (at < 44100 * 4) {
+                int m = cut ? 1 + (pc++ * 37) % 256 : 256;
+                m = m > 44100 * 4 - at ? 44100 * 4 - at : m;
+                efx_song = song;
+                efx_slot_run(&s, 0, bpm, 0, 0, l[cut] + at, r[cut] + at, (uint32_t)m);
+                song += (float)m * inc;
+                song -= song >= (float)EFX_SONG ? (float)EFX_SONG : 0.0f;
+                at += m;
+            }
+        }
+        for (int i = 1; i < 44100 * 4; i++) {
+            apart = fm_maxf(apart, fm_fabsf(l[0][i] - l[1][i]));
+            if (l[0][i - 1] < 0.02f && l[0][i] >= 0.02f) {   /* (an opening: where in the pattern's 32 steps?) */
+                double at = 383.5 + (double)i * (double)inc, six, off;
+                six = (at - 384.0 * (double)(int)(at / 384.0)) / (double)SIX[rate];
+                off = six - 2.0 * (double)(int)(six / 2.0);
+                off = off > 1.0 ? 2.0 - off : off;
+                late += off * (double)SIX[rate] / (double)inc > 60.0;
+                n_open++;
+            }
+        }
+        want += (int)(4.0f * 44100.0f * inc / (2.0f * SIX[rate]));
+    }
+    check("the gate: every open step within 1.4 ms of its place in the song, all of them", !late && n_open >= want - 6 && n_open <= want + 6);
+    printf("  the gate in pieces and whole: %.4f apart at most\n", (double)apart);
+    check("the gate: the same in pieces of 1 to 256 frames as in whole blocks (an edge a frame either way)", apart < 0.06f);
+    for (int pat = 0; pat < EFX_NGATE; pat++) {
+        uint8_t a[16], b[16];
+        efx_gate_levels(pat, 0, a);
+        for (int v = 1; v < 128; v++) {
+            efx_gate_levels(pat, v, b);
+            for (int i = 0; i < 16; i++)
+                vary_ok &= b[i] <= a[i];
+            memcpy(a, b, sizeof a);
+        }
+        for (int i = 0; i < 16; i++)
+            vary_ok &= !b[i];
+    }
+    check("the gate: vary only ever takes away, all of it at the top, in every pattern", vary_ok);
+}
+
+
+/* the phaser's jet and deep (STYLE, efx.c efx_jet) on a track's insert: noise in, the wet there and bounded, a tail
+ * that dies once the input stops, no memory: dry; SYNC: the sweep set by the song's place (two runs from one place
+ * the same, from another not) */
+static float jet_run(int style, int sync, float song, int16_t *mem, float *tail)
+{
+    static float l[BLK], r[BLK];
+    efx_ins_t st;
+    float ph = 0.0f, e = 0.0f, pk = 0.0f;
+    const uint8_t xt[4] = {80, (uint8_t)style, (uint8_t)sync, 0};
+    const float kn[3] = {50.0f, 90.0f, 23.0f};
+    memset(&st, 0, sizeof st);
+    if (mem)
+        memset(mem, 0, EFX_INS_N * sizeof *mem);
+    rng = 777;
+    for (int b = 0; b < 3 * SR / BLK; b++) {
+        efx_song = song + (float)b * BLK * (170.0f / 15.0f) / SR;
+        for (int i = 0; i < BLK; i++)
+            l[i] = r[i] = b < SR / BLK ? 0.3f * noise() : 0.0f;
+        const float d0 = l[0];
+        efx_insert(EF_PHASER, &st, &ph, mem, mem ? 1 : 0, kn, xt, 127, 0.0f, 170.0f, 0, l, r, BLK);
+        for (int i = 0; i < BLK; i++) {
+            if (!(l[i] == l[i]) || !(r[i] == r[i]))
+                return -1.0f;
+            pk = fm_maxf(pk, fm_maxf(fm_fabsf(l[i]), fm_fabsf(r[i])));
+            if (b >= SR / BLK + SR / BLK / 2 && b < 2 * SR / BLK)
+                e += l[i] * l[i];
+            if (b >= 2 * SR / BLK)
+                *tail = fm_maxf(*tail, fm_fabsf(l[i]));
+        }
+        (void)d0;
+    }
+    return pk + 1e-9f * e;
+}
+static void jet_test(void)
+{
+    static int16_t mem[EFX_INS_N];
+    printf("-- the phaser's jet and deep: wet, bounded, a tail that dies; dry without memory; SYNC from the song\n");
+    for (int sty = 1; sty <= 2; sty++) {
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f;
+        const float pk = jet_run(sty, 0, 0.0f, mem, &t0), pk0 = jet_run(sty, 0, 0.0f, 0, &t1);
+        char nm[96];
+        snprintf(nm, sizeof nm, "  %s: peak %.2f (dry %.2f), 1 s after: %.1g; no memory: as dry", sty == 1 ? "jet" : "deep",
+                 (double)pk, (double)pk0, (double)t0);
+        check(nm, pk > 0.0f && pk < 2.5f && pk != pk0 && t0 < 1e-3f && t1 == 0.0f);
+        (void)t2;
+    }
+    {
+        static float a[2], tl;
+        a[0] = jet_run(1, 2, 0.0f, mem, &tl);
+        a[1] = jet_run(1, 2, 0.0f, mem, &tl);
+        const float c = jet_run(1, 2, 24.0f, mem, &tl);
+        check("  sync 2 bars: the same song place sounds the same, another place not", a[0] == a[1] && c != a[0]);
+    }
+    check("  jet and deep take a block (track, send), the phaser none", efx_need(EF_PHASER, 1, 0) == 1 &&
+          efx_need(EF_PHASER, 2, 1) == 1 && efx_need(EF_PHASER, 0, 0) == 0 && efx_need(EF_PHASER, 80, 0) == 0);
+}
+
 int main(void)
 {
     static float in[BLK], ol[BLK], orr[BLK];
     int i, b, t;
     char name[160];
     run_t r;
+
+    gate_test();
+    jet_test();
 
     printf("-- every effect at its defaults on an impulse and a noise burst (peak, RMS of the 3 s, the second\n"
            "   after the burst, the last second; dBFS), written to build/host/fx_<name>.wav\n");
@@ -478,7 +604,8 @@ int main(void)
             impulse(FXT_DELAY, kd, imp_l, imp_r, 2048);
             check("delay: no dry in the return", imp_l[0] == 0.0f && imp_r[0] == 0.0f);
         }
-        {   /* tone: the right's first echo (once through the repeats' low-pass) is brighter at 110 than at 20 */
+        {   /* tone: the right's first echo (once through the repeats' low-pass) is brighter at 110 than at 20 (3x: the
+             * line's return low-passed at 10 kHz since #91 takes the top off both; 3.2x then, 4.2x before) */
             static const uint8_t kt[2][4] = {{83, 64, 100, 20}, {83, 64, 100, 110}};
             float br[2];
             int s2;
@@ -487,7 +614,7 @@ int main(void)
                 br[s2] = bright(imp_r, 22050 - 16, 22050 + 2000);
             }
             snprintf(name, sizeof name, "  tone 20 -> 110: the repeats brighter (%.4f -> %.4f)", (double)br[0], (double)br[1]);
-            check(name, br[1] > br[0] * 4.0f);
+            check(name, br[1] > br[0] * 3.0f);
         }
         {   /* PING WIDTH: 127 as fx_init has it (the bounce hard left and right), 0 the echoes centred (left = right),
              * 64 between; the same power at each */
@@ -1284,7 +1411,7 @@ int main(void)
     }
     {   /* the first repeat: with wobble or smear off it is the plain delay's; smear on keeps it on the beat (its
          * allpasses' delay taken off the time: the first repeat's peak within 2 ms of the plain one's) */
-        static float a[SR], c[SR];
+        static float a[SR + BLK], c[SR + BLK];       /* (whole blocks: the last runs past the second) */
         int at[2] = {0, 0};
         for (int q = 0; q < 2; q++) {
             uint8_t kn[4] = {70, 64, 100, 100};
@@ -1366,7 +1493,7 @@ int main(void)
          * fx.h master_memory), and the same with no memory (dry, sample for sample as off); tape's wow a block there,
          * none on a track; mix 0 while it sounds: the delay a block more (fading to dry, its memory kept), then off, no
          * memory asked */
-        static float pl[BLK], pr[BLK], ml[BLK], mr[BLK], ol2[BLK], or2[BLK], ref[SR];
+        static float pl[BLK], pr[BLK], ml[BLK], mr[BLK], ol2[BLK], or2[BLK], ref[SR + BLK];
         float late[2] = {0.0f, 0.0f};
         int calls = 0, dry_same = 1;
         for (int c = 0; c < 3; c++) {           /* c 0: off; 1: the delay with no memory; 2: with its memory */
