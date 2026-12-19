@@ -1487,8 +1487,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "seq_knobs",
-            title = "Hold Step → Edit Knobs",
-            detail = "Hold any step pad to mirror VELOCITY, LENGTH & CHANCE onto K5–K8 (tap Shift while holding for NUDGE). Releasing never deletes it.",
+            title = "Hold Step → Knobs & Move (◀/▶)",
+            detail = "Hold any step pad to edit VELOCITY, LENGTH & CHANCE on K5–K8 (tap Shift for NUDGE), or tap ◀/▶ to slide the step across beats & pages.",
             durationMs = 4_600L,
         ),
         GuideActionInfo(
@@ -1556,8 +1556,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "kn_arrows",
-            title = "Presets (▲/▼) & Paginate (◀/▶)",
-            detail = "Tap ▲/▼ to step presets or kits. Whenever Scenes, Track Seq, or Drum Seq has multiple pages, blinking ◀/▶ paginate them.",
+            title = "Presets (▲/▼), Engine (Shift+▲/▼) & ◀/▶",
+            detail = "Tap ▲/▼ to step presets or kits; hold Shift + ▲/▼ to step engines. ◀/▶ slide a held Sequencer step or paginate multi-page Scenes & Sequencers.",
             durationMs = 4_600L,
         ),
         GuideActionInfo(
@@ -1596,7 +1596,7 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "tr_stop",
             title = "Stop All → Sequencer & Shift Panic",
-            detail = "Tap Stop All to stop playback, release sustain & open the 16-step Sequencer (tap again for Meters). Shift + Stop All = Panic.",
+            detail = "Tap Stop All anytime (even while playing) to open or close the 16-step Sequencer on Rows 3–4. Shift + Stop All = Panic.",
             durationMs = 4_400L,
         ),
     )

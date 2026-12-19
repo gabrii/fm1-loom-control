@@ -75,6 +75,10 @@ object LcpConstants {
     const val UI_NAV_SEQ = 7
     const val UI_NAV_REC_HOLD_ON = 8
     const val UI_NAV_REC_HOLD_OFF = 9
+    const val UI_NAV_STEP_MOVE_LEFT = 10
+    const val UI_NAV_STEP_MOVE_RIGHT = 11
+    const val UI_NAV_ENGINE_NEXT = 12
+    const val UI_NAV_ENGINE_PREV = 13
 
     // Built-in FM-1 keyboard default velocity (ui.c: engine_key(..., 127)), knob touch hold (900 ms),
     // and APC button tap-vs-hold thresholds (REC settings hold & Shift tap-to-cycle pages)

@@ -90,6 +90,8 @@ static void ctl_clear_remote_holds(void)
     ctl.flags &= (uint8_t)~CTL_F_REC_HOLD;
     if (ctl.flags & CTL_F_STEP_HLD) {
         ui.held = 0;
+        smv.keys = 0;
+        smv.on &= smv.rot;
         ui.lockpg = ui.trickpg = 0;
         ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
     }
@@ -949,7 +951,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         break;
     }
     case LCP_CMD_UI_NAV:
-        if (a[0] > 9u) rc = LCP_ERR_FORMAT;
+        if (a[0] > 13u) rc = LCP_ERR_FORMAT;
         else if (a[0] == 1u || a[0] == 2u) {
             int d = a[0] == 1u ? 1 : -1;
             if (lst.open) list_move(d); else page_turn(d);
@@ -959,6 +961,27 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         } else if (a[0] == 8u || a[0] == 9u) {
             if (a[0] == 8u) ctl.flags |= CTL_F_REC_HOLD;
             else ctl.flags &= (uint8_t)~CTL_F_REC_HOLD;
+        } else if (a[0] == 10u || a[0] == 11u) {
+            if (!step_held()) rc = LCP_ERR_STATE;
+            else {
+                step_move(a[0] == 11u ? 1 : -1);
+                ctl_send_ack(src, req, cmd, LCP_ERR_OK);
+                ctl_send_track_steps(ctl.ports | src, sel_trk(), ui.bar);
+                return;
+            }
+        } else if (a[0] == 12u || a[0] == 13u) {
+            if (mod_sel() || is_aux(sel_trk())) rc = LCP_ERR_UNSUP;
+            else {
+                int t = sel_trk(), ne = eg_step(proj.trk[t].par[TP_ENGINE], a[0] == 12u ? 1 : -1);
+                if (ne != proj.trk[t].par[TP_ENGINE]) {
+                    ui.pick_engine = (uint8_t)ne;
+                    action_run(A_ENGINE);
+                    if (grp_index(ui.page) < 0)
+                        ui.page = (uint8_t)grp_page(page_group(ui.page), 0);
+                    ctl.edited &= (uint8_t)~(1u << t);
+                    for (int p = 0; p < LCP_NPARAM; p++) ctl.c_pdesc[p] ^= 0xFFu;
+                }
+            }
         } else {
             static const uint8_t NAV_BTN[7] = {B_SEL, 0, 0, B_HOME, B_GLO, B_ARP, B_EDIT};
             button_up(NAV_BTN[a[0]]);
@@ -968,7 +991,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         if (a[1] == 0x7Eu) {
             ctl.tw_trk = 0;
             if (ctl.flags & CTL_F_STEP_HLD) {
-                ui.held = 0; ui.lockpg = ui.trickpg = 0;
+                ui.held = 0; smv.keys = 0; smv.on &= smv.rot; ui.lockpg = ui.trickpg = 0;
                 ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
             }
             break;
@@ -994,11 +1017,15 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         if (!steps_page(ui.page)) { ui.page = P_STEPS; ui.touched = -1; }
         ui.freeplay = 0;
         int slen = shown_len(t), max_pg = (slen > 0 ? slen - 1 : 0) / 16;
-        int pg = a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1];
+        int pg = down ? (a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1]) : (int)ui.bar;
         if (pg > max_pg) pg = max_pg;
-        ui.bar = (uint8_t)pg;
+        if (down) ui.bar = (uint8_t)pg;
         if (down) {
             if (pg * 16 + w >= slen) { rc = LCP_ERR_RANGE; break; }
+            if (ui.held && smv.keys) {
+                ctl_send_ack(src, req, cmd, LCP_ERR_OK);
+                return;
+            }
             ui.touched = -1;
             smv.keys = 0;
             if (ui.held) {
@@ -1017,6 +1044,16 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                 ctl.step_t = (uint16_t)plat_ms();
             }
             ctl.flags |= CTL_F_STEP_HLD;
+        } else if (smv.keys >> w & 1u) {
+            smv.keys &= (uint16_t)~(1u << w);
+            if (!smv.keys) {
+                ui.held = 0;
+                ui.lockpg = ui.trickpg = 0;
+                lst.open = 0;
+                ui.touched = -1;
+                smv.on &= smv.rot;
+                ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
+            }
         } else if (ui.held >> w & 1u) {
             if (ui.len_key && (ui.held >> (ui.len_key - 1) & 1u) && (w == ui.len_key - 1 || w == ui.held_first)) {
                 if (!ui.held_used)

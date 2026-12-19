@@ -654,18 +654,18 @@ def test_ui_nav_global_arp():
         "wait 80",
         sx(CMD_UI_NAV, 9, 7),               # op=7 -> B_SEQ (P_STEPS=2)
         "wait 80",
-        sx(CMD_UI_NAV, 7, 10),              # op=10 -> invalid -> ERR_FORMAT (5)
+        sx(CMD_UI_NAV, 7, 14),              # op=14 -> invalid -> ERR_FORMAT (5)
         "wait 40",
     ])
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
     for r in (3, 4, 5, 6, 8, 9):
         assert acks[r]["status"] == 0, f"UI_NAV req={r} failed: {acks[r]}"
-    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=10: {acks[7]}"
+    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=14: {acks[7]}"
     pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
     assert 24 in pages and 27 in pages, f"expected P_PLAYERS(24) & P_WEAVE(27) in {pages}"
     assert 19 in pages, f"expected Global P_FX1(19) after B_GLO + next view in {pages}"
     assert 4 in pages and 2 in pages, f"expected P_ENGINE(4) & P_STEPS(2) in {pages}"
-    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Arp/Edit/Seq nav, view paging & op>=10 ERR_FORMAT")
+    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Arp/Edit/Seq nav, view paging & op>=14 ERR_FORMAT")
 
 
 def test_v038_adaptations():
@@ -919,6 +919,101 @@ def test_aux_tracks_and_brain_keys():
     print("  ok   Aux tracks (COND/THROW/WEAVE/MOD) & BRAIN_KEY (0x1C): mirroring, hear audio & COND steps")
 
 
+def test_step_move_engine_step_and_seq_snap_leds():
+    """Verify Sequencer snapped sibling key LEDs while holding external MIDI keys on P_STEPS,
+    step move left/right (UI_NAV 10/11) + cross-page pagination + smv.keys stuck-pad release fix
+    (both via UI_NAV and hardware OCT+), and engine step (UI_NAV 12/13)."""
+    import re
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    out, msgs = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1),             # T2 (synth, ch 2, knit)
+        "wait 60",
+        sx(CMD_UI_NAV, 3, 7),                   # ensure P_STEPS
+        "wait 60",
+        # 1. Conductor snap sibling LEDs while on P_STEPS!
+        "param 2 brain 1",                      # T2 follows Conductor diatonically
+        "param 9 x1 1",                         # COND snap = on (C major)
+        "midi 91 3D 64",                        # C#4 (61) -> snaps to C4 (60) -> BOTH C4 & C#4 must light!
+        "wait 100",
+        "leds",
+        "midi 81 3D 00",
+        "wait 80",
+        "leds",
+        # 2. Step move with no step held -> ERR_STATE (3)
+        sx(CMD_UI_NAV, 4, 10),
+        "wait 40",
+        # 3. Grow T2 pattern to 32 steps, write step 15 (last step of Page 0)
+        sx(CMD_PARAM_DELTA, 5, 1, 5, s7(16)),   # PAT LEN 16 -> 32
+        "wait 80",
+        sx(CMD_TRACK_STEPS_GET, 6, 1, 0),
+        "wait 60",
+        sx(CMD_STEP_PAD, 7, 1, 0, 15, 1),
+        "wait 40",
+        sx(CMD_STEP_PAD, 8, 1, 0, 15, 0),       # tap step 15 -> adds note
+        "wait 60",
+        # Hold step 15 on page 0 -> move right (op=11) crosses into page 1 (step 16 = bit 0)!
+        sx(CMD_STEP_PAD, 9, 1, 0, 15, 1),
+        "wait 80",
+        sx(CMD_UI_NAV, 10, 11),                 # move right -> page 1, step 0
+        "wait 80",
+        sx(CMD_UI_NAV, 11, 10),                 # move left -> back to page 0, step 15
+        "wait 80",
+        sx(CMD_UI_NAV, 12, 11),                 # move right -> page 1, step 0 again
+        "wait 80",
+        # Release ORIGINAL pad 15 (page 0) -> MUST clear held=0 AND stay on page 1!
+        sx(CMD_STEP_PAD, 13, 1, 0, 15, 0),
+        "wait 80",
+        # Also test hardware OCT+ while holding step 0 on page 1 -> release pad 0 must NOT stick!
+        sx(CMD_STEP_PAD, 14, 1, 1, 0, 1),
+        "wait 80",
+        "tap OCT+",
+        "wait 80",
+        sx(CMD_STEP_PAD, 15, 1, 1, 0, 0),
+        "wait 80",
+        sx(CMD_TRACK_STEPS_GET, 16, 0x7F, 0x7E),
+        "wait 40",
+        # 4. Engine step via UI_NAV 12 (next -> rayon=1) and 13 (prev -> knit=0); aux returns ERR_UNSUP (2)
+        sx(CMD_UI_NAV, 17, 12),
+        "wait 100",
+        sx(CMD_UI_NAV, 18, 13),
+        "wait 100",
+        sx(CMD_SELECT_TRACK, 19, 8),            # COND
+        "wait 60",
+        sx(CMD_UI_NAV, 20, 12),                 # engine step on COND -> ERR_UNSUP (2)
+        "wait 40",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    assert acks[4]["status"] == 3, f"expected ERR_STATE for step_move without hold: {acks[4]}"
+    for r in (2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    assert acks[20]["status"] == 2, f"expected ERR_UNSUP for engine step on COND: {acks[20]}"
+
+    # Verify Sequencer snap sibling LEDs (while holding C#4 on P_STEPS, BOTH C4 white[4/11] & C#4 black[3/8] light!)
+    led_lines = [ln for ln in out.splitlines() if "leds:" in ln and "white " in ln]
+    assert len(led_lines) >= 2, f"expected 2 leds outputs, got: {led_lines}"
+    m_down = re.search(r"white\s+(\S+)\s+black\s+(\S+)", led_lines[0])
+    m_up = re.search(r"white\s+(\S+)\s+black\s+(\S+)", led_lines[1])
+    assert m_down and m_up, f"unexpected leds format: {led_lines}"
+    w_down = [i for i, ch in enumerate(m_down.group(1)) if ch not in (".", "d")]
+    b_down = [i for i, ch in enumerate(m_down.group(2)) if ch not in (".", "d")]
+    assert len(w_down) == 1 and len(b_down) == 1, f"expected C4 white + C#4 black snap siblings on P_STEPS, got {led_lines[0]}"
+    assert all(ch == "." for ch in m_up.group(2)), f"expected black LEDs cleared after release on P_STEPS, got {led_lines[1]}"
+
+    # Verify cross-page step move + clean release (no stuck held pad!) + hardware OCT+ release
+    tsteps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS and m["trk"] == 1]
+    assert any(ts["pg"] == 1 and ts["steps"] == 0x01 and ts["held"] == 0x01 for ts in tsteps), f"missing moved page 1 held: {tsteps}"
+    assert any(ts["pg"] == 1 and ts["steps"] == 0x01 and ts["held"] == 0x00 for ts in tsteps), f"missing clean release on page 1: {tsteps}"
+    assert any(ts["pg"] == 1 and ts["steps"] == 0x02 and ts["held"] == 0x00 for ts in tsteps), f"missing OCT+ move to bit 1 + clean release: {tsteps}"
+
+    # Verify engine stepped knit(0) -> rayon(1) -> knit(0)
+    t2_engs = [m["eng"] for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == 1]
+    assert 1 in t2_engs and t2_engs[-1] == 0, f"expected knit->rayon->knit engine step: {t2_engs}"
+    print("  ok   P_STEPS snap LEDs, step move (UI_NAV 10/11 + OCT+ stuck-pad fix + auto-page), engine step (12/13)")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -933,6 +1028,7 @@ def main():
     test_v038_adaptations()
     test_sequencer_step_pad_and_rec_hold()
     test_aux_tracks_and_brain_keys()
+    test_step_move_engine_step_and_seq_snap_leds()
     print("ALL LCP HOST TESTS PASSED")
 
 
