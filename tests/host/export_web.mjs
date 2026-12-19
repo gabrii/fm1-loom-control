@@ -241,8 +241,9 @@ const L = new Function(strip(fs.readFileSync("app/web/samples/loom_samples.js", 
   "\nreturn { BANK_HDR, BANK_SIZE, parseHeader, pack7, unpack7, crc32 };")();
 // a simulated FM-1 on Web MIDI: the screen reader's HELLO answered with fw, LOOM-8's PING (25), the backup (BU_REQ:
 // image in frames of 512 bytes, then BU_END with flags; no answer when backup is false), the bank's commands
-// (tests/host/fake_fm1.mjs, as the backup page's test has them; INFO's version info)
-function fm1(fw, { image = file, flags = 0, backup = true, info = 2 } = {}) {
+// (tests/host/fake_fm1.mjs, as the backup page's test has them; INFO's version info), the update loader's identity
+// query (id: the standard build's FM-1_10..., LOOM-8 SD's FM-1_16...)
+function fm1(fw, { image = file, flags = 0, backup = true, info = 2, id = "FM-1_10003800" } = {}) {
   const dev = new FakeFM1(L, bank), sent = [];
   const ears = new Set();
   const input = { name: "LOOM-8 FM-1", state: "connected", onmidimessage: null, open: async () => {},
@@ -269,8 +270,15 @@ function fm1(fw, { image = file, flags = 0, backup = true, info = 2 } = {}) {
       if (r) reply([0xF0, 0x7D, 0x46, 0x4C, d[4], ...r, 0xF7]);
       return;
     }
+    if (d.length === USB.PB.HS_QUERY.length && d.every((v, i) => v === USB.PB.HS_QUERY[i])) {   // the identity
+      sent.push("hs");
+      const t = [...[...id].map((c) => c.charCodeAt(0)), ...new Array(27 - id.length).fill(0)];
+      return reply([0xF0, ...USB.PB.pack7([0, 0x59, 0x11, 27, 0, 0, ...t, ~t.reduce((a, v) => a + v, 0) & 255]), 0xF7]);
+    }
     const f = USB.PB.parseFrame(d);
     sent.push(f ? `frame ${f.cmd}` : "other");
+    if (f && f.cmd === 0x70 && /^FM-1_16/.test(id)) return reply(USB.PB.frame(0x70, [0, 0xFF, 0xFF]));   // (LOOM-8 SD's
+                                                    // card: its folder listed, empty: fm1-base files.c 0x70)
     if (!f || f.cmd !== USB.PB.BU_REQ || !backup || !/^LOOM-8/.test(fw)) return;
     for (let o = 0; o < image.length; o += 512) reply(USB.PB.frame(USB.PB.BU_REQ, [...le32(o), ...image.subarray(o, o + 512)]));
     reply(USB.PB.frame(USB.PB.BU_END, [...le32(image.length), ...le32(USB.PB.crc32(image)), 0, flags]));
@@ -285,8 +293,8 @@ function fm1(fw, { image = file, flags = 0, backup = true, info = 2 } = {}) {
         got.file.every((v, i) => v === joined[i]) && got.flags === 0, `${got.file.length} B`);
   check("   ... the samples' progress reached 1", part === 1, part);
   check("   ... its status says the samples take a while", said.some((t) => /samples.*up to a minute/.test(t)), said.join(" | "));
-  const reads = new Set(["hello", 25, `frame ${USB.PB.BU_REQ}`, 15, 17]);
-  check("   ... nothing written: only HELLO, PING, the backup's request, INFO and READ sent", sent.every((c) => reads.has(c)),
+  const reads = new Set(["hello", 25, "hs", `frame ${USB.PB.BU_REQ}`, 15, 17]);
+  check("   ... nothing written: only HELLO, PING, the identity, the backup's request, INFO and READ sent", sent.every((c) => reads.has(c)),
         [...new Set(sent)].join(" "));
   slots = await exportSetup(wasm, got.file);
   check("   ... set up: the fixture's slots", slots[0] && slots[0].tempo === 1200 && slots[0].scenes === 2, JSON.stringify(slots));
@@ -296,6 +304,21 @@ function fm1(fw, { image = file, flags = 0, backup = true, info = 2 } = {}) {
   check("   ... and renders a scene", String.fromCharCode(...w2.subarray(0, 4)) === "RIFF" && w2.length > 44 + 4 * 44100, `${w2.length} B`);
   const p = await USB.readFM1(fm1("LOOM-8 0.18", { flags: 1 }).midi);
   check("   taken while playing: its flag (the page says to stop LOOM-8 for unsaved changes)", p.flags === 1, p.flags);
+}
+{
+  // LOOM-8 SD (FM-1_16...): its samples are files on the card, so none read; its mark (LSD1) in the file instead
+  const { midi, sent } = fm1("LOOM-8 0.38", { id: "FM-1_16003800" });
+  const got = await USB.readFM1(midi);
+  const sp = USB.PB.split(got.file);
+  check("read from LOOM-8 SD: the backup and its mark, no samples asked for",
+        sp.image.length === file.length && sp.sections.map((s) => s.tag).join() === "LSD1" &&
+        !sent.includes(15) && !sent.includes(17), `${sp.sections.map((s) => s.tag).join()} | ${[...new Set(sent)].join(" ")}`);
+  check("   ... and LOOM-8 SD's card: its folder listed, the MIDI ports kept for a project's samples",
+        got.sd && Array.isArray(got.sd.folder) && got.sd.folder.length === 0 && !!got.sd.input && sent.includes("frame 112"),
+        got.sd ? `${got.sd.folder.length} files` : "none");
+  check("   ... the standard build has no card", (await USB.readFM1(fm1("LOOM-8 0.38").midi)).sd === null, "");
+  slots = await exportSetup(wasm, got.file);
+  check("   ... set up: the fixture's slots", slots[0] && slots[0].tempo === 1200, JSON.stringify(slots));
 }
 for (const [what, fw, opts, re] of [
   ["another firmware", "X0X 1.2", {}, /^The FM-1 is running X0X 1\.2, not LOOM-8\. Install LOOM-8 on the install page/],
@@ -311,6 +334,65 @@ for (const [what, fw, opts, re] of [
   try { await USB.readFM1({ inputs: new Map(), outputs: new Map() }); } catch (e) { m = e.message; }
   check("read from the FM-1: none connected", /^No FM-1 running LOOM-8 found\. Connect it by USB/.test(m), m);
 }
+// LOOM-8 SD's card (app/web/export/sdcard.js, with app/web/card_samples/sfz.js as make_pages.py inlines them): a
+// project's table (TAB/PROJn: records of 256 bytes, the path, then hash, size, date) and instruments (INST/PROJn:
+// records of 232, a .sfz's path); the files read once, a region's sample gone from the card left out
+{
+  const SD = new Function(strip(fs.readFileSync("app/web/card_samples/sfz.js", "utf8")) + "\n" +
+    strip(fs.readFileSync("app/web/export/sdcard.js", "utf8")) + "\nreturn { cardFolder, projectNeeds, projectCard };")();
+  const rec = (n, len, path, size) => { const b = new Uint8Array(n * len), e = new TextEncoder();
+    path.forEach((p, i) => { b.set(e.encode(p), i * len); if (size) new DataView(b.buffer).setUint32(i * len + 244, size[i], true); }); return b; };
+  const files = new Map([
+    ["/FM1/FM-1_16/TAB/PROJ2", rec(32, 256, ["/samples/a.wav", "/samples/big.csp"], [3, 1500])],
+    ["/FM1/FM-1_16/INST/PROJ2", rec(8, 232, ["/samples/SFZ/p/p.sfz"])],
+    ["/FM1/FM-1_16/PACK/x.CSP", new Uint8Array(9)],
+    ["/FM1/FM-1_16/LIST", new Uint8Array(40)],
+    ["/samples/a.wav", new Uint8Array([1, 2, 3])], ["/samples/big.csp", new Uint8Array(1500).fill(7)],
+    ["/samples/SFZ/p/p.sfz", new TextEncoder().encode("<region> sample=lo.wav key=60\n<region> sample=../hi.wav key=72\n<region> sample=gone.wav\n")],
+    ["/samples/SFZ/p/lo.wav", new Uint8Array(10)], ["/samples/SFZ/hi.wav", new Uint8Array(20)]]);
+  const reads = [];
+  const card = {
+    async ls(d) {
+      const names = new Map();
+      for (const [p, v] of files) if (p.startsWith(d + "/")) { const n = p.slice(d.length + 1).split("/")[0]; names.set(n, { name: n, folder: p.slice(d.length + 1).includes("/"), size: v.length }); }
+      return [...names.values()];
+    },
+    async readFast(p, size, on) {
+      if (!files.has(p)) { const e = new Error("none"); e.status = 2; throw e; }
+      reads.push(p); if (on) on(files.get(p).length, size || 0); return files.get(p);
+    },
+  };
+  const folder = await SD.cardFolder(card);
+  check("LOOM-8 SD: its folder read without its packed copies", folder.length === 3 && !folder.some((f) => f.path.includes("/PACK/")),
+        folder.map((f) => f.path).join(" "));
+  const need = SD.projectNeeds(folder, 1);
+  check("   ... a project's samples (their sizes from its table) and instruments",
+        JSON.stringify(need) === '{"samples":[{"path":"/samples/a.wav","size":3},{"path":"/samples/big.csp","size":1500}],"sfz":[{"path":"/samples/SFZ/p/p.sfz","size":null}]}',
+        JSON.stringify(need));
+  const have = new Map(), said = [];
+  reads.length = 0;
+  const got = await SD.projectCard(card, folder, 1, have, { status: (s) => said.push(s) });
+  check("   ... its files read: the instrument, its regions' samples (the one gone left out), the table's",
+        got.map((f) => f.path).join(" ") === "/samples/SFZ/p/p.sfz /samples/a.wav /samples/big.csp /samples/SFZ/p/lo.wav /samples/SFZ/hi.wav",
+        got.map((f) => f.path).join(" ") + " | " + said.join(" | "));
+  reads.length = 0;
+  await SD.projectCard(card, folder, 1, have);
+  check("   ... and not read again for the next export", reads.length === 0, reads.join(" "));
+  check("   ... a project with nothing on the card: nothing read", (await SD.projectCard(card, folder, 5, have)).length === 0, "");
+}
+// LOOM-8 SD's wasm (build/card-emu/app.wasm, tools/publish_pages.sh builds it; skipped without it): the card in
+// memory made and filled before the app starts (base web_card_new, web_card_put), the backup restored on it, a
+// project's scene played
+if (fs.existsSync("build/card-emu/app.wasm")) {
+  const cw = new Uint8Array(fs.readFileSync("build/card-emu/app.wasm"));
+  const card = [{ path: "/FM1/FM-1_16/LIST", data: new Uint8Array(0) }, { path: "/samples/a folder/x.bin", data: new Uint8Array(70000).fill(3) }];
+  const sl = await exportSetup(cw, file, card);
+  check("LOOM-8 SD's wasm: its card in memory, the backup restored, 16 slots", sl.length === 16 && sl[0] && sl[0].tempo === 1200,
+        JSON.stringify(sl.slice(0, 3)));
+  const w3 = await exportRender({ slot: 0, scene: 0, loops: 1 }, () => {});
+  check("   ... and a scene played", String.fromCharCode(...w3.subarray(0, 4)) === "RIFF" && w3.length > 44 + 4 * 44100, `${w3.length} B`);
+} else
+  console.log("  skip LOOM-8 SD's wasm (no build/card-emu/app.wasm: tools/publish_pages.sh builds it)");
 // the page's scripts, LIB filled in as make_pages.py fills it, node --check'ed (the module one as a module)
 {
   const page = fs.readFileSync("app/web/export/index.html", "utf8").replace("/*LIB*/", () => lib);

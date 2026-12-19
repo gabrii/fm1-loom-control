@@ -1180,9 +1180,10 @@ static void midi_in(uint32_t pkt, uint32_t src)   /* src: the port it came from 
                                                     * slot it stopped in was where it went on, 0.36) */
         if (seq.song_on)
             seq.song_pos = 0, seq.song_rep = 0;
+        seq_ext_start(&seq);
         seq_start(&seq, 1);
         return;
-    case 0xFB: seq_continue(&seq); return;
+    case 0xFB: seq_ext_start(&seq); seq_continue(&seq); return;
     case 0xFC: seq_stop(&seq); return;
     default: break;
     }
@@ -1274,6 +1275,14 @@ static void drain(void)
  * Bluetooth's play now (no time of their own: the radio bunches them), and the CCs (the main loop's, whenever it looks), but
  * for the pedal */
 static miditime_t mt;
+/* Setup's SYNC: the steps that many ms before the clock followed (0 auto) */
+const int16_t SYNC_MS[16] = {0, -20, -10, -5, 0, 5, 10, 15, 20, 30, 40, 50, 75, 100, 125, 150};
+static int32_t eng_sync_q8(void)
+{
+    const uint32_t i = proj.rsv[9] / SYNC_AT;
+    const int32_t ms = i ? SYNC_MS[i] : (seq.ext_src & TO_BLE) ? 75 : 0;
+    return ms * 11290;                                    /* (44.1 samples a ms, Q8) */
+}
 static void midi_block(uint32_t n)
 {
     uint32_t pkt;
@@ -1502,6 +1511,9 @@ static int8_t snd_at[2] = {-1, -1};
 static uint8_t snd_nb[2];
 static int8_t mpl_at = -1;                                 /* the master's memory: its first block, how many */
 static uint8_t mpl_nb;
+#ifdef PLAT_HOST
+int engine_send_nb(int k) { return k == 2 ? mpl_nb : snd_nb[k & 1]; }   /* (host: expect sendnb1, sendnb2) */
+#endif
 /* where send k's need blocks go, the others (m: the tracks', the master's) and the other send (where it is, at no)
  * kept: the first free run; else -2 when the two fit at the pool's start, FX I then FX II, clear of the others (the
  * other's lines start over there: the sends' runs never split the pool); else -1 (the pages: engine_fits) */
@@ -1528,6 +1540,9 @@ static void pool_sends(void)
     if (fresh) {                                           /* (the tracks' given back this block: efx_send_wait 2) */
         pool_fresh--;
         snd_at[0] = snd_at[1] = mpl_at = -1;
+        for (k = 0; k < 2; k++)                            /* (and the sends' and the master's: a delay asks for what */
+            fx_memory(FXS(k), 0, 0);                       /* its time needs, never fewer than it holds, so the last */
+        master_memory(MST, 0, 0);                          /* project's longer delay kept the reverb out) */
     } else
         synth_slots_mark(SY, &t, -1);
     m = t;
@@ -1943,7 +1958,7 @@ static void song_place(uint32_t n)
     song_inc = seq_tempo(&seq) * (1.0f / (15.0f * 44100.0f));
     if (six >= 0.0f)
         six -= la_ok ? (float)n * song_inc : 0.0f;
-    else if (seq.playing && seq.ext && seq.step_tick != tick)
+    else if (seq.playing && seq.ext && !seq.pll && seq.step_tick != tick)
         six = (float)((seq.step_tick - 1u) % EFX_SONG);
     else
         six = next;
@@ -2223,6 +2238,8 @@ void engine_render(int32_t *out_lr, uint32_t n, uint32_t gain_q12)
         PROF_T(pt);
         float bpm;
         drain();
+        seq.in_lead = la_ok ? seq.ahead : 0u;             /* (a clock tick's time: the sequencer is that far past it) */
+        seq.sync_q8 = eng_sync_q8();
         midi_block(n);
         midi_due(0);
         pool_sends();
@@ -2307,6 +2324,7 @@ void engine_render(int32_t *out_lr, uint32_t n, uint32_t gain_q12)
                 la_play(done + k, &la_i);
             else
                 seq_advance(&seq, k, &SINK);
+            seq.in_lead = la_ok ? (n - done - k) << 8 : 0u;
             if (done + k < n && midi_due(done + k)) {     /* MIDI in, at its frame */
                 if (la_ok) {
                     seq.ahead = (n - done - k) << 8;
@@ -2324,7 +2342,7 @@ void engine_render(int32_t *out_lr, uint32_t n, uint32_t gain_q12)
         la_pct = 0;
         la_n = 0;
         la_ok = 0;
-        if (la_enable && seq.playing && !seq.ext && !seq.ext_pending) {
+        if (la_enable && seq.playing && (!seq.ext || seq.pll) && !seq.ext_pending) {
             uint32_t t = 0;
             la_at = 0;
             la_frames = (uint16_t)n;

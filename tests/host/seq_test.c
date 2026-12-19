@@ -15,7 +15,7 @@ typedef struct {
     int trk, a, b, c;
     uint32_t tag;
 } ev_t;
-#define NEV 20000
+#define NEV 60000
 static ev_t ev[NEV];
 static int nev;
 static uint32_t now;
@@ -2416,6 +2416,65 @@ static void t_loop_release(void)
     printf("ok %s\n", cur);
 }
 
+/* the same on an external clock (120 BPM, a block of 256 at a time): the track steps on its ticks, and comes back in
+ * step after the loop all the same, on a drum track too */
+static double xat;
+static void xrun(uint32_t n)
+{
+    while (n) {
+        uint32_t b = n < 256u ? n : 256u, end = now + b;
+        for (; xat <= end; xat += 44100.0 * 60.0 / (120.0 * 24.0)) {
+            if ((uint32_t)xat > now)
+                run((uint32_t)xat - now);
+            seq_ext_clock(&S);
+        }
+        run(end - now);
+        n -= b;
+    }
+}
+static void t_loop_release_ext(void)
+{
+    static const int fxs[3] = {PX_STUTTER, PX_REPEAT, PX_ECHO};
+    static const struct { int len, scale; } cfg[4] = {{16, TS_1}, {12, TS_1}, {16, TS_2}, {20, TS_HALF}};
+    int c, k, f, h, r, i;
+    cur = "loop release ext";
+    for (c = 0; c < 4; c++)
+        for (k = 0; k < 2; k++)       /* (melodic, kit) */
+            for (f = 0; f < 3; f++)
+                for (h = 0; h < 5; h++) {
+                    int fx = (k ? 0 : PX_MEL) + fxs[f];
+                    reset();
+                    S.clock = SEQ_CLK_RECEIVE;
+                    xat = 0;
+                    for (i = 0; i < 2; i++) {
+                        tp_len_set(&P.pat[i][0], cfg[c].len);
+                        P.pat[i][0].scale = (uint8_t)cfg[c].scale;
+                        if (k)
+                            par[i][TP_ENGINE] = EG_DRUMLINE;
+                    }
+                    for (i = 0; k && i < 16; i++) {
+                        note(0, i, 1 + i % 11, 100);
+                        note(1, i, 1 + i % 11, 100);
+                    }
+                    xrun(2000);
+                    seq_start(&S, 1);
+                    xrun((uint32_t)(3 * c + 5) * L16 + 10u);
+                    seq_punch_key(&S, fx, 1, 0);
+                    xrun((uint32_t)(5 + 2 * h) * L16 / 2u + 40u * (uint32_t)h);
+                    seq_punch_key(&S, fx, 0, 0);
+                    xrun(2u * L16 + 100u);
+                    for (r = 0; r < 12; r++) {
+                        xrun(L16 / 3u + 7u);
+                        if (last_step(0) != last_step(1) || S.t[0].pass != S.t[1].pass) {
+                            printf("cfg %d kit %d fx %d hold %d at %d: steps %d / %d, pass %d / %d\n", c, k, f, h, r,
+                                   last_step(0), last_step(1), S.t[0].pass, S.t[1].pass);
+                            fail("a released loop is out of step on an external clock");
+                        }
+                    }
+                }
+    printf("ok %s\n", cur);
+}
+
 static void t_echo(void)
 {
     cur = "echo";
@@ -3191,6 +3250,191 @@ static void t_ext_clock(void)
     S.clock = SEQ_CLK_SEND;
     seq_advance(&S, 64, &sink);
     CHECK(S.ext == 0);
+    printf("ok %s\n", cur);
+}
+
+/* a Start in with no clock running before it (the clock starts with the transport, a tick after Start, as some DAWs
+ * and the clk test on the FM-1 send it): step 1 on the first tick, step 2 on the seventh, as with the clock running.
+ * They played on the FM-1's own timer, a tick early (23 ms at 120, measured 2026-12-18). No tick at all: it starts
+ * on its own after half a second */
+static void t_ext_cold_start(void)
+{
+    const double tick = 44100.0 * 60.0 / (120.0 * 24.0);
+    double at = tick;
+    cur = "ext-cold-start";
+    reset();
+    S.clock = SEQ_CLK_RECEIVE;
+    note(0, 0, 60, 100);
+    note(0, 1, 62, 100);
+    note(0, 2, 64, 100);
+    now = 0;
+    seq_ext_start(&S);                /* (engine.c: a Start in) */
+    seq_start(&S, 1);
+    seq_advance(&S, 0, &sink);
+    while (now < 20u * (uint32_t)tick) {
+        uint32_t to = (uint32_t)at;
+        run(to - now);
+        seq_ext_clock(&S);
+        seq_advance(&S, 0, &sink);
+        at += tick;
+    }
+    CHECK(count(E_ON, 0) >= 3);
+    CHECK(on_n(0) && near(on_n(0)->t, (uint32_t)tick, 2));
+    CHECK(on_n(1) && on_n(1)->a == 62 && near(on_n(1)->t, (uint32_t)(7 * tick), 2));
+    CHECK(on_n(2) && on_n(2)->a == 64 && near(on_n(2)->t, (uint32_t)(13 * tick), 2));
+    {                                 /* a Start on another port than the clock followed before: its ticks heard */
+        reset();
+        S.clock = SEQ_CLK_RECEIVE;
+        note(0, 0, 60, 100);
+        CHECK(seq_ext_from(&S, 1, 1));
+        seq_ext_clock(&S);
+        seq_advance(&S, 64, &sink);
+        for (int b = 0; b < (int)SEQ_FS / 256; b++)   /* (that clock stops) */
+            run(256);
+        CHECK(S.ext == 0 && seq_ext_from(&S, 0, 0));   /* Start on port 0 */
+        seq_ext_start(&S);
+        seq_start(&S, 1);
+        seq_advance(&S, 0, &sink);
+        CHECK(seq_ext_from(&S, 0, 1));
+    }
+    reset();                          /* a Start alone: its own time after half a second */
+    S.clock = SEQ_CLK_RECEIVE;
+    note(0, 0, 60, 100);
+    now = 0;
+    seq_ext_start(&S);
+    seq_start(&S, 1);
+    seq_advance(&S, 0, &sink);
+    for (int b = 0; b < (int)SEQ_FS / 256; b++)   /* (in blocks, as the FM-1) */
+        run(256);
+    CHECK(S.ext == 0 && count(E_ON, 0) >= 1 && on_n(0)->t > SEQ_FS / 2u - 300u && on_n(0)->t < SEQ_FS / 2u + 300u);
+    reset();                          /* PLAY on the FM-1 (no Start in): at once */
+    S.clock = SEQ_CLK_RECEIVE;
+    note(0, 0, 60, 100);
+    start();
+    CHECK(count(E_ON, 0) == 1 && on_n(0)->t == 0);
+    printf("ok %s\n", cur);
+}
+
+/* the clock in's loop (seq.c pll_*): ticks that come in unevenly (a sender's jitter, USB's 1 ms frames, the 32-frame
+ * grid MIDI in plays on) time steps steadier than each tick would; the clock running before Start, step 1 on its first
+ * tick; a tempo change followed within a second; ten minutes with no step slipped; SYNC puts the steps before it */
+static double d_abs(double x) { return x < 0.0 ? -x : x; }
+static double d_sqrt(double x) { double r = x > 1.0 ? x : 1.0; for (int i = 0; i < 60; i++) r = 0.5 * (r + x / r); return r; }
+static uint32_t pll_rng = 12345u;
+static double pll_rand(void) { pll_rng = pll_rng * 1664525u + 1013904223u; return (double)(pll_rng >> 8) / 16777216.0; }
+static double pll_bpm_at;             /* (pll_play: the tempo from this time on, 0: none) */
+static int32_t pll_sync;              /* (pll_play: SYNC, samples Q8, as the engine sets it) */
+static int pll_same;                  /* (pll_play: Start in the same frame as its first tick, handled before it) */
+/* the clock at bpm (and 140 from pll_bpm_at), jitter ms either way, for secs; Start after 2 s. Fills tk[] with each tick's
+ * ideal time; returns how many */
+static int pll_play(double bpm, double jit, double secs, double *tk, int ntk)
+{
+    double t = 0.0, a, last = 0.0;
+    int i = 0, started = 0, down = -1;
+    reset();
+    S.clock = SEQ_CLK_RECEIVE;
+    S.sync_q8 = pll_sync;
+    for (int k = 0; k < 16; k++)
+        note(0, k, 60, 100);
+    while (t < secs * 44100.0) {
+        a = t + (pll_rand() * 2.0 - 1.0) * jit * 44.1 + pll_rand() * 44.1;   /* (the sender's jitter, USB's frame) */
+        a = (double)(((uint32_t)a + 31u) & ~31u);                              /* (the 32-frame grid) */
+        if (a < last)
+            a = last;
+        last = a;
+        if (!started && t > 2.0 * 44100.0 - 300.0) {   /* Start, a little before this tick: its downbeat */
+            run_to((uint32_t)a > 200u ? (uint32_t)a - (pll_same ? 0u : 200u) : 0u);
+            if (pll_same)
+                seq_start(&S, 1), seq_ext_clock(&S);   /* (both in one midi_due: the tick before the start is done) */
+            nev = 0;
+            seq_start(&S, 1);
+            seq_advance(&S, 0, &sink);
+            started = 1;
+            down = i;
+        }
+        run_to((uint32_t)a);
+        if (!(pll_same && down == i))
+            seq_ext_clock(&S);
+        seq_advance(&S, 0, &sink);
+        if (down >= 0 && i - down < ntk)
+            tk[i - down] = t;
+        i++;
+        t += 44100.0 * 60.0 / (((pll_bpm_at > 0.0 && t >= pll_bpm_at) ? 140.0 : bpm) * 24.0);
+    }
+    return down >= 0 ? i - down : 0;
+}
+/* the steps' errors against the ideal ticks (ms), from step `from`: their spread (std, peak to peak) and median */
+static void pll_err_ms(const double *tk, int n, int from, int to, double *sd, double *pp, double *med)
+{
+    double e[6000], m = 0.0, v = 0.0, lo = 1e9, hi = -1e9;
+    int k, c = 0;
+    for (k = from; k < to && 6 * k < n && on_n(k) && c < 6000; k++)
+        e[c++] = ((double)on_n(k)->t - tk[6 * k]) / 44.1;
+    for (k = 0; k < c; k++)
+        m += e[k];
+    m /= c ? c : 1;
+    for (k = 0; k < c; k++) {
+        v += (e[k] - m) * (e[k] - m);
+        lo = e[k] < lo ? e[k] : lo;
+        hi = e[k] > hi ? e[k] : hi;
+    }
+    *sd = c ? d_sqrt(v / c) : 99.0;
+    *pp = hi - lo;
+    *med = m;
+}
+static double pll_tk[30000];
+static void t_ext_loop(void)
+{
+    double sd, pp, med;
+    int n;
+    cur = "ext-loop";
+    pll_bpm_at = 0.0;
+    n = pll_play(120.0, 0.0, 30.0, pll_tk, 30000);        /* a steady sender */
+    CHECK(S.pll == 1 && S.ext == 1);
+    CHECK(on_n(0) && near(on_n(0)->t, (uint32_t)pll_tk[0], 90));   /* step 1 on the first tick after Start (2 ms) */
+    pll_err_ms(pll_tk, n, 8, 9999, &sd, &pp, &med);
+    printf("  steady: std %.2f p-p %.2f ms, median %.2f\n", sd, pp, med);
+    CHECK(sd < 0.2 && pp < 1.2 && med > -0.5 && med < 2.0);
+    n = pll_play(120.0, 1.5, 30.0, pll_tk, 30000);        /* +-1.5 ms: the FM-1 had 0.96 ms std, 6 ms peak to peak */
+    pll_err_ms(pll_tk, n, 8, 9999, &sd, &pp, &med);
+    printf("  +-1.5 ms: std %.2f p-p %.2f ms, median %.2f\n", sd, pp, med);
+    CHECK(sd < 0.45 && pp < 2.6);
+    pll_bpm_at = 12.0 * 44100.0;                           /* 120, then 140 from 12 s */
+    n = pll_play(120.0, 0.5, 20.0, pll_tk, 30000);
+    {
+        int k, first = -1, bad = 0;
+        double worst = 0.0;
+        for (k = 8; 6 * k < n && on_n(k); k++) {
+            double e = ((double)on_n(k)->t - pll_tk[6 * k]) / 44.1, t = pll_tk[6 * k] / 44100.0;
+            if (t < 12.0)
+                continue;
+            if (first < 0)
+                first = k;
+            worst = d_abs(e) > worst ? d_abs(e) : worst;
+            if (t > 13.0 && d_abs(e) > 1.5)
+                bad++;
+        }
+        printf("  120 -> 140: worst %.1f ms, %d steps over 1.5 ms a second on\n", worst, bad);
+        CHECK(first > 0 && worst < 12.0 && bad == 0);
+    }
+    pll_bpm_at = 0.0;
+    n = pll_play(120.0, 1.5, 600.0, pll_tk, 30000);       /* ten minutes: every step, none slipped */
+    CHECK(count(E_ON, 0) >= n / 6 - 1 && count(E_ON, 0) <= n / 6 + 1);
+    pll_err_ms(pll_tk, n, n / 6 - 200, n / 6, &sd, &pp, &med);
+    printf("  10 min: last steps std %.2f, median %.2f ms\n", sd, med);
+    CHECK(med > -1.0 && med < 2.0 && sd < 0.45);
+    pll_same = 1;                                           /* Start and its first tick in one frame */
+    n = pll_play(120.0, 0.0, 10.0, pll_tk, 30000);
+    pll_same = 0;
+    pll_err_ms(pll_tk, n, 0, 9999, &sd, &pp, &med);
+    printf("  Start with its tick: std %.2f, median %.2f ms\n", sd, med);
+    CHECK(on_n(0) && near(on_n(0)->t, (uint32_t)pll_tk[0], 90) && sd < 0.2);
+    pll_sync = 10 * 11290;                                  /* SYNC 10 ms: the steps that much before the clock */
+    n = pll_play(120.0, 0.0, 20.0, pll_tk, 30000);
+    pll_sync = 0;
+    pll_err_ms(pll_tk, n, 8, 9999, &sd, &pp, &med);
+    printf("  SYNC 10 ms: std %.2f, median %.2f ms\n", sd, med);
+    CHECK(sd < 0.2 && med > -10.5 && med < -8.0);
     printf("ok %s\n", cur);
 }
 
@@ -5077,7 +5321,10 @@ int main(void)
     t_rec_early();
     t_drum_len();
     t_ext_clock();
+    t_loop_release_ext();
     t_ext_tempo();
+    t_ext_cold_start();
+    t_ext_loop();
     t_ext_two();
     t_transport_batch();
     t_midi_out();
