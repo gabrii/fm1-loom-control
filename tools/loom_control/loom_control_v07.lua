@@ -20,7 +20,7 @@ local CFG = {
 local PORT_APC  = {true, false, false}
 local PORT_LOOM = {false, true, false}
 
--- LCP v1 wire constants (must match app/controller.h & docs/LCP-v1.md)
+-- LCP v1 wire constants (must match app/controller.h & README.md)
 local LCP = {
   H0 = 0x7D, H1 = 0x4C, H2 = 0x43, VER = 0x01,
   CAP_STATE = 1, CAP_METERS = 2, CAP_DRUM_HITS = 4,
