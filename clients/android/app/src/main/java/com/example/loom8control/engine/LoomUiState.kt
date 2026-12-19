@@ -20,6 +20,7 @@ enum class MiddleView {
     METERS,
     PATTERNS,
     DRUM_SEQ,
+    TRACK_SEQ,
 }
 
 enum class SustainState {

@@ -34,6 +34,8 @@ CMD_DRUM_STEPS_GET = 0x14
 CMD_DRUM_STEP_TOGGLE = 0x15
 CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
+CMD_TRACK_STEPS_GET = 0x1A
+CMD_STEP_PAD = 0x1B
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -53,6 +55,7 @@ MSG_PATTERNS = 0x4E
 MSG_SONG = 0x4F
 MSG_DRUM_STEPS = 0x50
 MSG_PLAYHEAD = 0x51
+MSG_TRACK_STEPS = 0x52
 
 
 def s7(v: int) -> int:
@@ -149,6 +152,10 @@ def decode_lcp(frame: bytes) -> dict | None:
         out.update(rev=d[0], trk=d[1], sound=d[2], pg=d[3], len=d[4] | (d[5] << 7), masks=masks)
     elif msg == MSG_PLAYHEAD:
         out.update(trk=d[0], step_lo=d[1], step_hi=d[2])
+    elif msg == MSG_TRACK_STEPS:
+        u16 = lambda o: d[o] | (d[o + 1] << 7) | ((d[o + 2] & 3) << 14)
+        out.update(rev=d[0], trk=d[1], pg=d[2], len=d[3] | (d[4] << 7),
+                   steps=u16(5), tails=u16(8), held=u16(11))
     return out
 
 
@@ -206,9 +213,9 @@ def test_t01_handshake_and_reconnect():
     assert trks[0]["rgb"] != (0, 0, 0)  # real theme RGB color reported
     pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:16]
     assert len(pdescs) == 16 and [p["pid"] for p in pdescs] == list(range(16))
-    # T1 is kit: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 are drum Amp env; 12..15 are kit filter
+    # T1 boots on P_STEPS: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 mirror P_STEPS; 12..15 are kit filter
     assert pdescs[0]["name"] == "fx I" and pdescs[3]["name"] == "level"
-    assert [pdescs[i]["name"] for i in range(4, 8)] == ["attack", "hold", "decay", "delay"]
+    assert [pdescs[i]["name"] for i in range(4, 8)] == ["PATTERN", "PAT LEN", "SCALE", "PLAY DIR"]
     assert pdescs[12]["flags"] & 0x01 and pdescs[15]["flags"] & 0x01
     smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
     assert smasks[0]["mask"] & 1 == 1
@@ -222,9 +229,11 @@ def test_t02_t03_t04_tracks_presets_params():
         "wait 40",
         f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 67)}",
         "wait 250",
-        # T02: Select T2 (index 1) from controller
+        # T02: Select T2 (index 1) from controller and jump to Arrange so Row 2 defaults to ENV (ADSR)
         f"sysex {lcp_hex(CMD_SELECT_TRACK, 10, 1)}",
-        "wait 200",
+        "wait 120",
+        "tap HOME",
+        "wait 120",
         "expect trk 2",
         # T03: Step preset forward on T2 (synth) and T1 (kit)
         f"sysex {lcp_hex(CMD_PRESET_STEP, 11, 1, s7(1))}",
@@ -265,9 +274,9 @@ def test_t02_t03_t04_tracks_presets_params():
     assert acks[11]["status"] == 0 and acks[12]["status"] == 0
     assert acks[13]["status"] == 0 and acks[14]["status"] == 0 and acks[15]["status"] == 0
     assert acks[16]["status"] == 0 and acks[17]["status"] == 0
-    # Verify T2 descriptors include sustain (pid 6)
+    # Verify T2 descriptors include sustain (pid 6) once on Arrange
     t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1 and m["pid"] == 6]
-    assert t2_descs and t2_descs[0]["name"] == "sustain"
+    assert any(m["name"] == "sustain" for m in t2_descs), f"expected sustain in {t2_descs}"
     # Verify PARAM_STATE confirmations reported 80, 95, 110, and undo back to 95
     p3_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 3]
     assert 80 in p3_vals and 95 in p3_vals and 110 in p3_vals and p3_vals[-1] == 95, f"p3_vals={p3_vals}"
@@ -415,6 +424,8 @@ def test_ble_cin_path_and_edge_cases():
         "wait 40",
         ble(CMD_HELLO, 1, 0x3F, 0x00, 40),
         "wait 250",
+        "tap HOME",        # Arrange: Row 2 defaults to MIDI Sub / Synth ENV (ADSR)
+        "wait 40",
         # Switch T4 (trk 3) to EG_MIDI (9) and select it -> pids 0..7 are "cc NN", Shift (pid 12) & PRESET_STEP -> ERR_UNSUP (2)
         "param 4 0 9",
         ble(CMD_SELECT_TRACK, 4, 3),
@@ -638,17 +649,22 @@ def test_ui_nav_global_arp():
         "wait 80",
         sx(CMD_UI_NAV, 6, 1),               # op=1 -> next Global view (P_FX1=19)
         "wait 80",
-        sx(CMD_UI_NAV, 7, 6),               # op=6 -> invalid -> ERR_FORMAT (5)
+        sx(CMD_UI_NAV, 8, 6),               # op=6 -> B_EDIT (P_ENGINE=4)
+        "wait 80",
+        sx(CMD_UI_NAV, 9, 7),               # op=7 -> B_SEQ (P_STEPS=2)
+        "wait 80",
+        sx(CMD_UI_NAV, 7, 10),              # op=10 -> invalid -> ERR_FORMAT (5)
         "wait 40",
     ])
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
-    for r in (3, 4, 5, 6):
+    for r in (3, 4, 5, 6, 8, 9):
         assert acks[r]["status"] == 0, f"UI_NAV req={r} failed: {acks[r]}"
-    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=6: {acks[7]}"
+    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=10: {acks[7]}"
     pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
     assert 24 in pages and 27 in pages, f"expected P_PLAYERS(24) & P_WEAVE(27) in {pages}"
     assert 19 in pages, f"expected Global P_FX1(19) after B_GLO + next view in {pages}"
-    print("  ok   LCP_CMD_UI_NAV (0x18): op=4 (B_GLO), op=5 (B_ARP), view paging & op>=6 ERR_FORMAT")
+    assert 4 in pages and 2 in pages, f"expected P_ENGINE(4) & P_STEPS(2) in {pages}"
+    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Arp/Edit/Seq nav, view paging & op>=10 ERR_FORMAT")
 
 
 def test_v038_adaptations():
@@ -683,6 +699,8 @@ def test_v038_adaptations():
         sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
         "wait 200",
         # Touch Kit Row 2 pid 4 (attack) from Arrange -> jumps to P_ENV (wire 10) and updates drum 0 attack
+        "tap HOME",
+        "wait 60",
         sx(CMD_PARAM_DELTA, 2, 0, 4, s7(10)),
         "wait 60",
         # Switch to P_EUC (SEQ -> UI_NAV next -> UI_NAV next = Steps -> Feel -> Euclid): verify wire page ID 38
@@ -750,6 +768,92 @@ def test_v038_adaptations():
     print("  ok   0.38 adaptations: kit FIRST NOTE, kit Amp env + MIDI LFO + P_EUC(38), scene '-' (PAT_NONE)")
 
 
+def test_sequencer_step_pad_and_rec_hold():
+    """Verify track sequencer pads (tap toggle, hold+tap length, hold knobs + Shift->Nudge, pagination),
+    no forced Edit jump on MIDI keys, and remote REC-hold Record Settings mirroring."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    _, msgs = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1),             # T2 (synth, ch 2)
+        "wait 60",
+        sx(CMD_UI_NAV, 3, 7),                   # UI_NAV_SEQ -> P_STEPS (wire 2)
+        "wait 60",
+        sx(CMD_UI_NAV, 4, 7),                   # repeated UI_NAV_SEQ must stay on P_STEPS (no freeplay toggle)
+        "wait 60",
+        # Playing external MIDI note E4 (64) on ch 2 while on P_STEPS must NOT jump to P_ENGINE and updates ui.rem
+        "midi 91 40 64",
+        "wait 40",
+        "midi 81 40 00",
+        "wait 40",
+        sx(CMD_TRACK_STEPS_GET, 5, 1, 0),       # watch T2 page 0
+        "wait 60",
+        # Short tap step 0 -> adds E4 onto step 0
+        sx(CMD_STEP_PAD, 6, 1, 0, 0, 1),
+        "wait 40",
+        sx(CMD_STEP_PAD, 7, 1, 0, 0, 0),
+        "wait 60",
+        # Hold step 0 + tap step 3 -> sets length to 4 steps (tail_mask bits 1..3 = 0x0E), does NOT delete step 0
+        sx(CMD_STEP_PAD, 8, 1, 0, 0, 1),
+        "wait 80",
+        sx(CMD_STEP_PAD, 9, 1, 0, 3, 1),
+        "wait 40",
+        sx(CMD_STEP_PAD, 10, 1, 0, 3, 0),
+        "wait 40",
+        sx(CMD_STEP_PAD, 11, 1, 0, 0, 0),
+        "wait 60",
+        # Hold step 0 -> mirrors Step Edit (wire page 40, VELOCITY/LENGTH/CHANCE); Shift tap -> NUDGE; release keeps step
+        sx(CMD_STEP_PAD, 12, 1, 0, 0, 1),
+        "wait 100",
+        sx(CMD_PARAM_DELTA, 13, 1, 5, s7(4)),   # turn K6 (LENGTH) while holding step 0 -> held_used=1
+        "wait 80",
+        sx(CMD_UI_NAV, 14, 1),                  # view_next while holding step 0 -> flips to NUDGE page!
+        "wait 100",
+        sx(CMD_STEP_PAD, 15, 1, 0, 0, 0),
+        "wait 60",
+        # Short tap step 0 again -> deletes step 0 (step_mask & tail_mask return to 0)
+        sx(CMD_STEP_PAD, 16, 1, 0, 0, 1),
+        "wait 40",
+        sx(CMD_STEP_PAD, 17, 1, 0, 0, 0),
+        "wait 60",
+        # Grow pattern length to 32 via K6 on P_STEPS, then paginate to page 1 (steps 17..32)
+        sx(CMD_PARAM_DELTA, 18, 1, 5, s7(16)),
+        "wait 80",
+        sx(CMD_TRACK_STEPS_GET, 19, 1, 1),
+        "wait 60",
+        # Unwatch track steps
+        sx(CMD_TRACK_STEPS_GET, 20, 0x7F, 0x7E),
+        "wait 40",
+        # Remote REC-hold ON (op=8) -> wire page 39, K5..K8 = CLICK/COUNT/QUANT/MODE; tweak CLICK +1; REC-hold OFF (op=9)
+        sx(CMD_UI_NAV, 21, 8),
+        "wait 100",
+        sx(CMD_PARAM_DELTA, 22, 1, 4, s7(1)),   # K5 = CLICK +1
+        "wait 80",
+        sx(CMD_UI_NAV, 23, 9),
+        "wait 100",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    for r in range(2, 24):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    tsteps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS]
+    # Verify step 0 added, then stretched to length 4 (tails 0x0E), then deleted (0), then page 1 len=32
+    assert any(ts["steps"] == 0x01 and ts["tails"] == 0 for ts in tsteps), f"missing step 0 onset: {tsteps}"
+    assert any(ts["steps"] == 0x01 and ts["tails"] == 0x0E for ts in tsteps), f"missing 4-step tail 0x0E: {tsteps}"
+    assert any(ts["held"] == 0x01 for ts in tsteps), f"missing held_mask bit 0: {tsteps}"
+    assert any(ts["pg"] == 1 and ts["len"] == 32 for ts in tsteps), f"missing page 1 len=32: {tsteps}"
+    # Verify wire pages: never jumped to P_ENGINE(4) on MIDI note; saw Step Edit(40) and Record Settings(39)
+    pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
+    assert 4 not in pages, f"MIDI note on P_STEPS unexpectedly jumped to P_ENGINE(4): {pages}"
+    assert 40 in pages, f"expected wire page 40 (Step Edit) when holding step: {pages}"
+    assert 39 in pages, f"expected wire page 39 (Record Settings) when REC held: {pages}"
+    # Verify held-step knobs (VELOCITY, LENGTH, NUDGE) and REC-hold knobs (CLICK, COUNT, MODE)
+    pnames = {m["name"] for m in msgs if m.get("msg") == MSG_PARAM_DESC}
+    for expected in ("VELOCITY", "LENGTH", "NUDGE", "CLICK", "COUNT", "MODE"):
+        assert expected in pnames, f"missing mirrored knob {expected!r} in {sorted(pnames)}"
+    print("  ok   Track Seq (0x1A/0x1B/0x52): toggle, hold+tap length, step knobs/Nudge, pagination & REC-hold settings")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -762,6 +866,7 @@ def main():
     test_pattern_clone()
     test_ui_nav_global_arp()
     test_v038_adaptations()
+    test_sequencer_step_pad_and_rec_hold()
     print("ALL LCP HOST TESTS PASSED")
 
 
