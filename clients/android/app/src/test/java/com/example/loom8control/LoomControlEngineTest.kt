@@ -991,4 +991,77 @@ class LoomControlEngineTest {
         assertTrue(twistCmds.any { (it[5].toInt() and 0xFF) == LcpConstants.CMD_UI_NAV && (it[7].toInt() and 0xFF) == LcpConstants.UI_NAV_REC_HOLD_OFF })
         assertTrue(twistCmds.none { (it[5].toInt() and 0xFF) == LcpConstants.CMD_RECORD_SET })
     }
+
+    @Test
+    fun auxTracksBidirectionalSyncAndNativeConductorKeys() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        transport.drainLcpCommands()
+        transport.drainMidiNotes()
+
+        // 1. FM-1 scrolls ALGORITHM onto COND (ui_trk=8, inst_trk=0 T1 kit, page=4 Engine)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2, LcpConstants.AUX_BRAIN, 0, 0, 4), 1100L)
+        val condUi = engine.buildUiState()
+        assertEquals("COND", condUi.headerTrackText)
+        assertEquals("Conductor", condUi.headerSoundText)
+        assertEquals("Conductor", condUi.headerPageText)
+        assertEquals("COND > Conductor", condUi.row2Title)
+        assertEquals("T1 · FX > Sends", condUi.row1Title)
+        // None of T1..T8 should stay highlighted; only COND is selected in auxTracks
+        assertTrue(condUi.tracks.none { it.isSelected })
+        assertEquals(listOf(true, false, false, false), condUi.auxTracks.map { it.isSelected })
+        // APC Row 5 pad for T1 (last inst track) is dim (mode 2), NOT bright-selected (mode 6)
+        assertEquals(2, transport.apcPads[LoomControlEngine.indexToPad(32)]?.first)
+
+        // 2. Playing APC keys while on COND routes via CMD_BRAIN_KEY (0x1C) even though instTrack T1 is a kit
+        engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 60, 100), 1200L)
+        engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 64, 100), 1210L)
+        engine.onApcKeysMessage(byteArrayOf(0x80.toByte(), 60, 0), 1250L)
+        engine.onApcKeysMessage(byteArrayOf(0x80.toByte(), 64, 0), 1260L)
+        val brainCmds = transport.drainLcpCommands()
+        assertEquals(4, brainCmds.size)
+        assertTrue(brainCmds.all { (it[5].toInt() and 0xFF) == LcpConstants.CMD_BRAIN_KEY })
+        assertEquals(60 to 1, (brainCmds[0][7].toInt() and 0xFF) to (brainCmds[0][8].toInt() and 0xFF))
+        assertEquals(64 to 1, (brainCmds[1][7].toInt() and 0xFF) to (brainCmds[1][8].toInt() and 0xFF))
+        assertEquals(60 to 0, (brainCmds[2][7].toInt() and 0xFF) to (brainCmds[2][8].toInt() and 0xFF))
+        assertEquals(64 to 0, (brainCmds[3][7].toInt() and 0xFF) to (brainCmds[3][8].toInt() and 0xFF))
+        // Zero raw MIDI NoteOn/NoteOff leaked to T1's kit channel
+        assertTrue(transport.drainMidiNotes().isEmpty())
+
+        // 3. Sustain on COND survives track switch back to T2 and releases via CMD_BRAIN_KEY(note, 0)
+        engine.onApcKeysMessage(byteArrayOf(0xB0.toByte(), 64, 127), 1300L) // arm sustain
+        engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 67, 100), 1310L) // press G4 -> sustain ON
+        engine.onApcKeysMessage(byteArrayOf(0x80.toByte(), 67, 0), 1320L)   // release G4 -> sustained
+        transport.drainLcpCommands()
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 1, 1, 0, 4), 1350L) // back to T2
+        engine.onApcKeysMessage(byteArrayOf(0xB0.toByte(), 64, 127), 1400L) // disarm sustain -> releases G4 on COND
+        val susOffCmds = transport.drainLcpCommands()
+        assertEquals(1, susOffCmds.size)
+        assertEquals(LcpConstants.CMD_BRAIN_KEY, susOffCmds[0][5].toInt() and 0xFF)
+        assertEquals(67, susOffCmds[0][7].toInt() and 0xFF)
+        assertEquals(0, susOffCmds[0][8].toInt() and 0xFF)
+
+        // 4. Tapping COND / THROW / WEAVE / MOD buttons on the app sends CMD_SELECT_TRACK(8/9/12/13)
+        for (auxId in listOf(LcpConstants.AUX_BRAIN, LcpConstants.AUX_PUNCH, LcpConstants.AUX_WEAVE, LcpConstants.AUX_MOD)) {
+            engine.selectAuxTrack(auxId, 1500L)
+        }
+        val selCmds = transport.drainLcpCommands()
+        assertEquals(
+            listOf(LcpConstants.AUX_BRAIN, LcpConstants.AUX_PUNCH, LcpConstants.AUX_WEAVE, LcpConstants.AUX_MOD),
+            selCmds.map { it[7].toInt() and 0xFF },
+        )
+
+        // 5. Opening Sequencer (STOP ALL CLIPS) while on COND watches trk=8 and renders steps in white
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, LcpConstants.AUX_BRAIN, 1, 0, 4), 1600L)
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 1650L)
+        val seqCmds = transport.drainLcpCommands()
+        assertTrue(seqCmds.any { (it[5].toInt() and 0xFF) == LcpConstants.CMD_TRACK_STEPS_GET && (it[7].toInt() and 0xFF) == LcpConstants.AUX_BRAIN })
+        engine.onFm1MidiMessage(
+            lcpFrame(LcpConstants.MSG_TRACK_STEPS, 5, LcpConstants.AUX_BRAIN, 0, 16, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0),
+            1660L,
+        )
+        assertEquals(6 to LcpConstants.PAD_WHITE, transport.apcPads[LoomControlEngine.indexToPad(16)])
+    }
 }

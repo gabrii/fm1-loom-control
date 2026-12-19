@@ -36,6 +36,7 @@ CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
 CMD_TRACK_STEPS_GET = 0x1A
 CMD_STEP_PAD = 0x1B
+CMD_BRAIN_KEY = 0x1C
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -854,6 +855,70 @@ def test_sequencer_step_pad_and_rec_hold():
     print("  ok   Track Seq (0x1A/0x1B/0x52): toggle, hold+tap length, step knobs/Nudge, pagination & REC-hold settings")
 
 
+def test_aux_tracks_and_brain_keys():
+    """Verify aux track selection (COND/THROW/WEAVE/MOD), Row 2 mirroring, LCP_CMD_BRAIN_KEY (0x1C),
+    hear-track auditioning, and COND 16-step chord sequencing."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    _, msgs = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        # From Arrange, select COND (8) -> jumps to P_ENGINE (4) and mirrors key/scale/hear/snap
+        sx(CMD_SELECT_TRACK, 2, 8),
+        "wait 120",
+        # Turn K7 (pid=6, hear) +2 -> sets hear = T2 (brain_link = 2)
+        sx(CMD_PARAM_DELTA, 3, 0x7F, 6, s7(2)),
+        "wait 80",
+        # Play C4+E4 chord via CMD_BRAIN_KEY (0x1C) -> updates chord, auditions on T2, populates ui.rem
+        sx(CMD_BRAIN_KEY, 4, 60, 1),
+        sx(CMD_BRAIN_KEY, 5, 64, 1),
+        "wait 120",
+        sx(CMD_BRAIN_KEY, 6, 60, 0),
+        sx(CMD_BRAIN_KEY, 7, 64, 0),
+        "wait 60",
+        # Open COND steps & tap step 0 -> writes remembered chord onto COND step 0
+        sx(CMD_UI_NAV, 8, 7),
+        "wait 60",
+        sx(CMD_TRACK_STEPS_GET, 9, 8, 0),
+        "wait 60",
+        sx(CMD_STEP_PAD, 10, 8, 0, 0, 1),
+        "wait 40",
+        sx(CMD_STEP_PAD, 11, 8, 0, 0, 0),
+        "wait 80",
+        sx(CMD_TRACK_STEPS_GET, 12, 0x7F, 0x7E),
+        "wait 40",
+        # Select THROW (9), WEAVE (12), MOD (13) from app
+        sx(CMD_SELECT_TRACK, 13, 9),
+        "wait 100",
+        sx(CMD_SELECT_TRACK, 14, 12),
+        "wait 100",
+        sx(CMD_SELECT_TRACK, 15, 13),
+        "wait 100",
+        # Range validation on CMD_BRAIN_KEY
+        sx(CMD_BRAIN_KEY, 16, 0, 1),
+        sx(CMD_BRAIN_KEY, 17, 60, 2),
+        "wait 60",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    for r in range(2, 16):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    assert acks[16]["status"] == 1 and acks[17]["status"] == 1, f"expected ERR_RANGE: {acks[16]}, {acks[17]}"
+    sels = [(m["ui_trk"], m["page"]) for m in msgs if m.get("msg") == MSG_TRACK_SEL]
+    assert (8, 4) in sels, f"COND should land on P_ENGINE(4): {sels}"
+    assert (13, 37) in sels, f"MOD should land on P_MOD(37): {sels}"
+    assert any(u == 9 for u, _ in sels) and any(u == 12 for u, _ in sels), f"missing THROW/WEAVE in {sels}"
+    pnames = {m["name"] for m in msgs if m.get("msg") == MSG_PARAM_DESC}
+    for expected in ("key", "scale", "hear", "snap"):
+        assert expected in pnames, f"missing COND mirrored knob {expected!r} in {sorted(pnames)}"
+    # Verify COND step 0 was written via TRACK_STEPS (trk=8, steps=0x01)
+    cond_steps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS and m["trk"] == 8]
+    assert any(ts["steps"] & 1 for ts in cond_steps), f"expected COND step 0 set: {cond_steps}"
+    # Verify hear=T2 produced real audio meter signal on T2 (index 1) while playing BRAIN_KEY
+    t2_peaks = [m["peaks"][1] for m in msgs if m.get("msg") == MSG_METERS]
+    assert any(pk > 0 for pk in t2_peaks), f"expected audio on hear=T2 during BRAIN_KEY: {t2_peaks}"
+    print("  ok   Aux tracks (COND/THROW/WEAVE/MOD) & BRAIN_KEY (0x1C): mirroring, hear audio & COND steps")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -867,6 +932,7 @@ def main():
     test_ui_nav_global_arp()
     test_v038_adaptations()
     test_sequencer_step_pad_and_rec_hold()
+    test_aux_tracks_and_brain_keys()
     print("ALL LCP HOST TESTS PASSED")
 
 

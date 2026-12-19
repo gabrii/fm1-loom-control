@@ -111,6 +111,22 @@ static int ctl_usb_dead(uint32_t now)
     return now - ctl.usb_stall_t >= CTL_USB_STALL_MS;
 }
 
+static void ctl_clear_ext_notes(int release_brain)
+{
+    if (release_brain && ctl.ext_trk == AUX_BRAIN) {
+        for (int w = 0; w < 4; w++) {
+            uint32_t bits = ctl.ext_notes[w];
+            while (bits) {
+                int n = (w << 5) + __builtin_ctz(bits);
+                bits &= bits - 1u;
+                engine_brain_key(n, 0);
+                chord_del(n);
+            }
+        }
+    }
+    memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+}
+
 static void ctl_drop_port(uint32_t port)
 {
     ctl.ports &= (uint8_t)~port;
@@ -121,6 +137,7 @@ static void ctl_drop_port(uint32_t port)
     if (!ctl.ports) {
         ctl.tw_trk = 0;
         ctl_clear_remote_holds();
+        ctl_clear_ext_notes(1);
     }
 }
 
@@ -141,6 +158,12 @@ static int ctl_trk(uint8_t x)
 {
     int t = x == LCP_NONE_7 ? inst_trk() : (int)x;
     return (unsigned)t < NTRK ? t : -1;
+}
+
+static int ctl_seqt(uint8_t x)
+{
+    int t = x == LCP_NONE_7 ? (is_seqt(sel_trk()) && !mod_sel() ? sel_trk() : inst_trk()) : (int)x;
+    return (unsigned)t < NSEQT ? t : -1;
 }
 
 static int ctl_kit_trk(int pref)
@@ -405,6 +428,7 @@ static void ctl_sync_sel(uint32_t to, int force)
 {
     int it = inst_trk();
     uint8_t cur[4] = {proj.trk_sel, (uint8_t)it, (uint8_t)(ui.dsound % DL_NSOUND), ctl_r2_page(it)};
+    int ui_chg = !force && cur[0] != ctl.c_sel[0];
     int inst_chg = !force && cur[1] != ctl.c_sel[1];
     int ds_chg = !force && cur[2] != ctl.c_sel[2];
     int pg_chg = !force && cur[3] != ctl.c_sel[3];
@@ -416,7 +440,7 @@ static void ctl_sync_sel(uint32_t to, int force)
                 ctl.c_pdesc[0] ^= 0xFFu; ctl.c_pdesc[1] ^= 0xFFu;
                 for (int p = 4; p < 8; p++) ctl.c_pdesc[p] ^= 0xFFu;
             }
-            if (pg_chg)
+            if (pg_chg || ui_chg)
                 for (int p = 4; p < 8; p++) ctl.c_pdesc[p] ^= 0xFFu;
         }
     }
@@ -518,7 +542,7 @@ static uint8_t *ctl_p16(uint8_t *p, uint16_t m)
 static uint16_t ctl_track_page_hash(int trk, int page, uint16_t out[3], int *out_len, int *out_pg)
 {
     out[0] = out[1] = out[2] = 0;
-    if ((unsigned)trk >= NTRK || pat_none(trk)) {
+    if ((unsigned)trk >= NSEQT || pat_none(trk)) {
         if (out_len) *out_len = 0;
         if (out_pg) *out_pg = 0;
         return 0x5AA5u;
@@ -685,8 +709,8 @@ static void ctl_pat_select(int t, int p)
 }
 
 /* Minimum argument count per command (0xFF = unsupported) */
-static const uint8_t CTL_MIN_NA[0x1C] = {
-    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4
+static const uint8_t CTL_MIN_NA[0x1D] = {
+    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2
 };
 
 __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint32_t src)
@@ -745,8 +769,17 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
     case LCP_CMD_SELECT_TRACK:
         if (a[0] >= NALLTRK && a[0] != AUX_MOD) rc = LCP_ERR_RANGE;
         else {
-            if (a[0] != ctl.ext_trk) memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+            if (a[0] != ctl.ext_trk) ctl_clear_ext_notes(0);
             track_select(a[0]);
+            if (a[0] == AUX_MOD) {
+                if (ui.page != P_MOD) { ui.mod_from = ui.page; ui.page = P_MOD; ui.touched = -1; }
+            } else if (a[0] == AUX_BRAIN || a[0] == AUX_PUNCH || a[0] == AUX_WEAVE) {
+                int ok = ui.page == P_ENGINE ||
+                         (a[0] == AUX_BRAIN && (ui.page == P_PLAY || ui.page == P_SUB)) ||
+                         (a[0] == AUX_PUNCH && ui.page == P_THROWS) ||
+                         (steps_page(ui.page) && ctl.tw_trk > 0);
+                if (!ok) { ui.page = P_ENGINE; ui.touched = -1; }
+            }
             eng_midi_trk = (proj.rsv[3] & OTHER_CH_OFF) ? 0xFFu : (uint8_t)inst_trk();
         }
         break;
@@ -842,7 +875,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         break;
     }
     case LCP_CMD_PANIC:
-        memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+        ctl_clear_ext_notes(1);
         engine_panic();
         break;
     case LCP_CMD_TEMPO_SET:
@@ -940,7 +973,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             }
             break;
         }
-        int t = ctl_trk(a[0]);
+        int t = ctl_seqt(a[0]);
         if (t < 0 || (a[1] >= NSTEP / 16 && a[1] != LCP_NONE_7)) { rc = LCP_ERR_RANGE; break; }
         int pg = a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1];
         if (!pat_none(t)) {
@@ -954,7 +987,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         return;
     }
     case LCP_CMD_STEP_PAD: {
-        int t = ctl_trk(a[0]), w = a[2], down = a[3];
+        int t = ctl_seqt(a[0]), w = a[2], down = a[3];
         if (t < 0 || w >= 16 || down > 1 || (a[1] >= NSTEP / 16 && a[1] != LCP_NONE_7)) { rc = LCP_ERR_RANGE; break; }
         if (pat_none(t)) { rc = LCP_ERR_STATE; break; }
         if (t != sel_trk()) track_select(t);
@@ -1032,6 +1065,23 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         if (fl & 1u) { ctl_pat_select(t, dp); ctl_goto_steps(t); }
         break;
     }
+    case LCP_CMD_BRAIN_KEY: {
+        int note = a[0], on = a[1];
+        if (note < 1 || note > 127 || on > 1) { rc = LCP_ERR_RANGE; break; }
+        int was_down = ctl.ext_trk == AUX_BRAIN && (ctl.ext_notes[(unsigned)note >> 5] >> (note & 31) & 1u);
+        engine_brain_key(note, on);
+        ctl_ext_note(AUX_BRAIN, note, on);
+        if (on) {
+            chord_remember(note);
+            if (sel_trk() == AUX_BRAIN && ui.rec_armed && !playing())
+                step_rec_key(note);
+        } else {
+            chord_del(note);
+            if (was_down && sel_trk() == AUX_BRAIN && ui.rec_armed && !playing())
+                step_rec_key_up();
+        }
+        break;
+    }
     }
 ack:
     ctl_send_ack(src, req, cmd, rc);
@@ -1058,7 +1108,7 @@ static void ctl_proj_changed(void)
     ctl.tw_trk = 0;
     ctl_clear_remote_holds();
     ctl.last_ph = 0xFFFFu;
-    memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+    ctl_clear_ext_notes(1);
 }
 
 static void ctl_ext_note(int trk, int raw_note, int on)
@@ -1067,15 +1117,16 @@ static void ctl_ext_note(int trk, int raw_note, int on)
         return;
     uint32_t bit = 1u << (raw_note & 31);
     if (!on) {
-        ctl.ext_notes[(unsigned)raw_note >> 5] &= ~bit;
+        if (trk == ctl.ext_trk)
+            ctl.ext_notes[(unsigned)raw_note >> 5] &= ~bit;
         return;
     }
     if (trk != ctl.ext_trk) {
-        memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+        ctl_clear_ext_notes(0);
         ctl.ext_trk = (uint8_t)trk;
     }
     ctl.ext_notes[(unsigned)raw_note >> 5] |= bit;
-    if (!is_drum(trk) && trk == inst_trk() && !ui.keys) {
+    if (!is_drum(trk) && trk == sel_trk() && !ui.keys) {
         while (raw_note < key_note(0) && ui.oct > -4) ui.oct--;
         while (raw_note > key_note(26) && ui.oct < 4) ui.oct++;
     }
@@ -1083,7 +1134,7 @@ static void ctl_ext_note(int trk, int raw_note, int on)
 
 static uint32_t ctl_ext_keys_mask(int trk)
 {
-    if (!ctl.ports || trk != ctl.ext_trk || (unsigned)trk >= NTRK)
+    if (!ctl.ports || trk != ctl.ext_trk || (unsigned)trk > AUX_BRAIN)
         return 0u;
     uint32_t m = 0u;
     if (is_drum(trk)) {
@@ -1141,7 +1192,7 @@ __attribute__((noinline)) static void ctl_frame(void)
         ctl.hello_pend = 0;
         ctl.dw_trk = 0;
         ctl.last_ph = 0xFFFFu;
-        memset(ctl.ext_notes, 0, sizeof ctl.ext_notes);
+        ctl_clear_ext_notes(1);
         return;
     }
     uint32_t to = ctl.ports;
@@ -1208,7 +1259,7 @@ __attribute__((noinline)) static void ctl_frame(void)
             } else ctl.dw_trk = 0;
         }
         if (ctl.tw_trk > 0) {
-            int tt = it;
+            int tt = is_seqt(sel_trk()) && !mod_sel() ? sel_trk() : it;
             int tpg = (tt == sel_trk() && steps_page(ui.page)) ? (int)ui.bar : (int)ctl.tw_pg;
             if (ctl.tw_trk != (uint8_t)(tt + 1)) {
                 ctl.tw_trk = (uint8_t)(tt + 1);
@@ -1220,7 +1271,7 @@ __attribute__((noinline)) static void ctl_frame(void)
                 ctl_send_track_steps(to, tt, tpg);
         }
         int pt = ctl.tw_trk > 0 ? (ctl.tw_trk - 1) : ctl_kit_trk(it);
-        if (pt >= 0 && pt < NTRK) {
+        if (pt >= 0 && pt < NSEQT) {
             uint16_t ph = playing() && !pat_none(pt) ? (uint16_t)(((uint32_t)pt << 9) | (uint32_t)(shown_pos(pt) & 0x1FFu)) : 0xFFFFu;
             if (ph != ctl.last_ph && ctl_tx_room(to, 12u)) {
                 ctl.last_ph = ph;

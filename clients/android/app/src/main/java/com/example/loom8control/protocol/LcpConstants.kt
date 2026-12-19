@@ -56,6 +56,15 @@ object LcpConstants {
     const val CMD_PATTERN_CLONE = 0x19
     const val CMD_TRACK_STEPS_GET = 0x1A
     const val CMD_STEP_PAD = 0x1B
+    const val CMD_BRAIN_KEY = 0x1C
+
+    // 0-based FM-1 aux track IDs (pattern.h: AUX_BRAIN..AUX_MOD)
+    const val AUX_BRAIN = 8
+    const val AUX_PUNCH = 9
+    const val AUX_FX1 = 10
+    const val AUX_FX2 = 11
+    const val AUX_WEAVE = 12
+    const val AUX_MOD = 13
 
     // LCP_CMD_UI_NAV (0x18) opcodes
     const val UI_NAV_VIEW_NEXT = 1
@@ -138,13 +147,30 @@ object LcpConstants {
     )
 
     val AUX_NAMES: Map<Int, String> = mapOf(
-        8 to "COND",
-        9 to "THROW",
-        10 to "FX I",
-        11 to "FX II",
-        12 to "WEAVE",
-        13 to "MOD",
+        AUX_BRAIN to "COND",
+        AUX_PUNCH to "THROW",
+        AUX_FX1 to "FX I",
+        AUX_FX2 to "FX II",
+        AUX_WEAVE to "WEAVE",
+        AUX_MOD to "MOD",
     )
+
+    val AUX_FULL_NAMES: Map<Int, String> = mapOf(
+        AUX_BRAIN to "Conductor",
+        AUX_PUNCH to "Throws",
+        AUX_FX1 to "FX I",
+        AUX_FX2 to "FX II",
+        AUX_WEAVE to "Weave",
+        AUX_MOD to "Modulation",
+    )
+
+    fun pageNameFor(wirePage: Int, uiTrack1: Int): String = when {
+        uiTrack1 == AUX_BRAIN + 1 && wirePage == 4 -> "Conductor"
+        uiTrack1 == AUX_BRAIN + 1 && wirePage == 5 -> "Routing"
+        uiTrack1 == AUX_BRAIN + 1 && wirePage == 7 -> "Follow"
+        uiTrack1 == AUX_WEAVE + 1 && wirePage == 4 -> "Weave"
+        else -> PAGE_NAMES[wirePage] ?: "Envelope"
+    }
 
     val PAGE_NAMES: Map<Int, String> = mapOf(
         0 to "Arrange", 1 to "Song", 2 to "Steps", 3 to "Feel",

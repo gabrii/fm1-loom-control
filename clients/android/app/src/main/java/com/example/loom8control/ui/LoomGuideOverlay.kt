@@ -1476,7 +1476,7 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "seq_open",
             title = "Open Sequencer & Toggle Steps",
-            detail = "Tap Stop All to jump FM-1 to Steps and light the 16-step grid on Rows 3–4. Play keys to remember notes, then tap pads to add or remove steps.",
+            detail = "Tap Stop All to jump FM-1 to Steps and light the 16-step grid on Rows 3–4 (works on T1–T8, COND & THROW). Play keys to remember notes, then tap pads to add or remove steps.",
             durationMs = 5_000L,
         ),
         GuideActionInfo(
@@ -1562,8 +1562,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "kn_shortcuts",
-            title = "Arp (Pan), Global (Send) & Edit (Dev)",
-            detail = "Bottom row under T6–T8: Pan jumps to Arp / Players, Send jumps to Global, and Device jumps straight to Edit.",
+            title = "Arp (Pan), Global (Send), Edit (Dev) & Aux",
+            detail = "Bottom row under T6–T8: Pan → Arp/Players, Send → Global, Device → Edit. Use the COND/THROW/WEAVE/MOD row under T8 in the app to jump to aux tracks (keys play Conductor natively on COND).",
             durationMs = 4_400L,
         ),
     )

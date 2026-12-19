@@ -56,8 +56,9 @@ enum {
     LCP_CMD_PATTERN_CLEAR    = 0x17,  /* req, trk (0..7 or 0x7F), pat (0..7) */
     LCP_CMD_UI_NAV           = 0x18,  /* req, op (0=B_SEL,1=next,2=prev,3=HOME,4=GLO,5=ARP,6=EDIT,7=SEQ,8=rec_on,9=rec_off) */
     LCP_CMD_PATTERN_CLONE    = 0x19,  /* req, trk (0..7 or 0x7F), src_pat (0..7), dst_pat (0..7)[, flags] */
-    LCP_CMD_TRACK_STEPS_GET  = 0x1A,  /* req, trk (0..7 or 0x7F), page (0..15, 0x7F=cur bar, 0x7E=unwatch) */
-    LCP_CMD_STEP_PAD         = 0x1B   /* req, trk (0..7 or 0x7F), page (0..15 or 0x7F), step (0..15), down (0/1) */
+    LCP_CMD_TRACK_STEPS_GET  = 0x1A,  /* req, trk (0..9 or 0x7F), page (0..15, 0x7F=cur bar, 0x7E=unwatch) */
+    LCP_CMD_STEP_PAD         = 0x1B,  /* req, trk (0..9 or 0x7F), page (0..15 or 0x7F), step (0..15), down (0/1) */
+    LCP_CMD_BRAIN_KEY        = 0x1C   /* req, note (1..127), on (0/1) — Conductor chord/degree key (+ hear link) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
