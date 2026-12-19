@@ -6,6 +6,9 @@
 #define GET_SOUNDS "install sounds: bit.ly/fm1-loom8"   /* (our site: its installer adds LOOM-8's own sounds and what
                                                   * the resource region lacks; the hub's writes the package alone. From its
                                                   * ninth letter on, "sounds: ...": jacquard's picture in large type) */
+#define SYNC_AT 16u                              /* proj.rsv[9] / SYNC_AT (its high four bits): Setup's SYNC, SYNC_MS's
+                                                  * index; 0 auto: 75 ms before a Bluetooth clock (it comes that late), else 0 */
+extern const int16_t SYNC_MS[16];
 #define AUD_ALWAYS 4u                            /* proj.rsv[9]: AUDITION on, 8: off; neither: when stopped (pages.c audition) */
 #define AUD_NEVER 8u
 #include "plat.h"
@@ -96,6 +99,8 @@ int app_backup_put(uint32_t obj, const void *src, uint32_t len);
 /* (USB-MIDI devices on the host since 0.31: USB PORT host with CARD on the m-card; hubs: a drive or a MIDI device
  * behind a powered hub, one at a time) */
 #define APP_USB_STATS 1                          /* (card_stat: USB audio's counters, base plat_usb_audio_stats) */
+#define APP_CARD_FILES_LEND 1                    /* (the card's sector cache while a computer reads files: app.c) */
+void app_card_files_lend(void);
 #endif
 #if LOOM_CARD
 #define APP_BLIT_GAP                             /* app_blit_gap: the card streams refilled between a frame's strips */
@@ -265,7 +270,9 @@ void loom_lights(uint32_t buttons, uint32_t keys, int glow, uint32_t dim_keys, i
 #define DEBUG_BUILD (APP_VERSION[0] == 'D' && APP_VERSION[1] == 'E' && APP_VERSION[2] == 'V' && \
                      (!APP_VERSION[3] || APP_VERSION[3] == 'T'))   /* DEV, or the load test's DEVTEST */
 #define PROJ_MAGIC 0x384D4F4Cu          /* "LOM8" (was "XXY1": XY-1's projects start fresh) */
-#define PROJ_FORMAT 39u                 /* (10, 0.5-beta's, to 12 load too: project.c migrate_old; older ones do not)
+#define PROJ_FORMAT 40u                 /* (10, 0.5-beta's, to 12 load too: project.c migrate_old; older ones do not)
+                                         * 40: the tricks' chances (patterns_t tcond, comp's top bits: pattern.h TC_OF;
+                                         *     older: every trick always);
                                          * 39: each drum's filter envelope (synth.h TP_DFE0: 22 values a track; older: as
                                          *     its amp envelope);
                                          * 38: the arp's gate (TP_AP1 6..127, 5..100 % of its period; older: short /

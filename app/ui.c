@@ -552,7 +552,6 @@ static int undo_run(int kind, int trk, int n, int pt, uint32_t ms)   /* 1: the s
     for (int q = 0; q < NQUART; q++)
         pat_held[q] = 0;                         /* (the last stage's pages of steps 64..255 free again) */
     undo.kind = (uint8_t)kind;
-    undo.rsv = 0;                                /* (a kit load's step: kit_apply marks it) */
     undo.trk = (uint8_t)trk;
     undo.n = (uint8_t)n;
     undo.pt = (uint8_t)pt;
@@ -616,8 +615,6 @@ static void undo_keep(void)
 }
 static void undo_sounds(int first, int n)         /* tracks first.. (n of them) before a change to their sound */
 {
-    for (int i = first; i < first + n && i < NTRK; i++)
-        kit_edited |= (uint8_t)(1u << i);         /* (a kit's: custom on its KIT row, kaud) */
     if (seq.rec || seq.rec_wait || undo_run(U_SOUND, first, n, 0, UNDO_RUN_MS))
         return;
     undo.nl = 0;
@@ -894,12 +891,6 @@ static __attribute__((noinline)) void do_undo(int redo)
             int tr = undo.trk + i;
             swap_bytes(&proj.trk[tr], &undo.u.s[i], sizeof proj.trk[0]);
             engine_set_all(tr);
-            if (tr < NTRK) {                     /* (custom: a kit load redone is a kit as it comes; else maybe edits) */
-                if (redo && undo.rsv)
-                    kit_edited &= (uint8_t)~(1u << tr);
-                else
-                    kit_edited |= (uint8_t)(1u << tr);
-            }
             if (is_aux(tr))
                 apply_aux(tr);
         }
@@ -1206,6 +1197,49 @@ static int jump_turn(int v, int d, int len)
  * SC_*), KNOB 2 / 4 its value (0..8 = 1..9, 9 = random; the skips: their cycle 1..9 or random, in each of their
  * three modes). The interrupt reads comp then cval as two bytes: the kind goes off before its value changes and on
  * after, so it never pairs a kind with another's value */
+/* a chance turned by e: always, 1..99 %, the A:B cycles, FILL, LAST, NOT FILL (a held step's KNOB 3, a trick's chance) */
+static int cond_step(int c, int e)
+{
+    c = c < COND_AB ? c + e : COND_AB + clampi(c - COND_AB + e, -1, COND_END - COND_AB);
+    if (c < 0)
+        c = 0;
+    if (c >= 100 && c < COND_AB)
+        c = COND_AB;
+    if (c == COND_AB - 1 && e < 0)
+        c = 99;
+    return c >= COND_END ? COND_END - 1 : c;
+}
+/* a trick's chance c as an entry of the project's (pats.tcond, #75): 0 always, 1..NTCOND the entry holding c (a free
+ * one taken, the ones no trick points at freed first when none is free), -1 none left */
+static int tc_index(int c)
+{
+    if (!c)
+        return 0;
+    for (int i = 0; i < NTCOND; i++)
+        if (pats.tcond[i] == c)
+            return i + 1;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < NTCOND; i++)
+            if (!pats.tcond[i]) {
+                pats.tcond[i] = (uint8_t)c;
+                return i + 1;
+            }
+        uint32_t used = 0;
+        hits_gc();                               /* (the kits' settings no lane points at: theirs go first) */
+        if (undo.valid && undo.kind == U_PAT)    /* (undoing brings these back) */
+            for (int k = 0; k < PAGE_STEPS; k++)
+                used |= 1u << TC_OF(undo.u.p.st[k].comp) | 1u << TC_OF(undo.u.p.st[k].comp2);
+        for (int p = 0; p < NPAGE; p++)
+            for (int s = 0; s < PAGE_STEPS; s++)
+                used |= 1u << TC_OF(pats.page[p].st[s].comp) | 1u << TC_OF(pats.page[p].st[s].comp2);
+        for (int h = 0; h < NHIT; h++)
+            used |= 1u << TC_OF(pats.hit[h].comp) | 1u << TC_OF(pats.hit[h].comp2);
+        for (int i = 0; i < NTCOND; i++)
+            if (!(used >> (i + 1) & 1u))
+                pats.tcond[i] = 0;
+    }
+    return -1;
+}
 static void hit_said(int r)                      /* hit_put's refusal, said */
 {
     if (r == HIT_NO_LANE)
@@ -1231,30 +1265,43 @@ static void trick_knob(int k, int32_t e)
                 hit_get(trk, cur_pat(trk), sh, ui.dsound % NDRUM, &h);
             kind = mine ? (k < 2 ? &h.comp : &h.comp2) : k < 2 ? &st->comp : &st->comp2;
             val = mine ? (k < 2 ? &h.cval : &h.cval2) : k < 2 ? &st->cval : &st->cval2;
-            c = *kind;
-            if (!(k & 1)) {
+            c = (int)SC_OF(*kind);
+            const uint8_t tc = (uint8_t)(*kind & ~31u);   /* (its chance stays with it: none, none) */
+            if (ui.trickpg == 2) {               /* the chance page: KNOB 2 / 4 the trick's chance, as a step's */
+                if (!(k & 1) || !c)
+                    continue;
+                const int now = TC_OF(*kind) ? pats.tcond[TC_OF(*kind) - 1] : 0, nc = cond_step(now, d);
+                if (nc == now)
+                    continue;
+                const int ix = tc_index(nc);
+                if (ix < 0) {
+                    say_no_bb(S_NO_ROOM, S_7_TRICK_CHANCES_IN_USE);
+                    continue;
+                }
+                *kind = (uint8_t)(c | ix << 5);
+            } else if (!(k & 1)) {
                 int n = clampi(c + d, SC_NONE, NSC - 1);
                 if (n == c)
                     continue;
                 *kind = SC_NONE;
                 *val = n ? SC_DEFAULT[n] : 0;
-                *kind = (uint8_t)n;
+                *kind = (uint8_t)(n ? n | tc : SC_NONE);
             } else if (sc_is_skip(c)) {         /* the cycle and its mode as one turn: 1..9, random, in each mode */
                 int pos = clampi((int)SK_MODE(*val) * 10 + (int)SK_N(*val) + d, 0, 29);
                 uint8_t v = SK_VAL((uint32_t)(pos % 10), (uint32_t)(pos / 10));
                 *kind = SC_NONE;
                 *val = v;
-                *kind = (uint8_t)c;
+                *kind = (uint8_t)(c | tc);
             } else if (c == SC_JUMP) {           /* the beats the pattern has (to 1, 5 ..), then the moves */
                 int v = jump_turn(*val, d, tp_len(tpat(trk)));
                 *kind = SC_NONE;
                 *val = (uint8_t)v;
-                *kind = (uint8_t)c;
+                *kind = (uint8_t)(c | tc);
             } else if (c) {
                 uint8_t v = (uint8_t)clampi(*val + d, 0, 9);
                 *kind = SC_NONE;
                 *val = v;
-                *kind = (uint8_t)c;
+                *kind = (uint8_t)(c | tc);
             } else
                 continue;
             if (mine && r == HIT_OK)
@@ -1359,16 +1406,7 @@ static void step_knob(int k, int32_t e)          /* k 4: its nudge (its second p
                     continue;
                 if (mine)
                     hit_get(trk, cur_pat(trk), sh, ui.dsound % NDRUM, &h);
-                c = mine ? h.cond : st->cond;
-                c = c < COND_AB ? c + (int)e : COND_AB + clampi(c - COND_AB + (int)e, -1, COND_END - COND_AB);
-                if (c < 0)
-                    c = 0;
-                if (c >= 100 && c < COND_AB)
-                    c = COND_AB;
-                if (c == COND_AB - 1 && e < 0)
-                    c = 99;
-                if (c >= COND_END)
-                    c = COND_END - 1;
+                c = cond_step(mine ? h.cond : st->cond, (int)e);
                 if (!mine)
                     st->cond = (uint8_t)c;
                 else if (r == HIT_OK) {
@@ -2110,6 +2148,11 @@ static int page_btn_held(int b)
     return (ui.btn >> b & 1u) && PAGE_BTN[page_group(ui.page)].btn == b;
 }
 static int tk_take(int k, int trk, int note);   /* (below: the keys on time) */
+static int free_keys(void)   /* free play on Steps, SEQ not held and not recording: the keys a keyboard */
+{
+    return ui.freeplay && ui.page == P_STEPS && !is_aux(sel_trk()) && !(ui.btn >> B_SEQ & 1u) && !ui.rec_armed &&
+           !seq.rec && !seq.rec_wait;
+}
 static void keyboard_down(int k)
 {
     int trk = sel_trk(), b = ordinal(BLACK_K, 11, k), srec = ui.rec_armed && !playing();
@@ -2468,6 +2511,10 @@ static void key_down(int k)
     if (steps_page(p)) {                         /* Steps and Bar */
         if (!is_seqt(trk))
             return;
+        if (free_keys()) {                       /* free play: a keyboard (SEQ held: as without it, below) */
+            keyboard_down(k);
+            return;
+        }
         if (pat_none(trk) && (w >= 0 || (ui.btn >> B_SEQ & 1u) || ui.rec_armed || seq.rec)) {   /* "-": no steps to write */
             ui.kmode[k] = KM_IDLE;
             say_no_bb(S_NO_PATTERN, S_TURN_KNOB_1);
@@ -2630,7 +2677,9 @@ static int key_plays(int k, int *tr, int *nt)
             return 0;
         if (steps_page(p) && trk == AUX_WEAVE)
             return 0;
-        if (steps_page(p)) {
+        if (steps_page(p) && is_seqt(trk) && free_keys()) {
+            /* (free play: keyboard_down's) */
+        } else if (steps_page(p)) {
             if (!is_seqt(trk) || (p == P_STEPS && ui.chordmode && !is_drum(trk)) || !recording)
                 return 0;
             if (b >= 0 && is_drum(trk) && (ui.btn >> B_SEQ & 1u) && !ui.held && !ui.rec_armed && !seq.rec &&
@@ -2802,6 +2851,11 @@ static void page_button(int b)
         ui.held = 0;
         return;
     }
+    if (b == B_SEQ && ui.page == P_STEPS && !ui.held && is_seqt(sel_trk()) && !is_aux(sel_trk())) {
+        ui.freeplay = (uint8_t)!ui.freeplay;     /* free play: the keys play, the steps stay shown (SEQ blinks) */
+        say_bb(S_FREE_PLAY, ui.freeplay ? S_ON_2 : S_OFF);
+        return;
+    }
     if (mod_sel() && (b == B_ENV || b == B_FX || b == B_LFO || b == B_ARP))
         track_select(ui.last_inst);              /* (as the conductor's: the track played last) */
     if (b != B_GLO && is_fx(sel_trk()) && !mod_sel())   /* (FX I and FX II are Mix's strips: elsewhere the instrument
@@ -2937,7 +2991,7 @@ static void button_up(int b)
                 say_bb(S_SCENES_2, ui.scene_pg ? S_N_17_TO_32 : S_N_1_TO_16);
                 break;
             }
-            if ((steps_page(ui.page) && !(ui.btn >> B_SEQ & 1u)) || (ui.page == P_WEAVE && wv_from(sel_trk())) ||
+            if ((steps_page(ui.page) && !(ui.btn >> B_SEQ & 1u) && !ui.freeplay) || (ui.page == P_WEAVE && wv_from(sel_trk())) ||
                 ui.page == P_MOD) {
                 ui.bar_cut = 0xFF;
                 ui.bar = (uint8_t)clampi(ui.bar + d, 0, ui.page == P_MOD ? (md_len(&pats.mod[mod_pat_now()]) - 1) / 16 :
@@ -3348,7 +3402,7 @@ static __attribute__((noinline)) void slot_effect(int pg, int ef, int d)
  * delay's time (a division of the tempo, 13 d + 6: fx.h) a step a click; the reverb's type at its defaults */
 /* a delay's time turned up past what it can play: said (the user's wording: capped, and what to do). Memory: no run
  * for its time even with its own blocks counted free (engine_fits: else it grows at the next block); the tempo: too
- * slow for the longest line */
+ * slow for the longest line (a faster tempo shortens it) */
 static void dl_cap_say(int trk, int q, int time, int fine)
 {
     const int send = trk < 0 ? 2 : trk >= NTRK ? 1 : 0;
@@ -3360,7 +3414,8 @@ static void dl_cap_say(int trk, int q, int time, int fine)
     if (!h)
         return;
     dl_name(bpe_cat(t, S_CAPPED_AT), fx_delay_div(time), h);
-    say_no_sb(t, h > ht ? S_REMOVE_AN_EFFECT : S_LOWER_THE_TEMPO);
+    say_no_sb(t, h > ht ? S_REMOVE_AN_FX : S_RAISE_TEMPO);   /* (short: 'CAPPED AT 1/64T' leaves
+                                                                  * little room) */
 }
 static void slot_turn(int pg, int j, int32_t e)
 {
@@ -3464,7 +3519,7 @@ static void mod_edited(void)                     /* a lane's values or kind, the
 }
 static void mod_set_shape(int l, int sh)         /* lane l (a pool index): its shape (LS_*) */
 {
-    static const char *const SAY[NLS] = {"STEP", "LINEAR", "EASE IN", "EASE OUT", "SMOOTH"};
+    static const char *const SAY[NLS] = {"STEP", "RAMP", "SLOW START", "SLOW END", "SMOOTH"};   /* (pages.c LANE_SHAPE_NAME) */
     char t[24];
     if (sh < 0 || sh >= NLS || lane_shape(&pats.lane[l]) == sh)
         return;
@@ -4362,10 +4417,9 @@ static void knob(int k, int32_t e)               /* a knob turned by hand: what 
 static void presets(int32_t e)
 {
     int trk = sel_trk(), d = e > 0 ? 1 : -1;
-    if (lst.open) {
-        list_sel();
+    if (lst.open)                                /* a list: SEL runs a row, never a turn (one click of PRESETS ran
+                                                  * COPY TO EMPTY) */
         return;
-    }
     if (sl_page()) {
         sl_step(d);
         return;
@@ -4619,6 +4673,38 @@ static int list_follow_trk(void)
         return nm[1] - '1';
     return sel_trk();
 }
+/* HOME + ALGORITHM on a SEL list row that holds a sound's or the master's value: its default, as a knob's (#99).
+ * 0: not such a row (a choice, a setting: it turns as without HOME) */
+static int list_reset(int id)
+{
+    int t = sel_trk(), q;
+    switch (id) {
+    case A_K1LEVEL: q = TP_K1CUT; break;
+    case A_KSWTO: q = TP_KSWTO; break;
+    case A_PLAYMODE: q = is_drum(t) ? TP_DRUM(ui.dsound % DL_NSOUND, DP_MODE) : TP_SLGATED; break;
+    case A_FTYPE: q = is_drum(t) ? TP_DRUM(ui.dsound % DL_NSOUND, DP_FTYPE) : ftype_param(t, ui.page); break;
+    case A_ME_TGT1: case A_ME_SUS1: case A_ME_LOOP1: case A_ME_TGT2: case A_ME_SUS2: case A_ME_LOOP2:
+        q = TP_ME((id - A_ME_TGT1) / 3, ME_ROW[(id - A_ME_TGT1) % 3]);
+        break;
+    case A_FX_HP: case A_FX_LP: case A_FX_SEND: {
+        static const uint8_t FXQ[3] = {TP_FENV, TP_CUT, TP_SEND2};
+        t = list_slot_pg() == P_FX2 ? AUX_FX2 : AUX_FX1;
+        q = FXQ[id - A_FX_HP];
+        break;
+    }
+    case A_KNOTE: q = TP_KNOTE; break;
+    case A_MIDI_CC: q = midi_cc_par((lst.row[lst.sel].u.name[5] - '1') & 7); break;
+    case A_FOLLOW: t = list_follow_trk(); q = TP_BRAIN; break;
+    case A_PUMP_BY: case A_PUMP_REL: case A_PUMP_ACC: case A_LEVEL: {
+        static const uint8_t MID[4] = {MS_PUMP_BY, MS_PUMP_REL, MS_PUMP_ACC, MS_LEVEL};
+        master_to(MID[id - A_PUMP_BY], project_master_def(MID[id - A_PUMP_BY]));
+        return 1;
+    }
+    default: return 0;
+    }
+    set_tp(t, q, tp_info_par(q, proj.trk[t].par)->def);
+    return 1;
+}
 static void list_change_do(int32_t e)
 {
     int d = e > 0 ? 1 : -1, id;
@@ -4629,6 +4715,14 @@ static void list_change_do(int32_t e)
     if (lst.row[lst.sel].kind == LK_KNOB) {
         uint8_t keep = ui.page;
         ui.page = (uint8_t)(id >> 2);
+        if (home_held()) {                        /* HOME held: its default, as on the page's own knobs (#99) */
+            ui.btn_used |= 1u << B_HOME;
+            if (knob_reset(id & 3)) {
+                ui.page = keep;
+                ui.touched = -1;
+                return;
+            }
+        }
         knob(id & 3, e);
         ui.page = keep;
         ui.touched = -1;
@@ -4636,6 +4730,11 @@ static void list_change_do(int32_t e)
     }
     if (lst.row[lst.sel].kind != LK_PICK)
         return;
+    if (home_held()) {                            /* HOME held: a value's default (#99) */
+        ui.btn_used |= 1u << B_HOME;
+        if (list_reset(id))
+            return;
+    }
     for (uint32_t i = 0; i < sizeof BIT_SET / sizeof BIT_SET[0]; i++)
         if (BIT_SET[i].id == id) {
             const bit_set_t *b = &BIT_SET[i];
@@ -4665,7 +4764,7 @@ static void list_change_do(int32_t e)
             const int t = sel_trk();
             if (!kaud.on && !kaud.soon) {
                 kaud.from = ui.pick_kit;
-                kaud.cust = (uint8_t)(is_drum(t) && (kit_edited >> t & 1u));
+                kaud.cust = (uint8_t)(is_drum(t) && kit_stored(t) >= NKITS);
             }
             const int n = NKITS + kaud.cust, v = ui.pick_kit < n ? ui.pick_kit : 0;
             ui.pick_kit = (uint8_t)((v + d % n + n) % n);
@@ -4766,6 +4865,10 @@ static void list_change_do(int32_t e)
 #endif
     case A_COUNT_IN:
         proj.rsv[0] = (uint8_t)((proj.rsv[0] & 0xF0u) | (uint32_t)clampi(count_in() + d, 0, NCIN - 1));
+        mark_dirty();
+        break;
+    case A_SYNC:                                 /* (rsv[9]'s high four bits: SYNC_MS's index, 0 auto) */
+        proj.rsv[9] = (uint8_t)((proj.rsv[9] & (SYNC_AT - 1u)) | (uint32_t)clampi((int)(proj.rsv[9] / SYNC_AT) + d, 0, 15) * SYNC_AT);
         mark_dirty();
         break;
     case A_AUDITION:
@@ -5303,7 +5406,8 @@ static void act_double(void)                     /* the pattern twice as long, p
         say_bs(S_DOUBLED, t);
     }
 }
-static __attribute__((noinline)) void act_scramble(void)                   /* a random sound: the engine stays (a drum key keeps its model) */
+static __attribute__((noinline)) void act_scramble(void)   /* a random sound: the engine stays; a kit (RANDOMIZE KIT): its
+                                                           * eleven sounds, each keeping its model */
 {
     int trk = sel_trk();
     uint8_t *par = proj.trk[trk].par;
@@ -5312,7 +5416,7 @@ static __attribute__((noinline)) void act_scramble(void)                   /* a 
     int n = (int)sizeof P;
     undo_sound(trk);
     if (is_drum(trk)) {
-        int key = ui.dsound % DL_NSOUND;
+        for (int key = 0; key < DL_NSOUND; key++)
         for (int k = 0; k < dm_knobs(par[TP_DRUM(key, DP_MODEL)] % NDM); k++) {   /* (a model with eight: all of them) */
             int q = k < 4 ? TP_DRUM(key, DP_K1 + k) : TP_DRUMX(key, k - 4);
             const tp_info_t *in = tp_info_par(q, par);
@@ -5433,6 +5537,21 @@ static void kit_factory(int k, uint8_t *img)
     }
     kit_pack(par, kit_name(k), img);
 }
+static uint8_t kit_stored(int trk)                  /* the stored kit the track's kit is, by its sounds (the name aside):
+                                                  * a factory kit, then the user's; NKITS: none, custom */
+{
+    uint8_t own[KIT_LEN], img[KIT_LEN];
+    kit_pack(proj.trk[trk].par, "", own);
+    for (int k = 0; k < NKITS; k++) {
+        if (k < NFKITS)
+            kit_factory(k, img);
+        else if (kit_load(k - NFKITS, img) < 0)
+            continue;
+        if (!memcmp(img + NAME_LEN, own + NAME_LEN, KIT_LEN - NAME_LEN))
+            return (uint8_t)k;
+    }
+    return NKITS;
+}
 /* KIT's audition (#78): a turn on the KIT row loads the kit it rests on, HEAR_MS after (kit_tick), so it's heard on
  * the running pattern; the first load of a visit is one undo step, the later ones none (kit_quiet). SEL keeps the kit;
  * leaving the row any other way (HOME, another row, another track) undoes it: the kit there was. AUDITION off: none */
@@ -5443,7 +5562,6 @@ static void kit_apply(int trk, const uint8_t *img, int dev)
         undo.t = plat_ms() - UNDO_RUN_MS;         /* (a step of its own, not run on from a knob turned just before:
                                                    * custom is this step's kit) */
         undo_sound(trk);
-        undo.rsv = 1;                             /* (a kit load: its redo is a kit as it comes) */
     }
     memcpy(par, img + NAME_LEN, NTP_SOUND);
     par[TP_ENGINE] = EG_DRUMLINE;
@@ -5457,7 +5575,6 @@ static void kit_apply(int trk, const uint8_t *img, int dev)
     memcpy(proj.trk[trk].name, img, NAME_LEN);
     proj.trk[trk].name[NAME_LEN - 1] = 0;
     engine_set_all(trk);
-    kit_edited &= (uint8_t)~(1u << trk);          /* (a kit as it comes) */
     mark_dirty();
 }
 static __attribute__((noinline)) int act_kit_trk(int trk, int k)
@@ -5494,7 +5611,6 @@ static void kit_custom(void)                      /* custom back (the visit's un
         engine_set_all(t);
         mark_dirty();
     }
-    kit_edited |= (uint8_t)(1u << t);
     say("KIT", "custom");
 }
 static int kaud_here(void)                        /* the KIT row of the list, on the track a kit was heard on */
@@ -5508,8 +5624,6 @@ static __attribute__((noinline)) void kit_tick(void)
     if (!kaud_here()) {                           /* left without SEL: the kit there was (its undo step, if still ours) */
         if (kaud.on && undo.valid && !undo.redo && undo.kind == U_SOUND && undo.trk == kaud.trk)
             do_undo(0);
-        if (kaud.on && kaud.cust)
-            kit_edited |= (uint8_t)(1u << kaud.trk);
         ui.pick_kit = kaud.from;                  /* (the row where it was) */
         kaud.on = kaud.soon = 0;
         return;
@@ -5685,7 +5799,6 @@ static void do_load_proj(void)
     project_device_get();                        /* (Setup's settings and the theme are the FM-1's, not the project's:
                                                   * they stay, and the touch below keeps them in the slot that opens
                                                   * at power-on) */
-    kit_edited = 0;                               /* (custom: edits made since the project opened) */
     if (project_load(slot) != 0) {
         project_device_put();
         say_no_bb(proj_slot >= NPROJ ? S_OLD_FORMAT : S_EMPTY_SLOT, S_DEFAULTS_LOADED);
@@ -6285,7 +6398,7 @@ static void save_key(int k)
         return;
     }
     if (w >= NPROJ) {
-        say_no_bb(S_THREE_PROJECTS, S_USE_WHITE_KEYS_1_TO_3);   /* (the card build: 16, a key each) */
+        say_no_bb(S_THREE_PROJECTS, S_USE_KEYS_1_TO_3);   /* (the card build: 16, a key each) */
         return;
     }
     act_save_slot(w);
@@ -6421,21 +6534,22 @@ static void input(void)
         ui.act_t = plat_ms();
     if (ui.ask)
         return;
-    if ((e = ev[EN_SELECT]) != 0 && !lst.open && !is_drum(sel_trk()) &&
-        (ui.trickpg || pl_lock_page())) {        /* held steps' ARP: tricks, then the steps' Players pages (locks: the
-                                                  * player and its knobs), the ones with knobs for the step's player */
-        static const uint8_t RING[4] = {0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
-        int i = ui.trickpg ? 0 : ui.lockpg - 1 - P_PLAYERS + 1;
-        for (int n = 0; n < 4; n++) {
-            i = ((i + (e > 0 ? 1 : -1)) % 4 + 4) % 4;
-            if (!i)
+    if ((e = ev[EN_SELECT]) != 0 && !lst.open && (ui.trickpg || (pl_lock_page() && !is_drum(sel_trk())))) {
+        /* held steps' ARP: tricks, their chances, then the steps' Players pages (locks: the player and its knobs), the
+         * ones with knobs for the step's player; a kit's: tricks and chances */
+        static const uint8_t RING[5] = {0, 0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
+        const int nr = is_drum(sel_trk()) ? 2 : 5;
+        int i = ui.trickpg ? ui.trickpg - 1 : ui.lockpg - 1 - P_PLAYERS + 2;
+        for (int n = 0; n < nr; n++) {
+            i = ((i + (e > 0 ? 1 : -1)) % nr + nr) % nr;
+            if (i < 2)
                 break;
             ui.lockpg = RING[i];                 /* (pl_type: the step's player decides which have knobs) */
             if (tp_page_param(RING[i] - 1, 0, sel_trk()) >= 0)
                 break;
         }
         ui.lockpg = RING[i];
-        ui.trickpg = (uint8_t)!i;
+        ui.trickpg = (uint8_t)(i < 2 ? i + 1 : 0);
         ui.touched = -1;
         e = 0;
     }
@@ -6447,7 +6561,8 @@ static void input(void)
             n = 3;
             pg = ui.lockpg - 1 - f;
         }
-        if (PAGE_BTN[g].btn == B_EDIT) {         /* EDIT's in the track's own order (knit: Osc 2 second) */
+        if (PAGE_BTN[g].btn == B_EDIT || PAGE_BTN[g].btn == B_ENV) {   /* EDIT's and ENV's in the track's own
+                                                  * order and set (knit: Osc 2 second; acid: no Env 2)*/
             pg = grp_index(ui.lockpg - 1);
             pg = ((pg < 0 ? 0 : pg + (e > 0 ? 1 : -1)) % n + n) % n;
             ui.lockpg = (uint8_t)(grp_page(g, pg) + 1);
@@ -6520,6 +6635,8 @@ static void leds(void)
     if (ui.dirty)
         b |= 1u << B_SAVE;
     b |= 1u << PAGE_BTN[page_group(ui.page)].btn;
+    if (ui.freeplay && (plat_ms() / 250u & 1u))
+        b &= ~(1u << B_SEQ);                     /* free play: SEQ blinks */
     if (proj.lights) {
         if ((steps_page(ui.page) || kit_edit_steps()) && is_seqt(trk)) {   /* (a kit's EDIT pages: its steps too) */
             const tpat_t *tp = tpat(trk);
@@ -7361,7 +7478,7 @@ static void speak_dump(void)
         {"SCRAMBLED", 0}, {"PRESET SAVED", "U2"}, {"RESET", "knit"}, {"SONG FULL", "64 slots at most"}, {"NO SLOT HERE", 0},
         {"NO SONG", "press a white key"}, {"LOADED", "slot 2"}, {"EMPTY SLOT", "defaults loaded"}, {"OLD FORMAT", "defaults loaded"},
         {"NEW PROJECT", "unsaved"}, {"RANDOMIZED", "T2 to T8"}, {"SCENE IN USE", "choose another first"}, {"ALL NOTES OFF", 0},
-        {"STOP FIRST", "to switch projects"}, {"THREE PROJECTS", "use white keys 1 to 3"}, {"ENGINE", "jacquard"}, {"LIST", "nothing here"},
+        {"STOP FIRST", "to switch projects"}, {"THREE PROJECTS", "use keys 1 to 3"}, {"ENGINE", "jacquard"}, {"LIST", "nothing here"},
         {"DELETED", "slot"}, {"REMOVED", 0}, {"NO EFFECT YET", "choose one on EDIT first"}, {"NO SEGMENT YET", "choose one on EDIT first"},
         {"snare", "added to step"}, {"snare", "removed from step"}, {"T2", "follows conductor"}, {"T2", "not following"},
         {"BT AUDIO", "refused"}, {"BT AUDIO", "connection lost"}, {"BT AUDIO", "no answer"}, {"CONNECTING", "Speaker"},
@@ -7540,6 +7657,8 @@ void ui_frame(void)
     sl_tick();
     tk_predict();
     bt_poll();
+    if (ui.freeplay && (ui.page != P_STEPS || !is_seqt(sel_trk()) || is_aux(sel_trk())))
+        ui.freeplay = 0;                         /* (free play lives on Steps: any way off it ends it) */
     if (ui.chordmode && (ui.page != P_STEPS || !is_seqt(sel_trk()) || is_drum(sel_trk()) ||
                          (pl_type(sel_trk()) == PL_RAND) != ui.chord_pool)) {
         ui.chordmode = 0;                        /* (chord mode lives on a melodic track's Steps page only: any way off

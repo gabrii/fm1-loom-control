@@ -98,7 +98,9 @@ COLD = {
                     # (once a note/steal/block/knob lookup: never per-sample; synth_note_on keeps its -O2 .ram clone)
                     "voice_steal", "voice_start", "dknob_of", "synth_bus_reset", "slc_find",
                     # (voice_chunk rare/change-only helpers: pitch/prep refresh on moved!=0, env exp on knob move)
-                    "voice_pitch", "env_seconds", "env_coef"],
+                    "voice_pitch", "env_seconds", "env_coef",
+                    # (once per grain spawn / slice switch / block: never per-sample)
+                    "tl_spawn", "slc_choice", "synth_idle"],
     # (the effects' coefficients, when a knob moves; the pages' pictures and texts)
     "dsp/efx.c": ["efx_gate_levels", "lu_moving", "efx_char_coefs", "efx_char_picture", "efx_char_hz", "efx_knob_name", "efx_list_name", "ch_lp_hz",
                   "ch_pivot_hz", "ch_alpha", "ch_tape_hz", "ch_smp_hz", "ch_smp_rate", "efx_send_nums", "efx_nums",
@@ -107,8 +109,8 @@ COLD = {
                   # effects' loops are their own functions)
                   "slot_moving", "efx_slot_run", "rb_gate",
                   # (and the memory's and the lines' bookkeeping, a block's or a change's at most)
-                  "rv_reset", "efx_rumble_secs", "efx_meets", "efx_send_reset", "efx_delay_width", "efx_mark", "efx_need",
-                  "spu_top", "spu_derive", "efx_send_awake", "efx_big_awake"],
+                  "rv_reset", "dl_reset", "efx_rumble_secs", "efx_meets", "efx_send_reset", "efx_delay_width", "efx_mark", "efx_need",
+                  "spu_top", "spu_derive", "efx_send_awake", "efx_big_awake", "lu_places"],
     "seq/pattern.c": ["pattern_init", "patterns_init", "lane_alloc", "lane_clear", "lane_count", "lane_pool_set",
                       "lane_pool_free", "step_clear_locks", "pattern_clear_locks", "step_set_notes",
                       "step_toggle_note", "kit_set", "kit_toggle", "kit_add", "pattern_woven", "weave_step",
@@ -151,7 +153,10 @@ COLD = {
                   # (2026-12-13: a drum's own length: a step's)
                   "drum_at", "grid_go", "lock_step",
                   "fire_fills", "weave_tick", "riser_plan", "pedal_set", "cond_plays",
-                  "cl_plan", "seq_keys_live", "arp_line", "note_to_deg"],
+                  "cl_plan", "seq_keys_live", "arp_line", "note_to_deg",
+                  # (once per MIDI clock tick / user action: never per-sample)
+                  "seq_ext_clock", "seq_ext_start", "seq_song_six", "seq_rec_knob",
+                  "seq_maestro_record", "seq_cue_scene", "seq_midi_notes_off", "seq_loop_change", "seq_punch_key"],
 }
 # Optional build-variant (e.g. FM1B_SD card-only) non-per-sample functions marked cold when present
 COLD_OPT = {
@@ -162,7 +167,7 @@ COLD_OPT = {
 # (PL, pfl, glide_to, v_sounding) inlined and loops fast while avoiding -O2 code bloat and XIP pressure.
 OPTSIZE = {
     "dsp/synth.c": ["voice_chunk"],
-    "dsp/efx.c": ["spu_tick_m"],
+    "dsp/efx.c": ["spu_tick_m", "dl_full", "efx_jet", "efx_phaser", "do_lofi", "big_run"],
 }
 NOINLINE_FM = re.compile(
     r'(call [^\n@(]*@"?fm_(?:exp2f|expf|cosf|sinf|sin_turns)\.(?:o2|cold)"?\([^\n]*\))(?: #(\d+))?'
