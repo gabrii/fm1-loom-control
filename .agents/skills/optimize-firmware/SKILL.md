@@ -1,0 +1,129 @@
+---
+name: optimize-firmware
+description: >-
+  Run Flash, SRAM, and CPU optimization campaigns on LOOM-8 firmware with bit-exact
+  DSP/WAV/slew/UI parity checks and optional real-FM-1 silicon A/B profiling. Use when
+  the user asks to optimize firmware size/memory/performance, run the QA optimization
+  loop, or coordinate an optimization swarm.
+---
+
+# Optimize LOOM-8 Firmware
+
+This skill defines the end-to-end loop for shrinking Flash/SRAM or improving CPU headroom on LOOM-8 while guaranteeing bit-exact audio/DSP output, pixel-exact UI parity (or reviewed visual waivers), and zero hardware regressions.
+
+## Environment Defaults
+
+Set these when running builds or verification tools on macOS:
+
+```sh
+export PYTHON=/Users/gab/.pyenv/versions/3.11.5/bin/python
+export AC79_SDK=/Users/gab/side/fm1-loom-controller/base/.toolchain/ac79-sdk
+export UPKR="$HOME/.cargo/bin/upkr"
+# Python env with mido + python-rtmidi + numpy + Pillow for real-FM-1 USB tests:
+export HW_PY=/Users/gab/g22/base/.venv/bin/python
+```
+
+> **Architecture rule:** The verification harness (`tools/perf/verify_opt.py` and `tools/perf/verify_hw.py`) lives on the `loom-control` branch, while upstreamable optimizations live in a **clean git worktree** branched directly off `upstream/main`. Always drive the harness against that clean worktree with `--repo <worktree>` so upstream PRs never carry fork files.
+
+## Core Optimization Loop
+
+### 1. Create a Clean Worktree from `upstream/main`
+
+```sh
+git fetch upstream --tags
+git worktree add -b opt-<topic> /Users/gab/side/fm1-opt-<topic> upstream/main
+cd /Users/gab/side/fm1-opt-<topic>
+git submodule update --init --recursive --reference /Users/gab/side/fm1-loom-controller/base
+```
+
+### 2. Capture the Stock Baseline FIRST (Before Any Edits)
+
+Always record a fresh baseline on the untouched stock worktree so every delta is measured against the exact same base commit and toolchain:
+
+```sh
+cd /Users/gab/side/fm1-loom-controller
+
+# Host + Firmware baseline (Standard & SD Card flash/SRAM/stacks, 1,603 dsp_hash cases,
+# 19 workflow_bench + ASAN/UBSAN, 20 stereo WAV SHA-256s, 176 slew_test controls,
+# 168 UI screenshots, screen-reader speech, and full tests/run_tests.sh):
+"$PYTHON" tools/perf/verify_opt.py save /tmp/opt_base.json --repo /Users/gab/side/fm1-opt-<topic>
+```
+
+If an FM-1 is attached over USB and you plan to validate on real silicon, also capture the stock hardware baseline on a DEV build (`LOOM_DIAG=1`):
+
+```sh
+(cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
+"$HW_PY" tools/perf/verify_hw.py pack --repo /Users/gab/side/fm1-opt-<topic> --out /tmp/hw_packs
+"$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom.fwsc \
+  --packs /tmp/hw_packs --no-backup
+```
+
+*(Pass `--no-restore` on follow-up runs when slots already hold the factory packs to avoid physical `SEL` restore confirmations on the FM-1.)*
+
+### 3. Implement Optimizations (1 Commit per Optimization)
+
+- Profile where Flash/SRAM actually lives before editing:
+  - `~/.pi32v2-llvm/current/bin/llvm-nm -S --size-sort app/build/loom.elf`
+  - Inspect `tools/size_fns.py` (`SIZE_FILES`, `COLD`, `RAM_SETS`) and `app/build/unity.pass.ll`.
+- Keep **one logical optimization per commit** so upstream maintainers can inspect, accept, or drop each change independently.
+- Never put hot per-sample DSP or ISR-reachable functions into `minsize` / machine outlining without real-silicon A/B profiling; host instruction counts can mask XIP flash cache stalls on the AC79 chip.
+
+### 4. Virtual Gate First (`verify_opt.py compare`)
+
+Iterate virtually until every host check passes — never burn FM-1 flash cycles on broken or unverified changes:
+
+```sh
+cd /Users/gab/side/fm1-loom-controller
+"$PYTHON" tools/perf/verify_opt.py compare /tmp/opt_base.json \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --diff-dir /tmp/opt_diffs
+```
+
+- **Zero tolerance** on `dsp_hash`, 20 stereo WAV SHA-256s, 176 `slew_test.sh` dB controls, preset/kit data tables, and `tests/run_tests.sh`.
+- **UI pixel diffs:** When a UI refactor intentionally fixes minor pixel inconsistencies, inspect the generated 3-panel composite PNGs (`Before | After | 8x Diff`) in `/tmp/opt_diffs`. Only accept verified harmless diffs by pinning both `before_sha256` and `after_sha256` in a `--waivers <waivers.json>` file.
+- **Note on macOS `drumline_test`:** `verify_opt.py` automatically wraps `drumline_test.c` for Apple Silicon instruction-threshold noise while still running all audio assertions.
+
+### 5. Real-Silicon A/B Gate (Batched)
+
+Bundle multiple virtually-verified commits before flashing the FM-1 to minimize flash wear:
+
+```sh
+# A. Cycle-accurate 24 MHz DEV A/B comparison (CPU load, worst block, USB audio glitches, stacks):
+(cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
+"$HW_PY" tools/perf/verify_hw.py compare /tmp/hw_base.json \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom.fwsc \
+  --packs /tmp/hw_packs --no-backup --no-restore
+
+# B. Unmodified Release QA (BLE stack active, LOOM_DIAG=0, real OTA flash + stress + UI walk):
+(cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --release <ver>)
+"$HW_PY" tools/perf/verify_hw.py release-qa \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-<ver>.fwsc
+```
+
+Reject or refine any commit that increases real-silicon CPU load or drops stack headroom beyond tolerance.
+
+### 6. Prepare & Open Upstream PR
+
+- Rebase onto latest `upstream/main` if it moved, and re-run `verify_opt.py compare` against a fresh baseline.
+- Summarize Flash and SRAM savings by **percentage** (alongside bytes) for both Standard and SD Card builds.
+- **GitHub formatting gotcha:** Never label commits `#1`, `#2`, etc. in PR titles/bodies — GitHub auto-links `#N` to unrelated upstream issues.
+
+## Swarm Coordination (`/swarm`)
+
+For multi-issue optimization campaigns, split work cleanly into **3 sequential roles** sharing the clean worktree (`workspace: "inherit"` — do not let two workers edit files concurrently):
+
+| Role | Model | Owns | Does NOT Do |
+| --- | --- | --- | --- |
+| **Coordinator** (you) | `inherit` | Campaign plan, batching, reviewing diffs & visual waivers, git rebases/PRs, go/no-go gates | Heavy C implementation or running long test batteries directly |
+| **Optimizer** (`optimizer`) | `inherit` (strong reasoning model) | Profiling `.elf`/IR, implementing 1 optimization per commit in the worktree, quick targeted compile checks | Full `verify_opt.py` / `verify_hw.py` test sweeps |
+| **QA Engineer** (`qa-engineer`) | `flash` (fast/light model) | Running `verify_opt.py save/compare`, `verify_hw.py`, `tests/run_tests.sh`, inspecting diff PNGs, reporting compact pass/fail & byte/CPU delta tables | Editing firmware source code |
+
+**Cadence per batch:**
+1. **QA Engineer** captures stock baseline (Step 2).
+2. **Optimizer** implements the batch (1 commit per optimization) and posts commit hashes + summary on the board.
+3. **QA Engineer** runs `verify_opt.py compare` (and `verify_hw.py` once virtual checks are green) and reports exact metrics.
+4. **Coordinator** reviews results, approves or requests a fix/revert from **Optimizer**, then advances to the next batch.
