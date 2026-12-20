@@ -608,7 +608,7 @@ The sounds are in the same places in every factory kit, so a pattern still makes
 
 ### Shape a sound
 
-Press **EDIT**, then press the sound's black key. The knobs change that sound. The white keys are its steps, so you can shape a sound and write its part on the same page. To play the kit with the white keys instead, hold **EDIT**.
+Press **EDIT**, then press the sound's black key. The knobs change that sound. The white keys are its steps, so you can shape a sound and write its part on the same page. To play the kit with the white keys instead, hold **EDIT**. To pick a sound without playing it, hold **SEQ** and press its black key.
 
 | Button | Page | What it's for |
 | --- | --- | --- |
@@ -624,7 +624,9 @@ On **EDIT**'s **SEL** list, PLAY MODE decides what happens when you let go or pl
 
 ### Change a kit
 
-Press **EDIT**, press **SEL** and turn **ALGORITHM** on the KIT row. If a pattern is playing, you hear each kit as you go. Press **SEL** to keep one, or **HOME** to go back to yours.
+Press **EDIT** and turn **PRESETS** to go through the kits, the factory ones first and then your own. The message tells you which one it is, such as "KIT 2/11 Nylon".
+
+You can also press **SEL** and turn **ALGORITHM** on the KIT row. If a pattern is playing, you hear each kit as you go. Press **SEL** to keep one, or **HOME** to go back to yours.
 
 | Kit | What it's like |
 | --- | --- |
@@ -1069,7 +1071,7 @@ Press **HOME** for Arrange. Each row is a track with its pattern, and the white 
 - Hold a key for a second to clear its scene.
 - Press **OCT+** for scenes 17 to 32.
 
-Press black keys 1 to 8 to mute tracks in this scene. Keys 9, 10 and 11 mute the conductor, the throws and the MOD track. To mute one sound of a kit, hold the kit's black key and press white keys 1 to 11. Mutes here belong to the scene and stop the notes. The mixer has [mutes of its own](#mutes-and-solo), which stay put when the scene changes.
+Press black keys 1 to 8 to mute tracks in this scene. Keys 9, 10 and 11 mute the conductor, the throws and the MOD track. To mute one sound of a kit, hold the kit's black key and press white keys 1 to 11. While you hold it, each white key blinks off as its sound plays. Mutes here belong to the scene and stop the notes. The mixer has [mutes of its own](#mutes-and-solo), which stay put when the scene changes.
 
 **KNOB 4** sets the pattern of the track you've chosen. Below 1 it shows "-", and the track doesn't play in this scene.
 
@@ -1163,7 +1165,7 @@ Turn **ALGORITHM** to choose a track. The knobs set its sends to FX I and FX II,
 - Press a black key to mute a track's sound. Its echoes ring out.
 - Hold **HOME** and press a black key to hear only that track. Keep holding to add more. Press any track's key by itself to end the solo.
 - Hold **SEL** and press a black key to hear only the track's reverb and echoes.
-- Hold a kit's black key and press white keys 1 to 11 to mute its sounds.
+- Hold a kit's black key and press white keys 1 to 11 to mute its sounds. Each key blinks off as its sound plays.
 
 These mutes belong to the project, so they stay as they are when the scene changes.
 

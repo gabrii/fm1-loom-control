@@ -4414,6 +4414,7 @@ static void knob(int k, int32_t e)               /* a knob turned by hand: what 
     knob_do(k, e);
     cc_hand = was;
 }
+static void kit_step(int trk, int d);
 static void presets(int32_t e)
 {
     int trk = sel_trk(), d = e > 0 ? 1 : -1;
@@ -4490,11 +4491,10 @@ static void presets(int32_t e)
     default:
         if (is_fx(trk))
             slot_effect(fx_pg(trk), 0, d);
-        else if (is_drum(trk) && (ui.page == P_ENGINE || ui.page == P_PLAY || ui.page == P_PLAY2 || ui.page == P_ENV ||
-                                  ui.page == P_SENDS)) {
-            ui.dsound = (uint8_t)((ui.dsound + d + DL_NSOUND) % DL_NSOUND);
-            say("KEY", DL_SOUND_NAME[ui.dsound]);
-        } else if (!is_aux(trk) && ui.page >= P_ENGINE && ui.page <= P_PLAYERS3)
+        else if (is_drum(trk) && ui.page >= P_ENGINE && ui.page <= P_PLAYERS3)
+            kit_step(trk, d);                    /* (a kit: the next kit, as the other engines' presets, #102; the
+                                                  * black keys pick its sound) */
+        else if (!is_aux(trk) && ui.page >= P_ENGINE && ui.page <= P_PLAYERS3)
             preset_step(trk, d);
         break;
     }
@@ -5558,7 +5558,7 @@ static uint8_t kit_stored(int trk)                  /* the stored kit the track'
 static void kit_apply(int trk, const uint8_t *img, int dev)
 {
     uint8_t *par = proj.trk[trk].par;
-    if (!kit_quiet) {
+    if (!(kit_quiet & 1u)) {
         undo.t = plat_ms() - UNDO_RUN_MS;         /* (a step of its own, not run on from a knob turned just before:
                                                    * custom is this step's kit) */
         undo_sound(trk);
@@ -5577,19 +5577,19 @@ static void kit_apply(int trk, const uint8_t *img, int dev)
     engine_set_all(trk);
     mark_dirty();
 }
-static __attribute__((noinline)) int act_kit_trk(int trk, int k)
+static __attribute__((noinline)) void act_kit_trk(int trk, int k)
 {
     uint8_t img[KIT_LEN];
     char t[24];
     int dev = 0;
     if (!is_drum(trk))
-        return 1;
+        return;
     if (k < NFKITS)
         kit_factory(k, img);
     else if ((dev = kit_load(k - NFKITS, img)) < 0) {
         kit_label(k, t);
         say_no_bs(S_NO_KIT, t);
-        return 2;
+        return;
     }
     kit_apply(trk, img, dev);
 #if LOOM_CARD
@@ -5598,11 +5598,65 @@ static __attribute__((noinline)) int act_kit_trk(int trk, int k)
         engine_set_all(trk);
     }
 #endif
-    kit_label(k, t);
-    say("KIT", t);
-    return 0;
+    if (!(kit_quiet & 2u)) {                   /* (2: PRESETS's kit_step says it, with its place) */
+        kit_label(k, t);
+        say("KIT", t);
+    }
 }
-static void act_kit(int k) { (void)act_kit_trk(sel_trk(), k); }
+static void act_kit(int k) { act_kit_trk(sel_trk(), k); }
+/* PRESETS on a kit's sound pages (#102): the next kit there is (the factory kits, then the user's saved ones), loaded
+ * at once as a preset is; a run of turns is one undo step. Where it is: the kit picked last if the track still has
+ * its name, else the first of that name, else the kit its sounds are; edited (custom): from the first */
+static uint32_t kit_step_t;
+static void kit_kname(int k, char *t)
+{
+    if (k < NFKITS)
+        s_cat(t, kit_name(k));
+    else {
+        int i = 0;
+        for (; i < NAME_LEN - 1 && user_kit_name[k - NFKITS][i]; i++)
+            t[i] = user_kit_name[k - NFKITS][i];
+        t[i] = 0;
+    }
+}
+static void kit_step(int trk, int d)
+{
+    char t[24], a[16];
+    int at = -1, n = 0, to, k, all;
+    if (ui.pick_kit < NKITS) {
+        kit_kname(ui.pick_kit, t);
+        if (name_is(t, proj.trk[trk].name))
+            at = ui.pick_kit;
+    }
+    for (k = 0; k < NKITS && at < 0; k++)
+        if (k < NFKITS || user_kit_name[k - NFKITS][0]) {
+            kit_kname(k, t);
+            if (name_is(t, proj.trk[trk].name))
+                at = k;
+        }
+    if (at < 0 && (k = kit_stored(trk)) < NKITS) /* (no name of one: the kit its sounds are) */
+        at = k;
+    for (k = 0; k < NKITS; k++)                  /* (the kits there are; at: its place among them) */
+        if (k < NFKITS || user_kit_name[k - NFKITS][0]) {
+            if (k == at)
+                at = -2 - n;
+            n++;
+        }
+    all = n;
+    to = at <= -2 ? ((-2 - at + d) % all + all) % all : (d > 0 ? 0 : all - 1);
+    for (k = 0, n = 0; k < NKITS; k++)
+        if ((k < NFKITS || user_kit_name[k - NFKITS][0]) && n++ == to)
+            break;
+    kit_quiet = (uint8_t)(2u | (plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND &&
+                                undo.trk == trk));
+    act_kit_trk(trk, k);
+    kit_quiet = 0;
+    kit_step_t = plat_ms();
+    ui.pick_kit = (uint8_t)k;
+    kit_label(k, t);
+    s_num(s_num(a, "KIT ", (uint32_t)to + 1u), "/", (uint32_t)all);
+    say(a, t);
+}
 static void kit_custom(void)                      /* custom back (the visit's undo step: the kit as it was), the step kept */
 {
     const int t = kaud.trk;
@@ -6621,12 +6675,23 @@ static int part_dark(int t, int off)
     return is_drum(t) && (off & all) && (off & all) != all && plat_ms() % 600u >= 400u;
 }
 #define BLACK_MASK 0x0252A52Au                   /* bits of BLACK_K[0..10] */
+/* a kit's black key held on Arrange, Mix or with GLO: its sounds on white keys 1-11, lit unless off (muted), dark for
+ * a moment as each plays (#88: on the white keys a glow and a flash look alike) */
+static uint32_t kit_held_keys(uint32_t off)
+{
+    uint32_t m = 0;
+    for (int i = 0; i < NDRUM; i++)
+        if (!(off >> i & 1u) && !(playing() && pad_hit(i)))
+            m |= 1u << WHITE_K[i];
+    return m;
+}
 static void leds(void)
 {
     uint32_t b = 0, k = 0, dim = 0, mid = 0, i;
     int trk = sel_trk(), rec = recording(), mixk = ui.page == P_MIX;
     const int kh = ui.page == P_ARRANGE ? kit_mute_hold() : -1;
-    const int mkh = mixk ? mix_kit_hold() : -1;
+    const int mkh = mixk ? mix_kit_hold() : -1, gkh = mix_kit_hold();   /* (gkh: Mix's, or GLO held elsewhere) */
+    eng_hit_trk = (int8_t)(kh >= 0 ? ui.knote[kh] & 0x7F : gkh >= 0 ? ui.knote[gkh] & 0x7F : proj.trk_sel);
     drum_fade();
     if (playing())
         b |= 1u << B_PLAY;
@@ -6684,11 +6749,9 @@ static void leds(void)
                 else
                     dim |= 1u << WHITE_K[i];
             k |= ui.keys;
-        } else if (kh >= 0) {                    /* a kit's black key held on Arrange: its sounds playing */
-            int ks = kit_slot(ui.knote[kh] & 0x7F);
-            for (i = 0; i < NDRUM; i++)
-                if (ks < 0 || !(seq.kmute[ks] >> i & 1u))
-                    k |= 1u << WHITE_K[i];
+        } else if (kh >= 0) {                    /* a kit's black key held on Arrange: its sounds in the scene */
+            const int ks = kit_slot(ui.knote[kh] & 0x7F);
+            k |= kit_held_keys(ks < 0 ? 0u : seq.kmute[ks]);
             k |= 1u << kh;
         } else if (ui.page == P_ARRANGE) {       /* the page of scenes on the white keys (scene_pg) */
             int f = ui.scene_pg * 16;
@@ -6711,11 +6774,7 @@ static void leds(void)
                         mid |= 1u << BLACK_K[i];
                 }
         } else if (mkh >= 0) {                   /* a kit's black key held on Mix: its keys heard */
-            const int t = ui.knote[mkh] & 0x7F;
-            for (i = 0; i < NDRUM; i++)
-                if (!(mix_keys(t) >> i & 1))
-                    k |= 1u << WHITE_K[i];
-            k |= 1u << mkh;
+            k |= kit_held_keys(mix_keys(ui.knote[mkh] & 0x7F)) | 1u << mkh;
         } else {
             uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
             k |= held_k;
@@ -6779,12 +6838,10 @@ static void leds(void)
             mid &= ~BLACK_MASK;
             dim &= ~BLACK_MASK;
             mixk = 1;
-            if (mix_kit_hold() >= 0) {           /* a kit's held: its keys heard */
+            if (gkh >= 0) {                      /* a kit's held: its keys heard */
                 for (i = 0; i < 16; i++)
                     k &= ~(1u << WHITE_K[i]), mid &= ~(1u << WHITE_K[i]), dim &= ~(1u << WHITE_K[i]);
-                for (i = 0; i < NDRUM; i++)
-                    if (!(mix_keys(ui.knote[mix_kit_hold()] & 0x7F) >> i & 1))
-                        k |= 1u << WHITE_K[i];
+                k |= kit_held_keys(mix_keys(ui.knote[gkh] & 0x7F));
             }
         }
         if (mixk && mkh < 0) {                   /* Mix's black keys: T1-T8 (and FX I/II on Mix) */
