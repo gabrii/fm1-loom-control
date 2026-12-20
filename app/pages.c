@@ -1790,6 +1790,8 @@ typedef struct {
                                                       * to the right, off a mark at the centre) */
     uint8_t file;                                    /* its value a file's name (a sample, an instrument): never split at a
                                                       * hyphen ("Zero-" / "G_Deep" ran into "sample"), at a space as before */
+    uint8_t lst;                                     /* its value a choice from a list, not an amount: where it is in the list
+                                                      * (knob_bar: a pill sliding inside a 1.5 px feathered outlined track) */
 } knob_t;
 /* 4-arg knob setter (fits r0..r3, zero stack spill on pi32v2); kv0 for bar-less knobs. */
 static __attribute__((noinline)) void kv_bar(knob_t *k, const char *name, const char *val, uint32_t nm)
@@ -1900,6 +1902,7 @@ static __attribute__((noinline)) void kname_raw(knob_t *k, const char *name, con
 {
     const int v = (int16_t)(vn & 0xFFFFu), n = (int)(vn >> 16), c = clampi(v, 0, n - 1);
     kv_bar(k, name, names[c], (uint32_t)(uint16_t)c | ((uint32_t)(uint16_t)(n > 1 ? n - 1 : 0) << 16));
+    k->lst = 1;
 }
 static inline void kname(knob_t *k, const char *name, const char *const *names, int v, int n)
 {
@@ -1926,6 +1929,13 @@ static void ktp_val(knob_t *k, int trk, int p, int v)
 #endif
     kpar_val(k, proj.trk[trk].par, p, v);
 }
+static int tp_is_list(int p, const tp_info_t *in)
+{
+    return in->kind == PK_NAMES || in->kind == PK_SWITCH || in->kind == PK_SAMPLE || in->kind == PK_INST ||
+           p == TP_CHAN || s_eq(in->name, "target") || s_eq(in->name, "control") ||
+           (in->hi == NMIDI_CC - 1 && in->kind == PK_NUM);   /* (numbers that pick: a channel, a target, a way to
+                                                              * play, the MIDI engine's CCs) */
+}
 static void kpar_val(knob_t *k, const uint8_t *par, int p, int v)
 {
     const tp_info_t *in;
@@ -1942,6 +1952,7 @@ static void kpar_val(knob_t *k, const uint8_t *par, int p, int v)
     }
     kv(k, short_name(in->name), val, v - in->lo, in->hi - in->lo);
     k->file = in->kind == PK_SAMPLE || in->kind == PK_INST;
+    k->lst = (uint8_t)tp_is_list(p, in);
 }
 static void ktp(knob_t *k, int trk, int p)
 {
@@ -2429,6 +2440,7 @@ static void step_knobs(knob_t *k)
         hit_view(sel_trk(), step_shown(ui.held_first), &h);   /* (a kit: the sound shown's) */
         cond_text(h.cond, t);
         kv(&k[2], "CHANCE", t, h.cond, COND_END - 1);
+        k[2].lst = 1;
     }
     if (is_drum(sel_trk())) {                         /* the sound shown's pitch (its own, or the step's): semitones */
         int sh = step_shown(ui.held_first), own = kit_has(st, ui.dsound % NDRUM + 1) ?
@@ -2461,19 +2473,22 @@ static void comp_knobs(knob_t *k)
     for (int i = 0; i < 2; i++) {
         const uint8_t c = (uint8_t)SC_OF(i ? h.comp2 : h.comp), v = i ? h.cval2 : h.cval, tc = (uint8_t)TC_OF(i ? h.comp2 : h.comp);
         kv(&k[i * 2], i ? "TRICK 2" : "TRICK 1", c ? bpe_str(COMP_NAME_OFF[c % NSC], t) : "-", c, NSC - 1);
+        k[i * 2].lst = 1;
         if (ui.trickpg == 2) {                       /* its chance (#75): as a step's */
             static char ct[2][16];
             const int cv = tc ? pats.tcond[tc - 1] : 0;
             ct[i][0] = 0;
             cond_text(cv, ct[i]);
-            if (c)
+            if (c) {
                 kv(&k[i * 2 + 1], "CHANCE", ct[i], cv, COND_END - 1);
-            else
+                k[i * 2 + 1].lst = 1;
+            } else
                 kv0(&k[i * 2 + 1], "CHANCE", "-");
         } else if (c) {
             const int vn = sc_is_skip(c) ? (int)SK_MODE(v) * 10 + (int)SK_N(v) : v;
             const int vm = sc_is_skip(c) ? 29 : c == SC_JUMP ? JUMP_LAST : 9;
             kv(&k[i * 2 + 1], "VALUE", comp_val_text(c, v, t), vn, vm);
+            k[i * 2 + 1].lst = 1;                    /* (a named value of the trick's: a choice) */
         } else
             kv0(&k[i * 2 + 1], "VALUE", "-");
     }
@@ -2555,6 +2570,7 @@ static void slot_knobs(knob_t *k, int pg)
         if (h)
             bpe_cat(e, S_CAPPED);
         kv(&k[0], k[0].name, t, d, FX_DL_N - 1);
+        k[0].lst = 1;                                /* (the delay's divisions) */
         if (par[sl[SL_K2]] >= 127)                   /* repeats at the top: held (fx_delay_fb 1) */
             kv(&k[1], k[1].name, "hold", 127, 127);
     }
@@ -2595,6 +2611,7 @@ static void mod_knobs(knob_t *k)
         pn[0] = 0;
         s_num(pn, "P", (uint32_t)pt + 1u);
         kv(&k[0], "PATTERN", sm ? pn : "-", sm, NPATT);
+        k[0].lst = 1;
     }
     if (!sm)                                         /* (none: KNOB 1 alone) */
         return;
@@ -2678,6 +2695,12 @@ static int drum_held(void)                           /* a kit's black key held o
             return 1;
     return 0;
 }
+/* Does HOME + KNOB 2 currently fine-adjust PAT LEN? Used for the panel hints. */
+static int pat_len_hint(void)
+{
+    return !ui.held && !rec_settings() && !ui.lockpg && !ui.trickpg &&
+           (ui.page == P_MOD ? !mod_none() : ui.page == P_STEPS && is_seqt(sel_trk()) && !pat_none(sel_trk()) && !drum_held());
+}
 static void knob_drum_len(knob_t *k)                 /* a number, or past the highest PAT: the pattern's, whatever it is */
 {
     const int n = drum_len(pats.lane, sel_trk(), cur_pat(sel_trk()), ui.dsound % NDRUM), top = tp_len(tpat(sel_trk())) + 1;
@@ -2717,6 +2740,7 @@ static __attribute__((noinline)) void kpat_cued(knob_t *k, const char *nm, const
         kv(k, nm, "-", 0, NPATT);
     else
         kn(k, nm, cur_pat(trk) + 1, NPATT);
+    k->lst = 1;                                      /* (a pattern picked, not an amount) */
 }
 static void page_knobs(knob_t *k)
 {
@@ -2767,6 +2791,7 @@ static void page_knobs(knob_t *k)
             mpn[0] = 0;
             s_num(mpn, "P", (uint32_t)m);
             kv(&k[3], "MOD PAT", m ? mpn : "-", m, NPATT);
+            k[3].lst = 1;
         } else if (is_seqt(trk)) {
             static char pn[12];                      /* the track's pattern in this scene ("T2 PAT"; cued: "1>2";
                                                       * THROW's name too long for a knob: "PATTERN") */
@@ -2785,20 +2810,24 @@ static void page_knobs(knob_t *k)
         const song_t *sg = &pats.song;
         int cur = ui.name_slot < sg->len ? ui.name_slot : sg->len;
         kn(&k[0], "SLOT", cur + 1, NSONG);
+        k[0].lst = 1;
         if (cur < sg->len) {
             kn(&k[1], "SCENE", sg->slot[cur].scene + 1, NSCENE);
+            k[1].lst = 1;
             kn(&k[2], "BARS", sg->slot[cur].rep, SONG_BARS);
         } else {
             kv0(&k[1], "SCENE", "-");
             kv0(&k[2], "BARS", "-");
         }
         kv(&k[3], "AT END", sg->loop ? "loop" : "stop", sg->loop != 0, 1);
+        k[3].lst = 1;
         break;
     }
     case P_STEPS:
         if (trk == AUX_WEAVE) {                      /* its pattern (the scene's) and length; a step held: the step's */
             const wvpat_t *wp = &pats.weave[pats.scene[cur_scene()].weave % NPATT];
             kn(&k[0], "PATTERN", pats.scene[cur_scene()].weave % NPATT + 1, NPATT);
+            k[0].lst = 1;
             if (ui.wv_step < WV_NSTEP)
                 kn(&k[1], "STEP LEN", wp->st[ui.wv_step].len ? wp->st[ui.wv_step].len : 1, WV_NSTEP);
             else
@@ -2878,8 +2907,10 @@ static void page_knobs(knob_t *k)
         int f = wv_from(trk);
         static char wt[8];
         kv(&k[0], "FROM", f ? TRACK_NAME[f - 1] : "off", f, NSEQT);
+        k[0].lst = 1;
         s_num(wt, "P", (uint32_t)wv_pat(trk) + 1u);
         kv(&k[1], "PATTERN", f ? wt : "-", wv_pat(trk), NPATT - 1);
+        k[1].lst = 1;
         kname(&k[2], "KEEP", WEAVE_NAME, wv_rule(trk), NWV);
         if (f) {
             static const char *const PLAYS[2] = {"always", "on WEAVE"};
@@ -2938,19 +2969,25 @@ static void page_knobs(knob_t *k)
         kname(&k[1], "CLOCK", CLOCK_NAME, CLOCK_POS[proj.clock % SEQ_NCLK], SEQ_NCLK);
         kname(&k[2], "NOTES OUT", ONOFF, proj.send_notes != 0, 2);
         kv(&k[3], "THEME", THEME_OF_PROJ()->name, theme_ix(), (int)NTHEMES - 1);
+        k[3].lst = 1;
         break;
     case P_VOICES:
         break;
     case P_STATUS:
         kv(&k[0], "CORES", proj.one_core ? "one" : "two", proj.one_core != 0, 1);
+        k[0].lst = 1;
         break;
     default:                                         /* the sound pages: every knob through tp_info_par */
         if (!is_aux(trk))
             ktp_page(k, trk, p);
-        if (p == P_PLAY2 && grp_knob(trk))           /* KNOB 1: the track's group (trk_drums) */
+        if (p == P_PLAY2 && grp_knob(trk)) {         /* KNOB 1: the track's group (trk_drums) */
             kv(&k[0], "GROUP", trk_drums(trk) ? "drums" : "melodic", trk_drums(trk), 1);
-        if (p == P_PLAYERS3 && pl_type(trk) == PL_ARP)   /* KNOB 2: the arp's keys (arp_chords) */
+            k[0].lst = 1;
+        }
+        if (p == P_PLAYERS3 && pl_type(trk) == PL_ARP) {   /* KNOB 2: the arp's keys (arp_chords) */
             kv(&k[1], "KEYS", arp_chords(trk) ? "chords" : "notes", arp_chords(trk), 1);
+            k[1].lst = 1;
+        }
         if (p == P_PLAYERS && pl_type(trk) == PL_STRUM && proj.trk[trk].par[TP_P3] == CH_HELD) {   /* KNOB 4, chord, on held:
                                                       * the held chord's name ("m9"), or how many notes it has */
             const player_t *pl = &seq.player[trk];
@@ -2986,23 +3023,35 @@ static int knobs_shown(void)
 #define KL_LW 55                                     /* large type: a knob's label (with 2 px to spare), its value */
 #define KL_VW 50                                     /* (no separators: the knobs 58 px apart, the gaps between them) */
 /* a knob's bar (centred at cx, half-width hw, at y), plus live lock/motion dot and MOD VIEW tick */
+#define KNOB_LIST_N 5                                /* <= 5 options: proportional pill (shared radius overlap); > 5: 2:1 pill */
+#define KNOB_PILL_W 12                               /* minimum pill width (2:1 on the 6 px bar) */
 static __attribute__((noinline)) void knob_bar(const knob_t *k, int32_t cx, int32_t hw, int32_t y, int hot)
 {
     if (k->max <= 0)
         return;
     const int32_t x = cx - hw, w = 2 * hw, bw = w * clampi(k->num, 0, k->max) / k->max;
     const uint32_t c = hot ? CK_SEL : CK_NOW;
-    ui_r(x, y, w, HRC(6, 3, CK_LINE));
-    if (k->ctr) {                                    /* (the centre: half the knob's travel) */
-        const int32_t at = x + bw;
-        if (at < cx - 3)
-            ui_r(at, y, cx - at, HRC(6, 3, c));
-        else if (at > cx + 3)
-            ui_r(cx, y, at - cx, HRC(6, 3, c));
-        else
-            ui_r(cx - 3, y, 6, HRC(6, 3, c));
-    } else if (bw > 0)
-        ui_r(x, y, bw < 6 ? 6 : bw, HRC(6, 3, c));
+    if (k->lst) {                                    /* a list's knob: switch-style pill in a 1.5 px feathered outlined track */
+        const int n = k->max + 1, at = clampi(k->num, 0, k->max);
+        const int32_t pw = n > KNOB_LIST_N ? KNOB_PILL_W : (w - 6) / n + 6;
+        const int32_t px = x + (w - pw) * at / k->max;
+        ui_r(x, y, w, HRC(6, 3, CK_LINE));
+        cv_round(x + 1, y + 1, w - 2, 4, 2, col_mix(K_LINE, K_PANEL, 8u));
+        ui_r(x + 2, y + 2, w - 4, HRC(2, 1, CK_PANEL));
+        ui_r(px, y, pw, HRC(6, 3, c));
+    } else {                                         /* an amount: the bar, filled to it */
+        ui_r(x, y, w, HRC(6, 3, CK_LINE));
+        if (k->ctr) {                                /* (the centre: half the knob's travel) */
+            const int32_t at = x + bw;
+            if (at < cx - 3)
+                ui_r(at, y, cx - at, HRC(6, 3, c));
+            else if (at > cx + 3)
+                ui_r(cx, y, at - cx, HRC(6, 3, c));
+            else
+                ui_r(cx - 3, y, 6, HRC(6, 3, c));
+        } else if (bw > 0)
+            ui_r(x, y, bw < 6 ? 6 : bw, HRC(6, 3, c));
+    }
     if (k->live >= 0) {                              /* a lock or a motion holds it now: where, a dot on the bar */
         int32_t lx = x + (w - 6) * k->live / k->max;
         ui_r(lx - 1, y - 2, 8, HRC(10, 4, CK_BG));
@@ -3071,7 +3120,7 @@ static void knob_large(int32_t cx, const knob_t *k, int hot, uint32_t vc)
         ui_tf(cx, 26, v, FWCAP_C(FT_LS, KL_VW, vc, 34));
         loom_track = 0;
     }
-    knob_bar(k, cx, 24, 62, hot);
+    knob_bar(k, cx, 24, 61, hot);        /* (1 px up from the hints: 62 sat on them; 60 met a two-line value's second line, 2026-12-20) */
 }
 static void knobs_paint(const knob_t *k, int now_touch)   /* the knob band (draw_knobs), one strip of it */
 {
@@ -3118,7 +3167,7 @@ static void knobs_paint(const knob_t *k, int now_touch)   /* the knob band (draw
 #else
             ui_tf(cx - 24, 12, k[i].val, FWCAP(FT_XS, 48, vc, 28));
 #endif
-        knob_bar(&k[i], cx, 22, 41, hot);
+        knob_bar(&k[i], cx, 22, 39, hot);   /* (2 px up from the hints: 41 sat on them, 2026-12-20) */
     }
 }
 static __attribute__((noinline)) void draw_knobs(void)
@@ -3163,6 +3212,14 @@ static void track_crumb(char *t)
     }
     s_num(e, ">S", (uint32_t)cur_scene() + 1u);
 }
+/* a track's name and, an instrument's, its engine ("T4 lace"): the start of a page's tag */
+static char *trk_eng(char *t, int trk)
+{
+    char *e = s_cat(t, TRACK_NAME[trk]);
+    if (trk >= 0 && trk < NTRK)
+        e = s_cat2(e, " ", EG_NAME[proj.trk[trk].par[TP_ENGINE] % NENGINE]);
+    return e;
+}
 static void page_tag(char *t)
 {
     char *e;
@@ -3182,8 +3239,14 @@ static void page_tag(char *t)
         return;
     }
     switch (ui.page) {
-    case P_ARRANGE:
-        e = s_num(t, "S", (uint32_t)cur_scene() + 1u);
+    case P_ARRANGE:                                  /* the track ALGORITHM picked, as Mix's (#108: which engine it is,
+                                                  * the lanes left as they are); the MOD track picked: the scene */
+        if (mod_sel())
+            e = s_num(t, "S", (uint32_t)cur_scene() + 1u);
+        else {
+            track_crumb(t);
+            e = t + s_len(t);
+        }
         if (seq.cue != 0xFFu && seq.cue != seq.scene)
             bpe_num(e, S_NEXT_S, (uint32_t)seq.cue + 1u);
         break;
@@ -3219,8 +3282,8 @@ static void page_tag(char *t)
             s_cat2(t + s_len(t), ">", ui.page == P_KITF ? "all sounds"
                                              : DL_SOUND_NAME[ui.dsound % DL_NSOUND]);
         break;
-    case P_SENDS:
-        e = s_cat2(t, TRACK_NAME[inst_trk()], ">sends");
+    case P_SENDS:                                    /* T4 lace>sends: the track and its engine, as elsewhere (#108) */
+        e = s_cat2(trk_eng(t, inst_trk()), ">", "sends");
         if (is_drum(inst_trk()))                     /* a kit's sends are its keys': the one shown */
             s_cat2(e, ">", DL_SOUND_NAME[ui.dsound % DL_NSOUND]);
         break;
@@ -3229,7 +3292,7 @@ static void page_tag(char *t)
         int st, q;
         const uint8_t *par = slot_vals(ui.page, mp, &st, &q);
         const int ef = par[TP_SLOT[q][SL_EF]] % NEF;
-        e = s_cat2(s_cat(t, st < 0 ? "master" : TRACK_NAME[st]), ">", EFX[ef].name);
+        e = s_cat2(st < 0 ? s_cat(t, "master") : trk_eng(t, st), ">", EFX[ef].name);   /* (T4 lace>drive, #108) */
         if (ef == EF_REVERB)
             s_cat2(e, ">", RV_NAME[par[TP_SLOT[q][SL_X1]] % NRV]);
         break;
@@ -3423,7 +3486,8 @@ static int page_footer_str(int trk)
     if (!ui.any_btn && ui.page == P_STEPS && !ui.held && !ui.chordmode)
         return (int)S_WHITE_STEPS_PLAY_PLAY_HOLD_A_BUTTON_FOR;
     if (home_held())
-        return ui.page == P_ARRANGE ? (int)S_REC_UNDO_PLAY_REDO_KNOB_1_FINE_TEMPO : (int)S_REC_UNDO_PLAY_REDO_KNOBS_RESET;
+        return pat_len_hint() ? (int)S_REC_UNDO_PLAY_REDO_KNOB_2_FINE_LEN
+               : ui.page == P_ARRANGE ? (int)S_REC_UNDO_PLAY_REDO_KNOB_1_FINE_TEMPO : (int)S_REC_UNDO_PLAY_REDO_KNOBS_RESET;
     if ((ui.btn >> B_EDIT & 1u) && PAGE_BTN[page_group(ui.page)].btn == B_EDIT && !is_aux(trk))
         return (int)S_KEYS_PLAY;
     {
@@ -3563,7 +3627,8 @@ static void enc_line(char *t)
     if (ui.ask || (lst.open && lst.n) || ui.card || ui.trickpg)   /* (a step's tricks: their knobs alone, page_footer) */
         return;
     if (home_held()) {
-        bpe_cat(t, ui.page == P_ARRANGE ? S_SELECT_TEMPO_PRESET_SCENE_KNOB_1_FINE_TE : S_SELECT_TEMPO_PRESET_SCENE_KNOBS_RESET);
+        bpe_cat(t, pat_len_hint() ? S_SELECT_TEMPO_PRESET_SCENE_KNOB_2_FINE_LEN
+                   : ui.page == P_ARRANGE ? S_SELECT_TEMPO_PRESET_SCENE_KNOB_1_FINE_TE : S_SELECT_TEMPO_PRESET_SCENE_KNOBS_RESET);
         return;
     }
     if ((ui.btn >> B_EDIT & 1u) && PAGE_BTN[g].btn == B_EDIT && !is_aux(trk)) {   /* EDIT held: ALGORITHM turns the

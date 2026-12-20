@@ -67,6 +67,8 @@ data class KnobCellUi(
     val liveNormalizedValue: Float?,
     val accentRgb: Rgb8,
     val isTouched: Boolean = false,
+    val isList: Boolean = false,
+    val optionCount: Int = 0,
 )
 
 data class HeaderPillUi(

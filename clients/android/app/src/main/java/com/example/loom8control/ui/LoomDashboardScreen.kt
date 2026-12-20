@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -857,38 +858,67 @@ private fun KnobValueBar(
         val barTop = (size.height - barH) / 2f
         val radius = CornerRadius(barH / 2f, barH / 2f)
 
-        drawRoundRect(
-            color = palette.panel2,
-            topLeft = Offset(0f, barTop),
-            size = Size(size.width, barH),
-            cornerRadius = radius,
-        )
-
-        if (knob.showBar && knob.available && knob.isLinked) {
-            val minCap = max(barH * 0.55f, 4.dp.toPx())
-            if (knob.isBipolar) {
-                val mid = size.width / 2f
-                val ofs = (knob.normalizedValue - 0.5f) * size.width
-                val fillW = max(minCap, abs(ofs))
-                val fillX = if (ofs >= 0f) {
-                    mid.coerceAtMost(size.width - fillW)
-                } else {
-                    (mid - fillW).coerceAtLeast(0f)
-                }
-                drawRoundRect(
-                    color = fillColor,
-                    topLeft = Offset(fillX, barTop),
-                    size = Size(fillW, barH),
-                    cornerRadius = radius,
-                )
+        if (knob.isList && knob.showBar && knob.available && knob.isLinked) {
+            // Switch-style outlined same-sized track (1.5:6 border proportion, transparent interior)
+            val strokeW = barH * 0.25f
+            val halfS = strokeW / 2f
+            val innerH = (barH - strokeW).coerceAtLeast(1f)
+            drawRoundRect(
+                color = palette.panel2,
+                topLeft = Offset(halfS, barTop + halfS),
+                size = Size((size.width - strokeW).coerceAtLeast(1f), innerH),
+                cornerRadius = CornerRadius(innerH / 2f, innerH / 2f),
+                style = Stroke(width = strokeW),
+            )
+            // Hard-coded threshold N=5: <=5 proportional pill (shared radius overlap); >5 fixed 2:1 pill
+            val n = knob.optionCount.coerceAtLeast(2)
+            val minPillW = (barH * 2f).coerceAtMost(size.width)
+            val pillW = if (n > 5) {
+                minPillW
             } else {
-                val fillW = max(minCap, knob.normalizedValue * size.width).coerceAtMost(size.width)
-                drawRoundRect(
-                    color = fillColor,
-                    topLeft = Offset(0f, barTop),
-                    size = Size(fillW, barH),
-                    cornerRadius = radius,
-                )
+                ((size.width - barH) / n + barH).coerceIn(minPillW, size.width)
+            }
+            val pillX = (knob.normalizedValue * (size.width - pillW)).coerceIn(0f, size.width - pillW)
+            drawRoundRect(
+                color = fillColor,
+                topLeft = Offset(pillX, barTop),
+                size = Size(pillW, barH),
+                cornerRadius = radius,
+            )
+        } else {
+            drawRoundRect(
+                color = palette.panel2,
+                topLeft = Offset(0f, barTop),
+                size = Size(size.width, barH),
+                cornerRadius = radius,
+            )
+
+            if (knob.showBar && knob.available && knob.isLinked) {
+                val minCap = max(barH * 0.55f, 4.dp.toPx())
+                if (knob.isBipolar) {
+                    val mid = size.width / 2f
+                    val ofs = (knob.normalizedValue - 0.5f) * size.width
+                    val fillW = max(minCap, abs(ofs))
+                    val fillX = if (ofs >= 0f) {
+                        mid.coerceAtMost(size.width - fillW)
+                    } else {
+                        (mid - fillW).coerceAtLeast(0f)
+                    }
+                    drawRoundRect(
+                        color = fillColor,
+                        topLeft = Offset(fillX, barTop),
+                        size = Size(fillW, barH),
+                        cornerRadius = radius,
+                    )
+                } else {
+                    val fillW = max(minCap, knob.normalizedValue * size.width).coerceAtMost(size.width)
+                    drawRoundRect(
+                        color = fillColor,
+                        topLeft = Offset(0f, barTop),
+                        size = Size(fillW, barH),
+                        cornerRadius = radius,
+                    )
+                }
             }
         }
 

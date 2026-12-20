@@ -93,8 +93,9 @@ const char *ms_inst_name(int v);                     /* instrument v's name (app
  * ms), density (grains a second, 2 .. 60), pitch (each grain detuned at random, up to an octave), width (the grains
  * across the stereo field). At most CN_SLOTS of its voices (cane's slots: a cap), their grains from one pool of
  * TL_POOL, each with its own decode window */
-#define TL_POOL (8 * CN_SLOTS)                      /* eight a note: its slot's own (TL_POOL / CN_SLOTS) */
-#define TL_VOICE_MAX 8                               /* a note's grains at most (its voice on one core: the FM-1's budget) */
+#define TL_POOL (8 * CN_SLOTS)                      /* each core takes grains from its own half (synth.c tl_spawn) */
+#define TL_VOICE_MAX 16                              /* a note's grains at most (its voice on one core: the FM-1's budget;
+                                                    * 8 until 2026-12-20, each note's own eighth of the pool) */
 /* EG_LACE (2026-11-23): a modal resonator: LC_MODES tuned two-pole resonators, struck, blown or bowed. Its Engine page
  * E1 the material (the modes' ratios and how long each rings: NLACE of them), E2 bright (the higher modes' share), E3
  * damp (how fast they die; the higher sooner), E4 position (where it is struck: a comb on the modes); its Exciter page
@@ -363,10 +364,11 @@ enum { PL_OFF, PL_ARP, PL_STRUM, PL_HOLD, PL_RAND, NPL };
                                                     * 5 % was not short enough: the user, 2026-12-05) */
 /* arp: P1 speed (1/4D 1/4 1/8D 1/4T 1/8 1/16D 1/8T 1/16 1/16T 1/32 1/32T 1/64; before project
  * format 21 no dotted ones, before 33 no 1/4D: project.c migrates), P2 pattern (up, down, bounce (up and down, the
- * ends once), bounce+ (the ends repeated), as played, random), P3 range 1..4 octaves, P4 hold; its page 2 is
+ * ends once), bounce+ (the ends repeated), as played, random, converge (the outer notes inward), diverge (the middle
+ * outward)), P3 range 1..4 octaves, P4 hold; its page 2 is
  * TP_AP1..AP4 = gate (ARP_GATE_LO..127: the note's share of the period, ~1..100 %; before project format 38
- * short / medium / long, 0..2: project.c arp_gate), style (off, pedal, thirds, double, skip, swap: seq.c
- * arp_style_pos), glide (off low high), stereo (mono narrow wide). strum: P1 roll 0..63 (63 = a note per sequencer step of the
+ * short / medium / long, 0..2: project.c arp_gate), style (off, pedal, thirds, double, skip, swap, top ped (pedal on the
+ * last note): seq.c arp_style_pos), glide (off low high), stereo (mono narrow wide). strum: P1 roll 0..63 (63 = a note per sequencer step of the
  * track), P2 pattern (up down up-down random), P3 -, P4 hold. random: P1 note %, P2 pitch %, P3 rhythm %,
  * P4 octave span; page 2 is TP_AP1..AP4 = time %, length, vel %, gate % (seq.c rand_notes) */
 
@@ -597,7 +599,7 @@ extern const uint8_t *synth_cuts[NTRK + 1];           /* each track's own slice 
  * the voice's envelope, 0..255), at most max; how many */
 int synth_tulle_grains(const synth_t *s, int trk, int32_t *pos, uint8_t *lvl, int max);
 void synth_limit(synth_t *s, int max_voices);                  /* the overload guard: fewer voices */
-void synth_acid_lite(synth_t *s, int on);                      /* and before it: the 303s without oversampling */
+void synth_acid_lite(synth_t *s, int on);                      /* and before it: the 303s without oversampling, tulle's grains fewer */
 int synth_lock_value(const synth_t *s, int trk, int param);   /* a lock's value now, -1 none (the UI's dot) */
 /* MOD VIEW (pages.c): the modulation inside one track's newest sounding voice, for the screen. The UI names the
  * track (trk; 0xFF none: nothing is written), synth_prepare writes the rest once a block, of the track it was
