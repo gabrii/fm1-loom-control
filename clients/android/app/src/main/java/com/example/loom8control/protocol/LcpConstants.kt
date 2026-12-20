@@ -113,6 +113,7 @@ object LcpConstants {
     const val PF_BIPOLAR = 1 shl 2
     const val PF_LIVE = 1 shl 3
     const val PF_INACTIVE = 1 shl 4
+    const val PF_LIST = 1 shl 5
     const val PK_EDITED = 1 shl 3
 
     // Sentinels & engine types

@@ -21,6 +21,7 @@ A fork of [LOOM-8](https://github.com/charlesvestal/fm1-loom) for the **M-VAVE F
 Personal tweaks added directly to the base LOOM-8 firmware on this fork (not specific to external controllers and not targeted for upstreaming):
 
 - **Conductor-snap sibling key LEDs (`app/ui.c`, `app/seq/seq.c`)**: When a synth track follows the Conductor with scale snapping active (`seq_brain_note()`), holding any key (built-in or external MIDI) lights *all* keys on the FM-1 keyboard that resolve to the same snapped pitch — making it immediately clear which neighboring keys collapse to the same note and where the next distinct scale degree sits.
+- **Switch-style list-knob indicators (`app/pages.c`, mirrored in Android `KnobValueBar`)**: Discrete choice/list knobs render as a pill sliding inside a same-sized `6 px` rounded track with a `1.5 px` sub-pixel feathered outline (`K_LINE` border, `col_mix(K_LINE, K_PANEL, 8u)` inset, transparent `K_PANEL` interior) — proportional with shared end-circle overlap for `<= 5` options (so 2-option toggles look like hardware switches) and a minimum `2:1` pill (`12 × 6 px`) for `> 5` options.
 - **LOOM-8 Control boot splash (`app/app.c`)**: Two-strip boot splash displaying `C O N T R O L` beneath the woven tracks so fork builds are visually distinct at power-on.
 
 ---
@@ -90,7 +91,7 @@ Wire protocol implemented by the LOOM-8 Control firmware (`app/controller.h`, `a
 | `0x42` | `STATE_BOUNDARY` | `kind(0=BEGIN,1=END), req, proj_gen, proj_slot, rev` |
 | `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..40)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit) |
 | `0x44` | `TRACK_INFO` | `rev, trk, ch(0..15), midi_out, eng, kit_slot(0..3|0x7F), r7, g7, b7, pkind, pid_lo, pid_hi, name_str` |
-| `0x45` | `PARAM_DESC` | `rev, trk, pid, pflags, lo_lo, lo_hi, hi_lo, hi_hi, val_lo, val_hi, name_str, txt_str` |
+| `0x45` | `PARAM_DESC` | `rev, trk, pid, pflags, lo_lo, lo_hi, hi_lo, hi_hi, val_lo, val_hi, name_str, txt_str` (`pflags`: bit0 `AVAIL`, bit1 `REL_ONLY`, bit2 `BIPOLAR`, bit3 `LIVE`, bit4 `INACTIVE`, bit5 `LIST`) |
 | `0x46` | `PARAM_STATE` | `rev, trk, pid, pflags, val_lo, val_hi, live_lo, live_hi, txt_str` (`live=0x3FFF` when no lock/modulation active) |
 | `0x47` | `SCENE_MASK` | `rev, m0, m1, m2, m3, m4` (32-bit existence mask in 5 × 7-bit groups, LSB first) |
 | `0x48` | `SCENE_STATE` | `rev, active(0..31), cued(0..31|0x7F), policy(0=bar,1=T1_end), page(0|1), theme_ix(0..2)` |

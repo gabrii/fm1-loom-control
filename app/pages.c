@@ -1791,7 +1791,7 @@ typedef struct {
     uint8_t file;                                    /* its value a file's name (a sample, an instrument): never split at a
                                                       * hyphen ("Zero-" / "G_Deep" ran into "sample"), at a space as before */
     uint8_t lst;                                     /* its value a choice from a list, not an amount: where it is in the list
-                                                      * (knob_bar: a pill an option, or a thumb) */
+                                                      * (knob_bar: a pill sliding inside a 1.5 px feathered outlined track) */
 } knob_t;
 /* 4-arg knob setter (fits r0..r3, zero stack spill on pi32v2); kv0 for bar-less knobs. */
 static __attribute__((noinline)) void kv_bar(knob_t *k, const char *name, const char *val, uint32_t nm)
@@ -1929,6 +1929,13 @@ static void ktp_val(knob_t *k, int trk, int p, int v)
 #endif
     kpar_val(k, proj.trk[trk].par, p, v);
 }
+static int tp_is_list(int p, const tp_info_t *in)
+{
+    return in->kind == PK_NAMES || in->kind == PK_SWITCH || in->kind == PK_SAMPLE || in->kind == PK_INST ||
+           p == TP_CHAN || s_eq(in->name, "target") || s_eq(in->name, "control") ||
+           (in->hi == NMIDI_CC - 1 && in->kind == PK_NUM);   /* (numbers that pick: a channel, a target, a way to
+                                                              * play, the MIDI engine's CCs) */
+}
 static void kpar_val(knob_t *k, const uint8_t *par, int p, int v)
 {
     const tp_info_t *in;
@@ -1945,10 +1952,7 @@ static void kpar_val(knob_t *k, const uint8_t *par, int p, int v)
     }
     kv(k, short_name(in->name), val, v - in->lo, in->hi - in->lo);
     k->file = in->kind == PK_SAMPLE || in->kind == PK_INST;
-    k->lst = in->kind == PK_NAMES || in->kind == PK_SWITCH || in->kind == PK_SAMPLE || in->kind == PK_INST ||
-             p == TP_CHAN || s_eq(in->name, "target") || s_eq(in->name, "control") ||
-             (in->hi == NMIDI_CC - 1 && in->kind == PK_NUM);   /* (numbers that pick: a channel, a target, a way to
-                                                  * play, the MIDI engine's CCs) */
+    k->lst = (uint8_t)tp_is_list(p, in);
 }
 static void ktp(knob_t *k, int trk, int p)
 {
@@ -2976,12 +2980,14 @@ static void page_knobs(knob_t *k)
     default:                                         /* the sound pages: every knob through tp_info_par */
         if (!is_aux(trk))
             ktp_page(k, trk, p);
-        if (p == P_PLAY2 && grp_knob(trk))           /* KNOB 1: the track's group (trk_drums) */
+        if (p == P_PLAY2 && grp_knob(trk)) {         /* KNOB 1: the track's group (trk_drums) */
             kv(&k[0], "GROUP", trk_drums(trk) ? "drums" : "melodic", trk_drums(trk), 1);
-        k[0].lst = 1;
-        if (p == P_PLAYERS3 && pl_type(trk) == PL_ARP)   /* KNOB 2: the arp's keys (arp_chords) */
+            k[0].lst = 1;
+        }
+        if (p == P_PLAYERS3 && pl_type(trk) == PL_ARP) {   /* KNOB 2: the arp's keys (arp_chords) */
             kv(&k[1], "KEYS", arp_chords(trk) ? "chords" : "notes", arp_chords(trk), 1);
-        k[1].lst = 1;
+            k[1].lst = 1;
+        }
         if (p == P_PLAYERS && pl_type(trk) == PL_STRUM && proj.trk[trk].par[TP_P3] == CH_HELD) {   /* KNOB 4, chord, on held:
                                                       * the held chord's name ("m9"), or how many notes it has */
             const player_t *pl = &seq.player[trk];
@@ -3017,25 +3023,22 @@ static int knobs_shown(void)
 #define KL_LW 55                                     /* large type: a knob's label (with 2 px to spare), its value */
 #define KL_VW 50                                     /* (no separators: the knobs 58 px apart, the gaps between them) */
 /* a knob's bar (centred at cx, half-width hw, at y), plus live lock/motion dot and MOD VIEW tick */
-#define KNOB_PILLS 5                                 /* a list of this many options or fewer: a pill each; 6 and more: a thumb */
-#define KNOB_THUMB 10                                /* the thumb's width */
+#define KNOB_LIST_N 5                                /* <= 5 options: proportional pill (shared radius overlap); > 5: 2:1 pill */
+#define KNOB_PILL_W 12                               /* minimum pill width (2:1 on the 6 px bar) */
 static __attribute__((noinline)) void knob_bar(const knob_t *k, int32_t cx, int32_t hw, int32_t y, int hot)
 {
     if (k->max <= 0)
         return;
     const int32_t x = cx - hw, w = 2 * hw, bw = w * clampi(k->num, 0, k->max) / k->max;
     const uint32_t c = hot ? CK_SEL : CK_NOW;
-    if (k->lst) {                                    /* a list's knob: where it is in its options (#106) */
+    if (k->lst) {                                    /* a list's knob: switch-style pill in a 1.5 px feathered outlined track */
         const int n = k->max + 1, at = clampi(k->num, 0, k->max);
-        if (n <= KNOB_PILLS)                         /* a pill for each option, this one lit (as the page dots) */
-            for (int i = 0; i < n; i++) {
-                const int32_t x0 = x + i * (w + 2) / n, x1 = x + (i + 1) * (w + 2) / n - 2;
-                ui_r(x0, y, x1 - x0, HRC(6, 3, i == at ? c : CK_LINE));
-            }
-        else {                                       /* more: a thumb along a thin track, as a scroll bar's */
-            ui_r(x, y + 2, w, HRC(2, 0, CK_LINE));
-            ui_r(x + (w - KNOB_THUMB) * at / k->max, y, KNOB_THUMB, HRC(6, 3, c));
-        }
+        const int32_t pw = n > KNOB_LIST_N ? KNOB_PILL_W : (w - 6) / n + 6;
+        const int32_t px = x + (w - pw) * at / k->max;
+        ui_r(x, y, w, HRC(6, 3, CK_LINE));
+        cv_round(x + 1, y + 1, w - 2, 4, 2, col_mix(K_LINE, K_PANEL, 8u));
+        ui_r(x + 2, y + 2, w - 4, HRC(2, 1, CK_PANEL));
+        ui_r(px, y, pw, HRC(6, 3, c));
     } else {                                         /* an amount: the bar, filled to it */
         ui_r(x, y, w, HRC(6, 3, CK_LINE));
         if (k->ctr) {                                /* (the centre: half the knob's travel) */

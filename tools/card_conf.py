@@ -57,9 +57,9 @@ if os.environ.get("LOOM_CARD") == "1":
             print("ble_remote = true")
             print("pool_spare = 200")
         else:
-            # the SRAM's margin (fm1.toml's 1656): 156 B to base's card counters, 500 B to the USB drive (the host,
-            # its configuration buffer, the drive's state; 2026-12-11), 400 B to MIDI in on time and AUDITION (2026-12-13)
-            print("pool_spare = 600")
+            # the SRAM's margin: upstream 1b6f9ff's per-grain Tulle decoder history (+480 B) + fork LCP .bss (360 B)
+            # leave 112 B free SRAM on the SD Card + USB drive build
+            print("pool_spare = 100")
     else:
         print("pool_spare = 1500")                  # (156 B to base's card counters)
     # samples taken while others play, a step a pass (fm1-base card_bg: lib/cards/cards.h CS_BG). LOOM_CS_BG=0: off, each

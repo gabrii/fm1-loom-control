@@ -125,6 +125,7 @@ enum {
 #define LCP_PF_BIPOLAR  (1u << 2)  /* center-zero control (pan, bipolar amount, etc.) */
 #define LCP_PF_LIVE     (1u << 3)  /* live parameter lock / automation currently active */
 #define LCP_PF_INACTIVE (1u << 4)  /* parameter exists but module currently off (e.g. insert slot off) */
+#define LCP_PF_LIST     (1u << 5)  /* discrete choice list (render switch-style pill in outlined track) */
 
 /* Preset / kit identity kinds */
 enum {

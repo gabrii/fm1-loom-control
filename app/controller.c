@@ -345,7 +345,7 @@ static void ctl_param_resolve(int trk, int pid, ctl_pdesc_t *o)
         o->mirrored = 1;
         if (!kn->name || kn->name[0] == '-')
             return;
-        o->flags = (uint8_t)(LCP_PF_AVAIL | (kn->ctr ? LCP_PF_BIPOLAR : 0u));
+        o->flags = (uint8_t)(LCP_PF_AVAIL | (kn->ctr ? LCP_PF_BIPOLAR : 0u) | (kn->lst ? LCP_PF_LIST : 0u));
         if (kn->max > 0) {
             int32_t mx = kn->max > 16382 ? 16382 : kn->max;
             int32_t nv = kn->num < 0 ? 0 : (kn->num > mx ? mx : kn->num);
@@ -378,6 +378,8 @@ static void ctl_param_resolve(int trk, int pid, ctl_pdesc_t *o)
     o->flags = LCP_PF_AVAIL;
     if (in->kind == PK_BIP || in->kind == PK_BIPST || in->kind == PK_CENT || o->tp == TP_PAN)
         o->flags |= LCP_PF_BIPOLAR;
+    if (tp_is_list(o->tp, in))
+        o->flags |= LCP_PF_LIST;
     o->lo = in->lo; o->hi = in->hi; o->val = par[o->tp];
     o->live = (int16_t)engine_live(trk, o->tp);
     if (o->live >= 0) o->flags |= LCP_PF_LIVE;

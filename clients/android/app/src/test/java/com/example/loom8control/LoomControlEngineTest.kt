@@ -1242,4 +1242,74 @@ class LoomControlEngineTest {
         assertFalse(engine.buildUiState().tracks[2].isEffectivelyMuted)
         assertEquals(TrackStatusKind.NONE, engine.buildUiState().tracks[2].statusKind)
     }
+
+    @Test
+    fun paramListFlagPropagatesToSwitchKnobUi() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+
+        fun paramDescFrame(
+            rev: Int,
+            trk0: Int,
+            pid: Int,
+            flags: Int,
+            lo: Int,
+            hi: Int,
+            value: Int,
+            name: String,
+            txt: String,
+        ): ByteArray {
+            val nm = name.toByteArray()
+            val tx = txt.toByteArray()
+            val p = mutableListOf(
+                rev, trk0, pid, flags,
+                lo and 0x7F, (lo ushr 7) and 0x7F,
+                hi and 0x7F, (hi ushr 7) and 0x7F,
+                value and 0x7F, (value ushr 7) and 0x7F,
+                nm.size,
+            )
+            nm.forEach { p.add(it.toInt()) }
+            p.add(tx.size)
+            tx.forEach { p.add(it.toInt()) }
+            return lcpFrame(LcpConstants.MSG_PARAM_DESC, *p.toIntArray())
+        }
+
+        // K5 (pid=4): PAT LEN amount (lo=0, hi=63, PF_AVAIL only)
+        engine.onFm1MidiMessage(
+            paramDescFrame(rev = 2, trk0 = 0, pid = 4, flags = LcpConstants.PF_AVAIL, lo = 0, hi = 63, value = 15, name = "PAT LEN", txt = "16"),
+            1100L,
+        )
+        // K6 (pid=5): PLAY DIR 4-option list (lo=0, hi=3, PF_AVAIL | PF_LIST)
+        engine.onFm1MidiMessage(
+            paramDescFrame(rev = 3, trk0 = 0, pid = 5, flags = LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, lo = 0, hi = 3, value = 2, name = "PLAY DIR", txt = "ping-pong"),
+            1105L,
+        )
+        // K7 (pid=6): snap 2-option toggle (lo=0, hi=1, PF_AVAIL | PF_LIST)
+        engine.onFm1MidiMessage(
+            paramDescFrame(rev = 4, trk0 = 0, pid = 6, flags = LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, lo = 0, hi = 1, value = 1, name = "snap", txt = "on"),
+            1110L,
+        )
+        // K8 (pid=7): SCALE 9-option list (lo=0, hi=8, PF_AVAIL | PF_LIST)
+        engine.onFm1MidiMessage(
+            paramDescFrame(rev = 5, trk0 = 0, pid = 7, flags = LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, lo = 0, hi = 8, value = 4, name = "SCALE", txt = "1/2"),
+            1115L,
+        )
+
+        val ui = engine.buildUiState()
+        assertFalse(ui.row2Knobs[0].isList)
+        assertEquals(64, ui.row2Knobs[0].optionCount)
+
+        assertTrue(ui.row2Knobs[1].isList)
+        assertEquals(4, ui.row2Knobs[1].optionCount)
+        assertEquals(2f / 3f, ui.row2Knobs[1].normalizedValue, 1e-4f)
+
+        assertTrue(ui.row2Knobs[2].isList)
+        assertEquals(2, ui.row2Knobs[2].optionCount)
+        assertEquals(1f, ui.row2Knobs[2].normalizedValue, 1e-4f)
+
+        assertTrue(ui.row2Knobs[3].isList)
+        assertEquals(9, ui.row2Knobs[3].optionCount)
+        assertEquals(0.5f, ui.row2Knobs[3].normalizedValue, 1e-4f)
+    }
 }

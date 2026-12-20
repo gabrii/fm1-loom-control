@@ -89,6 +89,7 @@ class LoomControlEngine(
         var bipolar: Boolean = false,
         var live: Boolean = false,
         var inactive: Boolean = false,
+        var isList: Boolean = false,
         var lo: Int = 0,
         var hi: Int = 127,
         var valRaw: Int = 0,
@@ -1320,6 +1321,7 @@ class LoomControlEngine(
                     bipolar = flagHas(fl, LcpConstants.PF_BIPOLAR),
                     live = flagHas(fl, LcpConstants.PF_LIVE),
                     inactive = flagHas(fl, LcpConstants.PF_INACTIVE),
+                    isList = flagHas(fl, LcpConstants.PF_LIST),
                     lo = lo,
                     hi = hi,
                     valRaw = value,
@@ -1346,6 +1348,7 @@ class LoomControlEngine(
                 pr.bipolar = flagHas(fl, LcpConstants.PF_BIPOLAR)
                 pr.live = flagHas(fl, LcpConstants.PF_LIVE)
                 pr.inactive = flagHas(fl, LcpConstants.PF_INACTIVE)
+                pr.isList = flagHas(fl, LcpConstants.PF_LIST)
                 pr.valRaw = value
                 pr.liveVal = liveVal
                 pr.txt = txt
@@ -1765,6 +1768,8 @@ class LoomControlEngine(
                 liveNormalizedValue = liveNorm,
                 accentRgb = accent,
                 isTouched = knobTouchedUntilMs[pid] > lastTickNowMs,
+                isList = pr.isList,
+                optionCount = if (showBar) span + 1 else 0,
             )
         }
 

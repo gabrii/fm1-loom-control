@@ -1061,6 +1061,43 @@ def test_drum_sound_preset_step():
     print("  ok   Single-drum kit preset stepping (CMD_PRESET_STEP optional snd byte + error checks)")
 
 
+def test_param_list_flag():
+    # Verify LCP_PF_LIST (0x20) distinguishes discrete choice lists from scalar amounts on both
+    # mirrored Row 2 pages (Steps: PATTERN/SCALE/PLAY DIR vs PAT LEN; ENV: ATTACK/DECAY/SUSTAIN/RELEASE)
+    # and direct Shift/Row 1 params (LFO shape/dest vs speed/depth; FX sends/level).
+    def sx(cmd: int, req: int, *args: int) -> str:
+        return "sysex " + lcp_hex(cmd, req, *args)
+
+    _, msgs = run_scenario([
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 40),
+        "wait 180",
+        # Select T2 (synth knit), on Steps page: K1=PATTERN(list), K2=PAT LEN(amount), K3=SCALE(list), K4=PLAY DIR(list)
+        sx(CMD_SELECT_TRACK, 2, 1),
+        "wait 180",
+        # Jump to EDIT -> Engine, then ENV (ATTACK/DECAY/SUSTAIN/RELEASE must all be amounts!), and turn LFO shape on so speed/dest become active
+        sx(CMD_UI_NAV, 3, 6),
+        "wait 80",
+        "tap ENV",
+        "wait 120",
+        sx(CMD_PARAM_DELTA, 4, 1, 8, s7(1)),
+        "wait 180",
+    ])
+    PF_LIST = 0x20
+    # Snapshot on T2 Steps
+    t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
+    by_name = {m["name"]: m["flags"] for m in t2_descs}
+    for nm in ("PATTERN", "SCALE", "PLAY DIR"):
+        assert nm in by_name and (by_name[nm] & PF_LIST), f"expected PF_LIST on {nm}: {by_name}"
+    for nm in ("PAT LEN", "attack", "decay", "sustain", "release", "fx I", "level"):
+        assert nm in by_name and not (by_name[nm] & PF_LIST), f"unexpected PF_LIST on amount {nm}: {by_name}"
+    # Shift Row 1 LFO (now active): pid=8 (shape) & pid=11 (dest) are lists; pid=9 (speed) is an amount
+    p8 = [m["flags"] for m in t2_descs if m["pid"] == 8][-1]
+    p9 = [m["flags"] for m in t2_descs if m["pid"] == 9][-1]
+    p11 = [m["flags"] for m in t2_descs if m["pid"] == 11][-1]
+    assert (p8 & PF_LIST) and (p11 & PF_LIST) and (p9 & 0x01) and not (p9 & PF_LIST), f"LFO PF_LIST mismatch: p8={p8:#x} p9={p9:#x} p11={p11:#x}"
+    print("  ok   Parameter PF_LIST flag (0x20) distinguishes choice lists from scalar amounts")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -1077,6 +1114,7 @@ def main():
     test_aux_tracks_and_brain_keys()
     test_step_move_engine_step_and_seq_snap_leds()
     test_drum_sound_preset_step()
+    test_param_list_flag()
     print("ALL LCP HOST TESTS PASSED")
 
 
