@@ -17,11 +17,24 @@ Use this skill whenever opening a feature, UX tweak, bug fix, or optimization PR
    - Read surrounding code in `app/pages.c`, `app/ui.c`, `app/seq/seq.c`, and `app/project.c` first and mirror Charles Vestal's exact style (compact static tables, e.g. `CLOCK_POS`/`CLOCK_AT`, minimal helper layers, concise inline comments, no unnecessary abstractions).
    - Avoid project format bumps (`PROJ_FORMAT`) whenever existing reserved bytes or backward-compatible enum values work cleanly.
    - Check memory impact carefully (`.text`, `.bss`, `.spare`, `.cache_ram`, stack depth).
-3. **Frame PRs humbly as suggestions:**
+3. **Frame PRs humbly as suggestions & keep the PR body effortless to process:**
    - Present the PR as a concrete **suggestion / possible implementation**, not a demand to merge as-is.
    - Explicitly note that you're happy for the maintainer to adjust the UX, wording, knob order, or re-implement it another way (or defer/close it if it doesn't fit their vision).
+   - Keep the PR body **short, scannable, and easy to decide on** at a glance:
+     1. One-sentence preface (for Draft PRs, see below).
+     2. **What / Why** (2–3 crisp sentences).
+     3. **Changes** (3–5 short bullets referencing only key functions/files).
+     4. **Before / After screenshots** (placeholder section when awaiting manual upload, or embedded images).
+     5. **Memory impact** (exact Flash & SRAM delta vs `upstream/main` on Standard and SD Card release builds).
+     6. **Verification** (compact bullet list of tests run).
+   - **Open as Draft when human review / screenshot upload is pending:**
+     - Always pass `--draft` to `gh pr create` for visual/UX/feature suggestion PRs that haven't been reviewed by the user yet.
+     - Preface the PR body (first line) with:
+       `> **[not checked by human yet, pending uploading before/after images]**`
+     - And include a clear `[Before / After screenshots pending upload]` placeholder section in the body so the user can drag-and-drop the generated PNGs and mark the PR ready for review.
    - Title format example: `Suggestion: add "count only" mode to REC > CLICK` (or crisp descriptive title for bug fixes / optimizations).
    - **GitHub formatting gotcha:** Never write bare `#1`, `#2`, etc. to refer to commits in PR titles or descriptions — GitHub auto-links `#N` to unrelated upstream issues.
+   - **Rebasing existing upstream PRs:** When updating/simplifying an already-open upstream PR, force-push (`--force-with-lease`) and update the PR description via `gh pr edit --body` if needed — do **not** spam status comments unless the user asks to reply to a reviewer.
 
 ## Step-by-Step Workflow
 
@@ -42,7 +55,14 @@ git submodule update --init --recursive --reference /Users/gab/side/fm1-loom-con
 - Add targeted unit tests (`tests/host/*_test.c`) and/or a host scenario (`tests/scenarios/<name>.xy`) exercising the feature, edge cases, and project save/reboot persistence.
 - Do **not** commit unintended changes to `firmware.json` after running `./build.sh --release`.
 
-### 3. Verify Thoroughly Before Opening the PR
+### 3. Capture Before/After Screenshots & Measure Exact Memory Impact
+
+For any visual or UI/UX PR:
+1. Build `loom_host` on `upstream/main` (baseline) and on `<topic-branch>` (after), and run a focused `.xy` scenario using `shot <name>` on 2–3 screens where the change is immediately obvious (include both Normal and Large Type if relevant).
+2. Save the **before** and **after** PNGs to the conversation artifact directory (or a clear folder), **visually inspect every PNG** to confirm crisp rendering with zero clipping/overlap, and share clickable `file://` paths with the user so they can upload them to the Draft PR.
+3. Build Standard and SD Card release images on both `upstream/main` and `<topic-branch>` and record the exact **Flash (`image` bytes & %)** and **SRAM (`free` / `.bss` bytes)** delta in the PR body.
+
+### 4. Verify Thoroughly Before Opening the PR
 
 ```sh
 export PYTHON=/Users/gab/.pyenv/versions/3.11.5/bin/python
@@ -63,25 +83,45 @@ mkdir -p app/build/scenarios/<name>
 #    known to vary on Apple Silicon; all audio/scenario/layout_sweep checks should pass)
 sh tests/run_tests.sh
 
-# 5. Build BOTH Standard and SD Card release images to verify linking & budgets
+# 5. Build BOTH Standard and SD Card release images to verify linking & measure Flash/SRAM delta
 cp firmware.json /tmp/fw_up.json.bak
 ./build.sh --card --release <ver> && UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
 ./build.sh --release <ver>        && UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
 mv /tmp/fw_up.json.bak firmware.json
 ```
 
-### 4. Push to Fork & Open Upstream PR
+### 5. Push to Fork & Open Upstream Draft PR
 
 ```sh
 git status --short        # ensure only intended files are staged
 git push -u origin <topic-branch>
 
 gh pr create \
+  --draft \
   -R charlesvestal/fm1-loom \
   --head gabrii:<topic-branch> \
   --base main \
   --title "Suggestion: <concise summary>" \
-  --body "<motivation, brief summary of the suggested approach, invitation to rework UX/implementation as preferred, and verification summary>"
+  --body "$(cat <<'EOF'
+> **[not checked by human yet, pending uploading before/after images]**
+
+<2-3 sentence motivation framed humbly as a suggestion — happy to rework UX/implementation or drop if it doesn't fit>
+
+## Changes
+- <concise bullet 1>
+- <concise bullet 2>
+
+## Before / After
+*(Before/after screenshots generated locally — pending manual upload before marking Ready for Review.)*
+
+## Memory impact (vs `main` `<sha>`)
+- **Standard (`loom.bin`):** `<±N B>` flash (`<±X.XX%>`), `<±N B>` SRAM
+- **SD Card (`loom-card.bin`):** `<±N B>` flash (`<±X.XX%>`), `<±N B>` SRAM
+
+## Verification
+- <unit tests / scenarios / layout_sweep / Standard & SD Card release builds + UPKR>
+EOF
+)"
 ```
 
 *(Clean up the temporary worktree later with `git worktree remove /Users/gab/side/fm1-<topic>` once merged or closed.)*
