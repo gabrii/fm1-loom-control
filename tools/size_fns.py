@@ -54,12 +54,12 @@ SIZE_FILES = ["app/ui.c", "app/pages.c", "app/project.c", "app/lz.c", "app/sampl
 COLD = {
     "dsp/drumline.c": ["start", "control", "knob", "drumline_filter", "drumline_hit", "reso_set", "drumline_init",
                        # (2026-11-26: the x models' and sophie's set-up at a hit, a choke: once a hit)
-                       "x_start", "sophie_start", "drumline_choke"],
+                       "x_start", "sophie_start", "drumline_choke", "slot_leave"],
     "dsp/fx.c": ["fx_derive", "eq_coefs", "fx_filter", "master_set", "master_init", "comp_coefs",
                  "fx_set", "fx_init", "fx_delay_halves", "slot_set", "master_room", "biq_shelf",
                  "fx_clear", "master_clear", "coef_ms", "master_pump_ms", "fx_pick_slot",
                  "master_memory", "fx_lags", "master_filter_hz", "master_filter_db",
-                 "biq_peak", "fx_need",   # (2026-12-13: an EQ band's numbers, as a knob moves; the memory an effect needs, once a block)
+                 "biq_peak", "fx_need", "master_need", "fx_fading",   # (2026-12-13: an EQ band's numbers, as a knob moves; the memory an effect needs, once a block)
                  "mf_plan", "mf_coefs", "master_filters_block"],
     "dsp/sample.c": ["smp_user_scan", "fact_init", "smp_bank_crc", "smp_name",
                      "smp_entry", "smp_user_bytes", "smp_user_attach", "cuts_ok",
@@ -167,6 +167,8 @@ COLD_OPT = {
 # (PL, pfl, glide_to, v_sounding) inlined and loops fast while avoiding -O2 code bloat and XIP pressure.
 OPTSIZE = {
     "dsp/synth.c": ["voice_chunk"],
+    "dsp/drumline.c": ["x_render", "sophie_render"],
+    "dsp/digisophie.c": ["ds_voice_render"],
     "dsp/efx.c": ["spu_tick_m", "dl_full", "efx_jet", "efx_phaser", "do_lofi", "big_run",
                   "do_spu", "efx_chorus", "efx_char_stage", "ins_one"],
     "dsp/d909.c": ["d909_render", "d9_shape_other", "d9_shape_post"],

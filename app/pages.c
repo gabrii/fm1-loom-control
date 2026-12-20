@@ -313,7 +313,10 @@ static const char *const LIGHTS_NAME[3] = {"off", "on", "keys"};
 static const char *const CLOCK_NAME[SEQ_NCLK] = {"internal", "receive", "send"};
 static const uint8_t CLOCK_POS[SEQ_NCLK] = {0, 2, 1};                  /* SEQ_CLK_* -> the knob's position */
 static const uint8_t CLOCK_AT[SEQ_NCLK] = {SEQ_CLK_INTERNAL, SEQ_CLK_RECEIVE, SEQ_CLK_SEND};
-static const char *const METRO_NAME[3] = {"off", "rec only", "on"};
+/* REC's CLICK: the knob's order (off, count only, rec only, on) and the stored SEQ_METRO_* (0, 1, 2 were off, rec only, on) */
+static const char *const METRO_NAME[SEQ_NMETRO] = {"off", "count only", "rec only", "on"};
+static const uint8_t METRO_POS[SEQ_NMETRO] = {0, 2, 3, 1};             /* SEQ_METRO_* -> the knob's position */
+static const uint8_t METRO_AT[SEQ_NMETRO] = {SEQ_METRO_OFF, SEQ_METRO_COUNT, SEQ_METRO_REC, SEQ_METRO_ON};
 static const char *const ONOFF[2] = {"off", "on"};
 static const char *const LINK_NAME[9] = {"off", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"};
 static const char *const FOLLOW_NAME[NBM] = {"no", "diatonic", "transpose", "harmony", "degree"};
@@ -1895,8 +1898,8 @@ static const char *pump_by_text(int v, char *t)
 }
 static __attribute__((noinline)) void kname_raw(knob_t *k, const char *name, const char *const *names, uint32_t vn)
 {
-    const int v = (int16_t)(vn & 0xFFFFu), n = (int)(vn >> 16);
-    kv_bar(k, name, names[clampi(v, 0, n - 1)], (uint32_t)(uint16_t)(int16_t)v);
+    const int v = (int16_t)(vn & 0xFFFFu), n = (int)(vn >> 16), c = clampi(v, 0, n - 1);
+    kv_bar(k, name, names[c], (uint32_t)(uint16_t)c | ((uint32_t)(uint16_t)(n > 1 ? n - 1 : 0) << 16));
 }
 static inline void kname(knob_t *k, const char *name, const char *const *names, int v, int n)
 {
@@ -1937,8 +1940,7 @@ static void kpar_val(knob_t *k, const uint8_t *par, int p, int v)
             e = s_cat(e, " ");
         s_cat(e, unit);
     }
-    kv(k, short_name(in->name), val, v - in->lo,
-       in->kind == PK_NAMES || in->kind == PK_SWITCH || in->kind == PK_SAMPLE || in->kind == PK_INST ? 0 : in->hi - in->lo);
+    kv(k, short_name(in->name), val, v - in->lo, in->hi - in->lo);
     k->file = in->kind == PK_SAMPLE || in->kind == PK_INST;
 }
 static void ktp(knob_t *k, int trk, int p)
@@ -2426,8 +2428,8 @@ static void step_knobs(knob_t *k)
         hit_t h;
         hit_view(sel_trk(), step_shown(ui.held_first), &h);   /* (a kit: the sound shown's) */
         cond_text(h.cond, t);
+        kv(&k[2], "CHANCE", t, h.cond, COND_END - 1);
     }
-    kv0(&k[2], "CHANCE", t);
     if (is_drum(sel_trk())) {                         /* the sound shown's pitch (its own, or the step's): semitones */
         int sh = step_shown(ui.held_first), own = kit_has(st, ui.dsound % NDRUM + 1) ?
             step_tune_own(pats.lane, sel_trk(), cur_pat(sel_trk()), sh, ui.dsound % NDRUM) : LOCK_NONE;
@@ -2458,14 +2460,22 @@ static void comp_knobs(knob_t *k)
     hit_view(sel_trk(), step_shown(ui.held_first), &h);
     for (int i = 0; i < 2; i++) {
         const uint8_t c = (uint8_t)SC_OF(i ? h.comp2 : h.comp), v = i ? h.cval2 : h.cval, tc = (uint8_t)TC_OF(i ? h.comp2 : h.comp);
-        kv0(&k[i * 2], i ? "TRICK 2" : "TRICK 1", c ? bpe_str(COMP_NAME_OFF[c % NSC], t) : "-");
+        kv(&k[i * 2], i ? "TRICK 2" : "TRICK 1", c ? bpe_str(COMP_NAME_OFF[c % NSC], t) : "-", c, NSC - 1);
         if (ui.trickpg == 2) {                       /* its chance (#75): as a step's */
             static char ct[2][16];
+            const int cv = tc ? pats.tcond[tc - 1] : 0;
             ct[i][0] = 0;
-            cond_text(tc ? pats.tcond[tc - 1] : 0, ct[i]);
-            kv0(&k[i * 2 + 1], "CHANCE", c ? ct[i] : "-");
+            cond_text(cv, ct[i]);
+            if (c)
+                kv(&k[i * 2 + 1], "CHANCE", ct[i], cv, COND_END - 1);
+            else
+                kv0(&k[i * 2 + 1], "CHANCE", "-");
+        } else if (c) {
+            const int vn = sc_is_skip(c) ? (int)SK_MODE(v) * 10 + (int)SK_N(v) : v;
+            const int vm = sc_is_skip(c) ? 29 : c == SC_JUMP ? JUMP_LAST : 9;
+            kv(&k[i * 2 + 1], "VALUE", comp_val_text(c, v, t), vn, vm);
         } else
-            kv0(&k[i * 2 + 1], "VALUE", c ? comp_val_text(c, v, t) : "-");
+            kv0(&k[i * 2 + 1], "VALUE", "-");
     }
 }
 /* the lock editor: a step held + EDIT / ENV / FX / LFO: that page's four, with the lock's value ("-": none) */
@@ -2544,7 +2554,7 @@ static void slot_knobs(knob_t *k, int pg)
         char *e = dl_name(t, d, h);                  /* (what it plays: the line too short, its time halved, "max") */
         if (h)
             bpe_cat(e, S_CAPPED);
-        kv(&k[0], k[0].name, t, d, 0);              /* (a list's knob, as the arp's speed) */
+        kv(&k[0], k[0].name, t, d, FX_DL_N - 1);
         if (par[sl[SL_K2]] >= 127)                   /* repeats at the top: held (fx_delay_fb 1) */
             kv(&k[1], k[1].name, "hold", 127, 127);
     }
@@ -2642,7 +2652,7 @@ static void sl_knobs(knob_t *k)
             *e++ = (char)('0' + ms / q % 10u);
         s_cat(e, " s");
         kv(&k[1], NM[1], t, (int32_t)(f >> 8), 255);
-        kn(&k[2], NM[2], (int32_t)f, 0);
+        kn(&k[2], NM[2], (int32_t)f, 65535);
     } else {
         kv0(&k[1], NM[1], "fixed");
         kv0(&k[2], NM[2], "fixed");
@@ -2719,7 +2729,7 @@ static void page_knobs(knob_t *k)
     if (rec_settings()) {                            /* REC held: the record settings */
         static const char *const CIN[NCIN] = {"off", "1 bar", "2 bars", "first note"};
         static const char *const MODE[4] = {"auto", "overdub", "replace", "extend"};
-        kname(&k[0], "CLICK", METRO_NAME, proj.metronome, 3);
+        kname(&k[0], "CLICK", METRO_NAME, METRO_POS[proj.metronome < SEQ_NMETRO ? proj.metronome : SEQ_METRO_REC], SEQ_NMETRO);
         kname(&k[1], "COUNT", CIN, (proj.rsv[0] & 15) < NCIN ? proj.rsv[0] & 15 : 0, NCIN);
         if (is_seqt(trk))
             kn(&k[2], "QUANT", tp->quant, 100);
@@ -2760,7 +2770,9 @@ static void page_knobs(knob_t *k)
         } else if (is_seqt(trk)) {
             static char pn[12];                      /* the track's pattern in this scene ("T2 PAT"; cued: "1>2";
                                                       * THROW's name too long for a knob: "PATTERN") */
-            kn(&k[2], "AMOUNT", tp->groove, 0);
+            kn(&k[2], "AMOUNT", tp->groove, 198);
+            k[2].num = tp->groove + 99;
+            k[2].ctr = 1;
             pn[0] = 0;
             if (s_len(TRACK_NAME[trk]) > 3)      /* (COND PAT did not fit: the chip names the track) */
                 bpe_cat(pn, S_PATTERN);
@@ -2780,7 +2792,7 @@ static void page_knobs(knob_t *k)
             kv0(&k[1], "SCENE", "-");
             kv0(&k[2], "BARS", "-");
         }
-        kv0(&k[3], "AT END", sg->loop ? "loop" : "stop");
+        kv(&k[3], "AT END", sg->loop ? "loop" : "stop", sg->loop != 0, 1);
         break;
     }
     case P_STEPS:
@@ -2805,7 +2817,9 @@ static void page_knobs(knob_t *k)
     case P_BAR:
         if (!is_seqt(trk))
             break;
-        kn(&k[0], "GROOVE", tp->groove, 0);
+        kn(&k[0], "GROOVE", tp->groove, 198);
+        k[0].num = tp->groove + 99;
+        k[0].ctr = 1;
         e = num_s(tp->nlen, t);
         s_cat(e, "%");
         kv(&k[1], "GATE", t, tp->nlen, 100);   /* (the note length of steps with none of their own) */
@@ -2913,7 +2927,9 @@ static void page_knobs(knob_t *k)
             break;
         }
         kv(&k[1], "RATE", rt, g[TP_LSPEED], 127);
-        kn(&k[2], "AMOUNT", (int)g[TP_LAMT] - 64, 0);
+        kn(&k[2], "AMOUNT", (int)g[TP_LAMT] - 64, 127);
+        k[2].num = g[TP_LAMT];
+        k[2].ctr = 1;
         kname(&k[3], "TARGET", GLFO_DEST, g[TP_LDEST] % NGD, NGD);
         break;
     }
@@ -2921,12 +2937,12 @@ static void page_knobs(knob_t *k)
         kname(&k[0], "LIGHTS", LIGHTS_NAME, proj.lights, 3);
         kname(&k[1], "CLOCK", CLOCK_NAME, CLOCK_POS[proj.clock % SEQ_NCLK], SEQ_NCLK);
         kname(&k[2], "NOTES OUT", ONOFF, proj.send_notes != 0, 2);
-        kv0(&k[3], "THEME", THEME_OF_PROJ()->name);
+        kv(&k[3], "THEME", THEME_OF_PROJ()->name, theme_ix(), (int)NTHEMES - 1);
         break;
     case P_VOICES:
         break;
     case P_STATUS:
-        kv0(&k[0], "CORES", proj.one_core ? "one" : "two");
+        kv(&k[0], "CORES", proj.one_core ? "one" : "two", proj.one_core != 0, 1);
         break;
     default:                                         /* the sound pages: every knob through tp_info_par */
         if (!is_aux(trk))
@@ -2974,7 +2990,7 @@ static __attribute__((noinline)) void knob_bar(const knob_t *k, int32_t cx, int3
 {
     if (k->max <= 0)
         return;
-    const int32_t x = cx - hw, w = 2 * hw, bw = w * k->num / k->max;
+    const int32_t x = cx - hw, w = 2 * hw, bw = w * clampi(k->num, 0, k->max) / k->max;
     const uint32_t c = hot ? CK_SEL : CK_NOW;
     ui_r(x, y, w, HRC(6, 3, CK_LINE));
     if (k->ctr) {                                    /* (the centre: half the knob's travel) */
@@ -5456,8 +5472,57 @@ static void cell_note(int n, char *b)               /* a note's name in a cell; 
     if (ui_tw(FT_XS, b) > ST_TW)
         b[b[1] == '#' || b[1] == 'b' ? 2 : 1] = 0;
 }
-/* how many steps a step's note covers (its length, rounded up; the pattern's note length is under a step) */
-static int step_cover(const step_t *st) { return st->len ? (step_len_q(st->len) + 3) / 4 : 1; }
+/* quarter steps drawn as a length bar on Steps (0: none). Stretched notes (> 1 step) and sub-step fractional
+ * synth notes (< 1 step) always show; a held 1-step explicit note also shows so turning LENGTH stays continuous */
+static int step_bar_q(const step_t *st, int drum, int held)
+{
+    int q;
+    if (step_empty(st) || !st->len)
+        return 0;
+    q = step_len_q(st->len);
+    return q > 4 || (!drum && q < 4) || (held && q == 4) ? q : 0;
+}
+/* draw either the non-held (held_pass=0, behind cell text/marks) or held (held_pass=1, solid white on top)
+ * stacked fractional step length bars for the bar currently shown on Steps */
+static void draw_step_bars(const tpat_t *tp, int drum, const uint8_t *lane, int plen, int b0, int held_pass)
+{
+    for (int s0 = 0; s0 < plen; s0++) {
+        const int h0 = s0 >= b0 && s0 < b0 + 16 && (ui.held >> (s0 - b0) & 1u);
+        int q, c, rem, ln;
+        if (lane[s0] == 0xFFu || h0 != held_pass)
+            continue;
+        q = step_bar_q(pst(tp, s0), drum, h0);
+        if (q > plen * 4)
+            q = plen * 4;
+        c = (q + 3) / 4;
+        rem = ((q - 1) & 3) + 1;
+        ln = lane[s0];
+        for (int k = 0; k < c; k++) {
+            const int sj = (s0 + k) % plen, j = sj - b0, last = k == c - 1;
+            const int to_next = !last && (j == 15 || sj == plen - 1);
+            const int from_prev = k > 0 && (j == 0 || sj == 0);
+            const int start_row = k == 0 || j % 8 == 0 || sj == 0;
+            const int end_row = last || j % 8 == 7 || sj == plen - 1;
+            int32_t x, y, x0, x1;
+            if (j < 0 || j > 15)
+                continue;
+            x = ST_X + (j % 8) * ST_CW;
+            y = ST_Y + (j / 8) * (ST_CH + 4) + ST_CH - 4 - ln * 4;
+            x0 = k == 0 ? x + 3 : start_row ? x + 1 : x - 2;
+            if (last)
+                x1 = c == 1 ? x + 3 + ((ST_CW - 8) * rem + 2) / 4 : x + (ST_CW - 5) * rem / 4;
+            else
+                x1 = end_row ? x + ST_CW - 5 : x + ST_CW;
+            ui_r(x0, y, x1 - x0, HRC(2, 0, h0 ? CK_SEL : CK_DIM));
+            if (to_next)                             /* it goes on: past the bar, or round to the start */
+                for (int a = 0; a < 3; a++)
+                    ui_r(x + ST_CW - 5 + a, y - 2 + a, 1, HRC(6 - 2 * a, 0, h0 ? CK_SEL : CK_TEXT));
+            if (from_prev)                           /* it came from another bar (or round from the end) */
+                for (int a = 0; a < 3; a++)
+                    ui_r(x + a, y - 2 + a, 1, HRC(6 - 2 * a, 0, h0 ? CK_SEL : CK_TEXT));
+        }
+    }
+}
 /* WEAVE's Steps: the bar of its pattern, each step the tracks it weaves (names; more: "+n") and how long (the bar) */
 static void draw_weave_steps(void)
 {
@@ -5616,18 +5681,41 @@ static __attribute__((noinline)) void draw_steps_as(void)
             ui_t(x + 6, 0, t, FCAP(FT_XS, AL_C, b == ui.bar || (b == pb && playing()) ? CK_BG : CK_TEXT, 15));
         }
     }
+    enum { ST_MAX_LANE = 6 };
+    int plen = tp_len(tp) < 1 ? 1 : tp_len(tp) > NSTEP ? NSTEP : tp_len(tp), b0 = ui.bar * 16;
+    uint8_t occ[NSTEP], lane[NSTEP], cell_bg[16], cell_fl[16];
+    memset(occ, 0, (size_t)plen);
+    for (int s0 = 0; s0 < plen; s0++) {
+        const int h0 = s0 >= b0 && s0 < b0 + 16 && (ui.held >> (s0 - b0) & 1u);
+        int q = step_bar_q(pst(tp, s0), drum, h0), c, ln = 0;
+        uint8_t used = 0;
+        if (!q) {
+            lane[s0] = 0xFFu;
+            continue;
+        }
+        if (q > plen * 4)
+            q = plen * 4;
+        c = (q + 3) / 4;
+        for (int k = 0; k < c; k++)
+            used |= occ[(s0 + k) % plen];
+        while (ln < ST_MAX_LANE - 1 && (used >> ln & 1u))
+            ln++;
+        lane[s0] = (uint8_t)ln;
+        for (int k = 0; k < c; k++)
+            occ[(s0 + k) % plen] |= (uint8_t)(1u << ln);
+    }
     for (int i = 0; i < 16; i++) {
-        int s = ui.bar * 16 + i, in = s < slen, held = ui.held >> i & 1u, on, implicit;
+        int s = b0 + i, in = s < slen, held = ui.held >> i & 1u, on, implicit;
         const step_t *st = pst(tp, s);
         int32_t x = ST_X + (i % 8) * ST_CW, y = ST_Y + (i / 8) * (ST_CH + 4);
-        uint32_t bg, fg;
-        hit_t hm;
+        uint32_t bg;
         on = in && (pl_type(trk) == PL_RAND ? step_slot_on(&pats, tp, s) : step_on(st, trk));
         implicit = on && pl_type(trk) == PL_RAND && !step_slot_set(&pats, tp, s);   /* none set: all on, shown plain */
         bg = !in ? CK_BG : on && !implicit ? CK_TINT : CK_PANEL;
         if (playing() && s == ph && in)
             bg = on ? CK_NOW : CK_NOW_T;
-        fg = bg == CK_NOW ? CK_BG : CK_TEXT;
+        cell_bg[i] = (uint8_t)bg;
+        cell_fl[i] = (uint8_t)((on ? 1u : 0u) | (implicit ? 2u : 0u));
         ui_r(x, y, ST_CW - 2, HRC(ST_CH, 4, bg));
         if (!in)
             ui_fr(x, y, ST_CW - 2, HFR(ST_CH, 4, CK_LINE, CK_BG));
@@ -5638,6 +5726,14 @@ static __attribute__((noinline)) void draw_steps_as(void)
             ui_fr(x, y, ST_CW - 2, HFR(ST_CH, 4, CK_SEL, bg)), ui_fr(x + 1, y + 1, ST_CW - 4, HFR(ST_CH - 2, 3, CK_SEL, bg));
         if ((ui.rec_armed && s == ui.cursor) || (seq.rec_wait && s == 0 && (ui.frame / 8 & 1u)))
             ui_fr(x, y, ST_CW - 2, HFR(ST_CH, 4, CK_REC, bg));
+    }
+    draw_step_bars(tp, drum, lane, plen, b0, 0);     /* non-held stacked bars behind cell text & marks */
+    for (int i = 0; i < 16; i++) {
+        int s = b0 + i, on = cell_fl[i] & 1, implicit = cell_fl[i] >> 1 & 1;
+        const step_t *st = pst(tp, s);
+        int32_t x = ST_X + (i % 8) * ST_CW, y = ST_Y + (i / 8) * (ST_CH + 4);
+        uint32_t bg = cell_bg[i], fg = bg == CK_NOW ? CK_BG : CK_TEXT;
+        hit_t hm;
         num_s((uint32_t)s + 1u, t);
         ui_t(x + 4, y + ST_NUM, t, FSPEC(FT_XS, AL_L, bg == CK_NOW ? CK_BG : CK_DIM));
         /* the cell, top down, every row in the small font (ink rows from the cell's top): the number and the lock's
@@ -5750,35 +5846,8 @@ static __attribute__((noinline)) void draw_steps_as(void)
         if (step_has_lock(pats.lane, trk, pt, s))
             ui_r(x + ST_CW - 9, y + 3, 4, HRC(4, 2, CK_REC));
     }
-    {   /* lengths: a bar from a step across the steps its note covers, past the bar and round from the pattern's end
-         * to its start; an arrow where it goes on onto another bar (or round), one in where it came from one */
-        int plen = tp_len(tp) < 1 ? 1 : tp_len(tp) > NSTEP ? NSTEP : tp_len(tp), b0 = ui.bar * 16;
-        for (int s0 = 0; s0 < plen; s0++) {
-            const step_t *st = pst(tp, s0);
-            int c = step_cover(st);
-            if (step_empty(st) || c < 2)
-                continue;
-            if (c > plen)
-                c = plen;
-            for (int k = 0; k < c; k++) {
-                int sj = (s0 + k) % plen, j = sj - b0, last = k == c - 1;
-                int32_t x, y, x0, x1;
-                if (j < 0 || j > 15)
-                    continue;
-                x = ST_X + (j % 8) * ST_CW;
-                y = ST_Y + (j / 8) * (ST_CH + 4) + ST_CH - 4;
-                x0 = k == 0 ? x + 3 : x - 2;
-                x1 = last || j == 15 || j % 8 == 7 || sj == plen - 1 ? x + ST_CW - 5 : x + ST_CW;
-                ui_r(x0, y, x1 - x0, HRC(2, 0, CK_DIM));   /* rows 42-43, under the marks */
-                if (!last && (j == 15 || sj == plen - 1))   /* it goes on: past the bar, or round to the start */
-                    for (int q = 0; q < 3; q++)
-                        ui_r(x + ST_CW - 5 + q, y - 2 + q, 1, HRC(6 - 2 * q, 0, CK_TEXT));
-                if (k && (j == 0 || sj == 0))     /* it came from another bar (or round from the end) */
-                    for (int q = 0; q < 3; q++)
-                        ui_r(x + q, y - 2 + q, 1, HRC(6 - 2 * q, 0, CK_TEXT));
-            }
-        }
-    }
+    if (ui.held)
+        draw_step_bars(tp, drum, lane, plen, b0, 1); /* held step's white bar on top */
     main_blit();
     }
 }
