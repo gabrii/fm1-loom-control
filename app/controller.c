@@ -85,16 +85,21 @@ static struct {
 
 static int ctl_rec_held(void) { return ctl.ports && (ctl.flags & CTL_F_REC_HOLD); }
 
+static void ctl_end_step_hold(void)
+{
+    ui.held = 0;
+    smv.keys = 0;
+    smv.on &= smv.rot;
+    ui.lockpg = ui.trickpg = 0;
+    lst.open = 0;
+    ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
+}
+
 static void ctl_clear_remote_holds(void)
 {
     ctl.flags &= (uint8_t)~CTL_F_REC_HOLD;
-    if (ctl.flags & CTL_F_STEP_HLD) {
-        ui.held = 0;
-        smv.keys = 0;
-        smv.on &= smv.rot;
-        ui.lockpg = ui.trickpg = 0;
-        ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
-    }
+    if (ctl.flags & CTL_F_STEP_HLD)
+        ctl_end_step_hold();
 }
 
 #define CTL_USB_STALL_MS 600u
@@ -137,7 +142,9 @@ static void ctl_drop_port(uint32_t port)
     if (port & TO_BLE_HOST)
         ctl_ble_r = ctl_ble_w;
     if (!ctl.ports) {
-        ctl.tw_trk = 0;
+        ctl.snap_stage = SNAP_IDLE;
+        ctl.dw_trk = ctl.tw_trk = 0;
+        ctl.last_ph = 0xFFFFu;
         ctl_clear_remote_holds();
         ctl_clear_ext_notes(1);
     }
@@ -202,8 +209,11 @@ static void ctl_emit(uint32_t to, uint8_t msg, const uint8_t *body, uint32_t n, 
     uint32_t k = 6u;
     rp.b[0] = 0xF0u; rp.b[1] = LCP_HDR0; rp.b[2] = LCP_HDR1; rp.b[3] = LCP_HDR2;
     rp.b[4] = LCP_VER; rp.b[5] = msg;
-    if (with_rev)
+    if (with_rev) {
+        if (with_rev > 1)
+            ctl.rev = (uint8_t)((ctl.rev + 1u) & 0x7Fu);
         rp.b[k++] = ctl.rev;
+    }
     for (uint32_t i = 0; i < n; i++)
         rp.b[k++] = body[i] & 0x7Fu;
     rp.b[k++] = 0xF7u;
@@ -235,10 +245,26 @@ static int ctl_diff_emit(uint32_t to, uint8_t msg, const uint8_t *cur, uint8_t *
     if (!ctl_tx_room(to, n + 8u))
         return 0;
     memcpy(cache, cur, n);
-    if (!force)
-        ctl.rev = (uint8_t)((ctl.rev + 1u) & 0x7Fu);
-    ctl_emit(to, msg, cur, n, 1);
+    ctl_emit(to, msg, cur, n, force ? 1 : 2);
     return 1;
+}
+
+static void ctl_h16_emit(uint32_t to, uint8_t msg, const uint8_t *b, uint32_t n, uint16_t *cache, int force)
+{
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++)
+        h = hash_u(h, b[i]);
+    uint16_t h16 = (uint16_t)(h ^ (h >> 16));
+    if ((!force && h16 == *cache) || !ctl_tx_room(to, n + 8u))
+        return;
+    *cache = h16;
+    ctl_emit(to, msg, b, n, force ? 1 : 2);
+}
+
+static void ctl_inv_pdesc(int p0, int p1)
+{
+    for (int p = p0; p < p1; p++)
+        ctl.c_pdesc[p] ^= 0xFFu;
 }
 
 static uint32_t ctl_put_str(uint8_t *dst, const char *s, uint32_t max)
@@ -377,8 +403,6 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
         return 0;
     if (!ctl_tx_room(to, 44u))
         return 0;
-    if (mode != 1)
-        ctl.rev = (uint8_t)((ctl.rev + 1u) & 0x7Fu);
     b[0] = (uint8_t)trk; b[1] = (uint8_t)pid; b[2] = d.flags;
     uint8_t *p = b + 3;
     if (desc) {
@@ -388,7 +412,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
         p = ctl_p14(ctl_p14(p, d.val), d.live >= 0 ? (uint32_t)d.live : LCP_NONE_14);
     }
     p += ctl_put_str(p, d.txt, 14u);
-    ctl_emit(to, desc ? LCP_MSG_PARAM_DESC : LCP_MSG_PARAM_STATE, b, (uint32_t)(p - b), 1);
+    ctl_emit(to, desc ? LCP_MSG_PARAM_DESC : LCP_MSG_PARAM_STATE, b, (uint32_t)(p - b), mode == 1 ? 1 : 2);
     if (trk == inst_trk()) {
         ctl.c_pdesc[pid] = dh; ctl.c_pval[pid] = vh; ctl.c_plive[pid] = lv; ctl.c_pflags[pid] = d.flags;
     }
@@ -400,30 +424,16 @@ static void ctl_sync_track(uint32_t to, int t, int force)
 {
     const uint8_t *par = proj.trk[t].par;
     uint16_t ink = trk_ink(t);
-    uint8_t b[30];
-    int ks = kit_slot(t), eng = par[TP_ENGINE];
-    const char *nm = proj.trk[t].name;
-    uint32_t h = hash_u(2166136261u, (uint32_t)tp_midi_ch(par, t) | (uint32_t)(par[TP_CHAN] & 1u) << 4 |
-                                     (uint32_t)eng << 5 | (uint32_t)(ks + 1) << 10 |
-                                     (uint32_t)(ctl.edited >> t & 1u) << 15 | (uint32_t)ink << 16);
-    for (int i = 0; i < NAME_LEN && nm[i]; i++)
-        h = hash_u(h, (uint8_t)nm[i]);
-    uint16_t h16 = (uint16_t)(h ^ (h >> 16));
-    if ((!force && h16 == ctl.c_trk_h[t]) || !ctl_tx_room(to, 36u))
-        return;
-    ctl.c_trk_h[t] = h16;
-    if (!force)
-        ctl.rev = (uint8_t)((ctl.rev + 1u) & 0x7Fu);
+    int ks = kit_slot(t);
     uint32_t r5 = ink >> 11, g6 = (ink >> 5) & 63u, b5 = ink & 31u;
-    b[0] = (uint8_t)t; b[1] = (uint8_t)tp_midi_ch(par, t); b[2] = par[TP_CHAN] & 1u;
-    b[3] = (uint8_t)eng; b[4] = ks >= 0 ? (uint8_t)ks : LCP_NONE_7;
-    b[5] = (uint8_t)((r5 << 2) | (r5 >> 3));
-    b[6] = (uint8_t)((g6 << 1) | (g6 >> 5));
-    b[7] = (uint8_t)((b5 << 2) | (b5 >> 3));
-    b[8] = (ctl.edited >> t & 1u) ? LCP_PK_EDITED : 0u;
-    b[9] = 0x7Fu; b[10] = 0x7Fu;
-    uint32_t n = 11u + ctl_put_str(b + 11, nm, NAME_LEN);
-    ctl_emit(to, LCP_MSG_TRACK_INFO, b, n, 1);
+    uint8_t b[30] = {
+        (uint8_t)t, (uint8_t)tp_midi_ch(par, t), par[TP_CHAN] & 1u, par[TP_ENGINE],
+        ks >= 0 ? (uint8_t)ks : LCP_NONE_7,
+        (uint8_t)((r5 << 2) | (r5 >> 3)), (uint8_t)((g6 << 1) | (g6 >> 5)), (uint8_t)((b5 << 2) | (b5 >> 3)),
+        (ctl.edited >> t & 1u) ? LCP_PK_EDITED : 0u, 0x7Fu, 0x7Fu
+    };
+    uint32_t n = 11u + ctl_put_str(b + 11, proj.trk[t].name, NAME_LEN);
+    ctl_h16_emit(to, LCP_MSG_TRACK_INFO, b, n, &ctl.c_trk_h[t], force);
 }
 
 static void ctl_sync_sel(uint32_t to, int force)
@@ -436,14 +446,12 @@ static void ctl_sync_sel(uint32_t to, int force)
     int pg_chg = !force && cur[3] != ctl.c_sel[3];
     if (ctl_diff_emit(to, LCP_MSG_TRACK_SELECTED, cur, ctl.c_sel, 4u, force)) {
         if (inst_chg)
-            for (int p = 0; p < LCP_NPARAM; p++) ctl.c_pdesc[p] ^= 0xFFu;
+            ctl_inv_pdesc(0, LCP_NPARAM);
         else {
-            if (ds_chg) {
-                ctl.c_pdesc[0] ^= 0xFFu; ctl.c_pdesc[1] ^= 0xFFu;
-                for (int p = 4; p < 8; p++) ctl.c_pdesc[p] ^= 0xFFu;
-            }
-            if (pg_chg || ui_chg)
-                for (int p = 4; p < 8; p++) ctl.c_pdesc[p] ^= 0xFFu;
+            if (ds_chg)
+                ctl_inv_pdesc(0, 2);
+            if (ds_chg || pg_chg || ui_chg)
+                ctl_inv_pdesc(4, 8);
         }
     }
 }
@@ -522,16 +530,7 @@ static void ctl_sync_pats(uint32_t to, int force)
                 pcur[16 + bit / 7] |= (uint8_t)(1u << (bit % 7));
             }
     }
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < 26; i++)
-        h = hash_u(h, pcur[i]);
-    uint16_t h16 = (uint16_t)(h ^ (h >> 16));
-    if ((!force && h16 == ctl.c_pat_h) || !ctl_tx_room(to, 34u))
-        return;
-    ctl.c_pat_h = h16;
-    if (!force)
-        ctl.rev = (uint8_t)((ctl.rev + 1u) & 0x7Fu);
-    ctl_emit(to, LCP_MSG_PATTERN_STATE, pcur, 26u, 1);
+    ctl_h16_emit(to, LCP_MSG_PATTERN_STATE, pcur, 26u, &ctl.c_pat_h, force);
 }
 
 static uint8_t *ctl_p16(uint8_t *p, uint16_t m)
@@ -550,13 +549,8 @@ static uint16_t ctl_track_page_hash(int trk, int page, uint16_t out[3], int *out
         return 0x5AA5u;
     }
     const tpat_t *tp = tpat(trk);
-    int slen = shown_len(trk), plen = tp_len(tp);
-    if (slen < 1) slen = 1;
-    if (plen < 1) plen = 1;
-    if (plen > NSTEP) plen = NSTEP;
-    int max_pg = (slen - 1) / 16;
-    if (page < 0) page = 0;
-    if (page > max_pg) page = max_pg;
+    int slen = clampi(shown_len(trk), 1, NSTEP), plen = clampi(tp_len(tp), 1, NSTEP);
+    page = clampi(page, 0, (slen - 1) / 16);
     int b0 = page * 16;
     uint16_t sm = 0, tm = 0;
     for (int i = 0; i < 16; i++) {
@@ -569,12 +563,13 @@ static uint16_t ctl_track_page_hash(int trk, int page, uint16_t out[3], int *out
     }
     for (int s0 = 0; s0 < plen; s0++) {
         const step_t *st = pat_st(&pats, tp, s0);
-        int c = step_cover(st);
-        if (step_empty(st) || c < 2) continue;
+        if (step_empty(st)) continue;
+        int c = st->len ? (step_len_q(st->len) + 3) / 4 : 1;
+        if (c < 2) continue;
         if (c > plen) c = plen;
         for (int k = 1; k < c; k++) {
             int j = ((s0 + k) % plen) - b0;
-            if (j >= 0 && j < 16)
+            if ((unsigned)j < 16u)
                 tm |= (uint16_t)(1u << j);
         }
     }
@@ -597,7 +592,8 @@ static void ctl_send_track_steps(uint32_t to, int trk, int page)
     uint8_t b[13];
     b[0] = (uint8_t)trk; b[1] = (uint8_t)pg;
     uint8_t *p = ctl_p14(b + 2, (uint32_t)len);
-    p = ctl_p16(ctl_p16(ctl_p16(p, m[0]), m[1]), m[2]);
+    for (int i = 0; i < 3; i++)
+        p = ctl_p16(p, m[i]);
     ctl.tw_trk = (uint8_t)(trk + 1); ctl.tw_pg = (uint8_t)pg; ctl.tw_h = h;
     ctl_emit(to, LCP_MSG_TRACK_STEPS, b, (uint32_t)(p - b), 1);
 }
@@ -611,9 +607,8 @@ static uint16_t ctl_drum_page_hash(int trk, int page, uint16_t masks[NDRUM], int
         return 0xA55Au;
     }
     const tpat_t *tp = tpat(trk);
-    int len = tp_len(tp), max_pg = (len - 1) / 16;
-    if (page < 0) page = 0;
-    if (page > max_pg) page = max_pg;
+    int len = tp_len(tp);
+    page = clampi(page, 0, (len - 1) / 16);
     uint32_t h = hash_u(2166136261u, (uint32_t)cur_pat(trk) | (uint32_t)len << 8 | (uint32_t)page << 20);
     memset(masks, 0, NDRUM * sizeof *masks);
     for (int i = 0; i < 16; i++) {
@@ -797,7 +792,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                 kit_sound_step(t, snd, d);
                 if (t == inst_trk()) {
                     ui.dsound = (uint8_t)snd;
-                    for (int p = 0; p < LCP_NPARAM; p++) ctl.c_pdesc[p] ^= 0xFFu;
+                    ctl_inv_pdesc(0, LCP_NPARAM);
                 }
                 ctl.edited |= (uint8_t)(1u << t);
             }
@@ -965,8 +960,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             if (ui.page != P_STEPS) button_up(B_SEQ);
             ui.freeplay = 0;
         } else if (a[0] == 8u || a[0] == 9u) {
-            if (a[0] == 8u) ctl.flags |= CTL_F_REC_HOLD;
-            else ctl.flags &= (uint8_t)~CTL_F_REC_HOLD;
+            ctl.flags = (uint8_t)((ctl.flags & ~CTL_F_REC_HOLD) | (a[0] == 8u ? CTL_F_REC_HOLD : 0u));
         } else if (a[0] == 10u || a[0] == 11u) {
             if (!step_held()) rc = LCP_ERR_STATE;
             else {
@@ -985,7 +979,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                     if (grp_index(ui.page) < 0)
                         ui.page = (uint8_t)grp_page(page_group(ui.page), 0);
                     ctl.edited &= (uint8_t)~(1u << t);
-                    for (int p = 0; p < LCP_NPARAM; p++) ctl.c_pdesc[p] ^= 0xFFu;
+                    ctl_inv_pdesc(0, LCP_NPARAM);
                 }
             }
         } else {
@@ -996,19 +990,13 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
     case LCP_CMD_TRACK_STEPS_GET: {
         if (a[1] == 0x7Eu) {
             ctl.tw_trk = 0;
-            if (ctl.flags & CTL_F_STEP_HLD) {
-                ui.held = 0; smv.keys = 0; smv.on &= smv.rot; ui.lockpg = ui.trickpg = 0;
-                ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
-            }
+            if (ctl.flags & CTL_F_STEP_HLD) ctl_end_step_hold();
             break;
         }
         int t = ctl_seqt(a[0]);
         if (t < 0 || (a[1] >= NSTEP / 16 && a[1] != LCP_NONE_7)) { rc = LCP_ERR_RANGE; break; }
         int pg = a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1];
-        if (!pat_none(t)) {
-            int max_pg = (shown_len(t) - 1) / 16;
-            if (pg > max_pg) pg = max_pg;
-        } else pg = 0;
+        pg = pat_none(t) ? 0 : clampi(pg, 0, (shown_len(t) - 1) / 16);
         if (t == sel_trk() && steps_page(ui.page) && a[1] != LCP_NONE_7)
             ui.bar = (uint8_t)pg;
         ctl_send_ack(src, req, cmd, LCP_ERR_OK);
@@ -1022,44 +1010,28 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         if (t != sel_trk()) track_select(t);
         if (!steps_page(ui.page)) { ui.page = P_STEPS; ui.touched = -1; }
         ui.freeplay = 0;
-        int slen = shown_len(t), max_pg = (slen > 0 ? slen - 1 : 0) / 16;
-        int pg = down ? (a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1]) : (int)ui.bar;
-        if (pg > max_pg) pg = max_pg;
-        if (down) ui.bar = (uint8_t)pg;
+        int slen = shown_len(t), pg = down && a[1] != LCP_NONE_7 ? (int)a[1] : (int)ui.bar;
+        pg = clampi(pg, 0, (slen > 0 ? slen - 1 : 0) / 16);
         if (down) {
+            ui.bar = (uint8_t)pg;
             if (pg * 16 + w >= slen) { rc = LCP_ERR_RANGE; break; }
-            if (ui.held && smv.keys) {
-                ctl_send_ack(src, req, cmd, LCP_ERR_OK);
-                return;
-            }
+            if (ui.held && smv.keys) break;
             ui.touched = -1;
             smv.keys = 0;
             if (ui.held) {
-                int alone = !(ui.held & (ui.held - 1u));
-                ui.len_key = (uint8_t)(alone && !ui.len_key && w > ui.held_first ? w + 1 : 0);
+                ui.len_key = (uint8_t)(!(ui.held & (ui.held - 1u)) && !ui.len_key && w > ui.held_first ? w + 1 : 0);
                 if (ui.len_key) ui.held_used = 0;
-                ui.held |= (uint16_t)(1u << w);
                 ui.held_multi = 1;
             } else {
-                ui.held = (uint16_t)(1u << w);
                 ui.held_first = (uint8_t)w;
-                ui.held_used = 0;
-                ui.held_multi = 0;
-                ui.held_pg = 0;
-                ui.len_key = 0;
+                ui.held_used = ui.held_multi = ui.held_pg = ui.len_key = 0;
                 ctl.step_t = (uint16_t)plat_ms();
             }
+            ui.held |= (uint16_t)(1u << w);
             ctl.flags |= CTL_F_STEP_HLD;
         } else if (smv.keys >> w & 1u) {
             smv.keys &= (uint16_t)~(1u << w);
-            if (!smv.keys) {
-                ui.held = 0;
-                ui.lockpg = ui.trickpg = 0;
-                lst.open = 0;
-                ui.touched = -1;
-                smv.on &= smv.rot;
-                ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
-            }
+            if (!smv.keys) { ctl_end_step_hold(); ui.touched = -1; }
         } else if (ui.held >> w & 1u) {
             if (ui.len_key && (ui.held >> (ui.len_key - 1) & 1u) && (w == ui.len_key - 1 || w == ui.held_first)) {
                 if (!ui.held_used)
@@ -1070,14 +1042,8 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             if (!ui.held_used && !ui.held_multi && (uint16_t)(plat_ms() - ctl.step_t) < STEP_TAP_MS)
                 step_toggle(w);
             ui.held &= (uint16_t)~(1u << w);
-            if (!ui.held) {
-                smv.on &= smv.rot;
-                ui.lockpg = ui.trickpg = 0;
-                lst.open = 0;
-                ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
-            } else {
-                held_first_fix();
-            }
+            if (!ui.held) ctl_end_step_hold();
+            else held_first_fix();
             ui.touched = -1;
         }
         ctl_send_ack(src, req, cmd, LCP_ERR_OK);
@@ -1222,6 +1188,10 @@ static void ctl_midi_pkt(uint32_t pkt)
 }
 
 /* ---- Main-loop service ---- */
+static void (*const CTL_SYNC_FN[5])(uint32_t, int) = {
+    ctl_sync_sel, ctl_sync_scenes, ctl_sync_trans, ctl_sync_mutes, ctl_sync_pats
+};
+
 __attribute__((noinline)) static void ctl_frame(void)
 {
     if (!ctl.ports) return;
@@ -1230,33 +1200,20 @@ __attribute__((noinline)) static void ctl_frame(void)
         ctl_drop_port(TO_BLE_HOST);
     if ((ctl.ports & TO_USB) && ctl_usb_dead(now))
         ctl_drop_port(TO_USB);
-    if (!ctl.ports) {
-        ctl.snap_stage = SNAP_IDLE;
-        ctl.hello_pend = 0;
-        ctl.dw_trk = 0;
-        ctl.last_ph = 0xFFFFu;
-        ctl_clear_ext_notes(1);
-        return;
-    }
+    if (!ctl.ports) return;
     uint32_t to = ctl.ports;
 
     /* Flush any deferred HELLO_REPLY before streaming snapshot or live deltas */
     if (ctl.hello_pend) {
-        uint32_t hp = ctl.hello_pend & to;
-        if (!hp) {
-            ctl.hello_pend = 0;
-        } else {
-            if ((hp & TO_USB) && ctl_tx_room(TO_USB, 20u)) {
-                ctl_emit_hello_reply(TO_USB, ctl.hello_req);
-                ctl.hello_pend &= (uint8_t)~TO_USB;
+        static const uint8_t HP[2] = {TO_USB, TO_BLE_HOST};
+        ctl.hello_pend &= (uint8_t)to;
+        for (int i = 0; i < 2; i++)
+            if ((ctl.hello_pend & HP[i]) && ctl_tx_room(HP[i], 20u)) {
+                ctl_emit_hello_reply(HP[i], ctl.hello_req);
+                ctl.hello_pend &= (uint8_t)~HP[i];
             }
-            if ((hp & TO_BLE_HOST) && ctl_tx_room(TO_BLE_HOST, 20u)) {
-                ctl_emit_hello_reply(TO_BLE_HOST, ctl.hello_req);
-                ctl.hello_pend &= (uint8_t)~TO_BLE_HOST;
-            }
-            if (ctl.hello_pend & to)
-                return;
-        }
+        if (ctl.hello_pend)
+            return;
     }
 
     if (ctl.proj_gen != ctl.seen_gen) { ctl.seen_gen = ctl.proj_gen; ctl_snap_start(0u, 0x7Fu, to); }
@@ -1272,11 +1229,7 @@ __attribute__((noinline)) static void ctl_frame(void)
                 ctl_emit(sto, LCP_MSG_STATE_BOUNDARY, b, 5u, 0);
                 if (st == SNAP_END) { ctl.snap_stage = SNAP_IDLE; break; }
             } else if (st < SNAP_SEL) { if (ctl.snap_sec & 1u) ctl_sync_track(sto, st - SNAP_TRK0, 1); }
-            else if (st == SNAP_SEL) { if (ctl.snap_sec & 1u) ctl_sync_sel(sto, 1); }
-            else if (st == SNAP_SCENES) { if (ctl.snap_sec & 2u) ctl_sync_scenes(sto, 1); }
-            else if (st == SNAP_TRANS) { if (ctl.snap_sec & 4u) ctl_sync_trans(sto, 1); }
-            else if (st == SNAP_MUTES) { if (ctl.snap_sec & 8u) ctl_sync_mutes(sto, 1); }
-            else if (st == SNAP_PAT) { if (ctl.snap_sec & 16u) ctl_sync_pats(sto, 1); }
+            else if (st <= SNAP_PAT) { int idx = st - SNAP_SEL; if (ctl.snap_sec & (1u << idx)) CTL_SYNC_FN[idx](sto, 1); }
             else { if (ctl.snap_sec & 32u) ctl_sync_param(sto, inst_trk(), st - SNAP_PRM0, 1); }
             ctl.snap_stage = (uint8_t)(st + 1u);
         }
@@ -1287,10 +1240,7 @@ __attribute__((noinline)) static void ctl_frame(void)
         int it = inst_trk(), pb = 4;
         ctl_sync_sel(to, 0);
         for (int t = 0; t < NTRK; t++) ctl_sync_track(to, t, 0);
-        ctl_sync_scenes(to, 0);
-        ctl_sync_trans(to, 0);
-        ctl_sync_mutes(to, 0);
-        if (ctl.caps & LCP_CAP_PATSONG) ctl_sync_pats(to, 0);
+        for (int i = 1; i < ((ctl.caps & LCP_CAP_PATSONG) ? 5 : 4); i++) CTL_SYNC_FN[i](to, 0);
         for (int p = 0; p < LCP_NPARAM && pb > 0; p++)
             if (ctl_sync_param(to, it, p, 0)) pb--;
         if (ctl.dw_trk > 0) {
@@ -1303,10 +1253,11 @@ __attribute__((noinline)) static void ctl_frame(void)
         }
         if (ctl.tw_trk > 0) {
             int tt = is_seqt(sel_trk()) && !mod_sel() ? sel_trk() : it;
-            int tpg = (tt == sel_trk() && steps_page(ui.page)) ? (int)ui.bar : (int)ctl.tw_pg;
+            int on_steps = tt == sel_trk() && steps_page(ui.page);
+            int tpg = on_steps ? (int)ui.bar : (int)ctl.tw_pg;
             if (ctl.tw_trk != (uint8_t)(tt + 1)) {
                 ctl.tw_trk = (uint8_t)(tt + 1);
-                tpg = (tt == sel_trk() && steps_page(ui.page)) ? (int)ui.bar : 0;
+                tpg = on_steps ? (int)ui.bar : 0;
                 ctl.tw_h ^= 0xFFFFu;
             }
             uint16_t tm[3];

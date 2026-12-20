@@ -5701,16 +5701,14 @@ static void kit_sound_step(int trk, int snd, int d)
     int at = -1, to, all, k;
     if (!is_drum(trk) || snd < 0 || snd >= DL_NSOUND)
         return;
-    if (kit_snd_trk == (uint8_t)trk && kit_snd_last[snd] < NKITS &&
-        kit_snd_load(kit_snd_last[snd], img) >= 0 && kit_snd_match(par, img, snd))
-        at = kit_snd_last[snd];
-    if (at < 0 && ui.pick_kit < NKITS &&
-        kit_snd_load(ui.pick_kit, img) >= 0 && kit_snd_match(par, img, snd))
-        at = ui.pick_kit;
-    for (k = 0; k < NKITS && at < 0; k++)
-        if ((k < NFKITS || user_kit_name[k - NFKITS][0]) &&
+    for (int i = -2; i < NKITS && at < 0; i++) {
+        k = i == -2 ? (kit_snd_trk == (uint8_t)trk ? kit_snd_last[snd] : NKITS)
+          : i == -1 ? ui.pick_kit
+                    : i;
+        if (k < NKITS && (k < NFKITS || user_kit_name[k - NFKITS][0]) &&
             kit_snd_load(k, img) >= 0 && kit_snd_match(par, img, snd))
             at = k;
+    }
     k = kit_next_slot(at, d, &to, &all);
     if (kit_snd_load(k, img) < 0)
         return;
