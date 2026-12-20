@@ -1556,8 +1556,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "kn_arrows",
-            title = "Presets (▲/▼), Engine (Shift+▲/▼) & ◀/▶",
-            detail = "Tap ▲/▼ to step presets or kits; hold Shift + ▲/▼ to step engines. ◀/▶ slide a held Sequencer step or paginate multi-page Scenes & Sequencers.",
+            title = "Presets (▲/▼), Drum Key Swap & Engine (Shift+▲/▼)",
+            detail = "Tap ▲/▼ to step presets or kits; hold a drum pad + ▲/▼ in Drums mode to swap just that drum sound across kit presets; hold Shift + ▲/▼ to step engines. ◀/▶ slide a held Sequencer step or paginate multi-page Scenes & Sequencers.",
             durationMs = 4_600L,
         ),
         GuideActionInfo(

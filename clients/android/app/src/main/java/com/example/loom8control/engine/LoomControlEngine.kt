@@ -892,9 +892,21 @@ class LoomControlEngine(
                 uiDirty = true
             }
 
-            // Up (64) / Down (65): preset / kit step; Shift + Up/Down steps engine (like EDIT + ALGORITHM)
-            64 -> if (shift) actionEngineStep(cfg.presetUpDir) else actionPresetStep(cfg.presetUpDir)
-            65 -> if (shift) actionEngineStep(-cfg.presetUpDir) else actionPresetStep(-cfg.presetUpDir)
+            // Up (64) / Down (65): preset / kit step;
+            // Shift + Up/Down steps engine (like EDIT + ALGORITHM);
+            // Held drum pad + Up/Down steps just that drum sound across kit presets.
+            64 -> if (shift) {
+                shiftUsed = true
+                actionEngineStep(cfg.presetUpDir)
+            } else {
+                actionPresetStep(cfg.presetUpDir)
+            }
+            65 -> if (shift) {
+                shiftUsed = true
+                actionEngineStep(-cfg.presetUpDir)
+            } else {
+                actionPresetStep(-cfg.presetUpDir)
+            }
 
             // Side 1 / CLIP STOP (82): toggle Scenes mode <-> Home (FREE 4-row meters)
             82 -> actionToggleMode(PadMode.SCENES)
@@ -1732,7 +1744,8 @@ class LoomControlEngine(
                 val mp = drumMaxPage() + 1
                 val label = if (hd != null) LcpConstants.DRUM_NAMES.getOrElse(hd - 1) { "#$hd" } else "ALL DRUMS"
                 val pgHint = if (mp > 1) "  ·  ◀ ▶ page" else ""
-                "DRUM SEQ  ·  $label  ·  Steps $s0–$s1 (Pg ${drumPage + 1}/$mp)$pgHint"
+                val kitHint = if (hd != null) "  ·  ▲▼ kit" else ""
+                "DRUM SEQ  ·  $label  ·  Steps $s0–$s1 (Pg ${drumPage + 1}/$mp)$pgHint$kitHint"
             }
 
             footer.isNotEmpty() -> footer
@@ -2416,6 +2429,20 @@ class LoomControlEngine(
 
     private fun actionPresetStep(dir: Int) {
         disarmConfirm(silent = false)
+        val hd = activeHeldDrum()
+        if (hd != null && isKitReady()) {
+            val snd0 = hd - 1
+            sendLcp(LcpConstants.CMD_PRESET_STEP, cfg.kitTrack - 1, s7(dir), snd0)
+            if (play == 0) {
+                val kch = tracks[cfg.kitTrack - 1].ch
+                val pitch = (kitNote0 + snd0) and 0x7F
+                noteOn(kch, pitch, 100)
+            }
+            val nm = LcpConstants.DRUM_NAMES.getOrElse(snd0) { "D$hd" }
+            footer = "$nm kit preset"
+            uiDirty = true
+            return
+        }
         sendLcp(LcpConstants.CMD_PRESET_STEP, LcpConstants.NONE7, s7(dir))
     }
 
