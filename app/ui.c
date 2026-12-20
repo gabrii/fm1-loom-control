@@ -5619,10 +5619,28 @@ static void kit_kname(int k, char *t)
         t[i] = 0;
     }
 }
+static int kit_next_slot(int at, int d, int *out_to, int *out_all)
+{
+    int n = 0, k, all, to;
+    for (k = 0; k < NKITS; k++)                  /* (the kits there are; at: its place among them) */
+        if (k < NFKITS || user_kit_name[k - NFKITS][0]) {
+            if (k == at)
+                at = -2 - n;
+            n++;
+        }
+    all = n;
+    to = at <= -2 ? ((-2 - at + d) % all + all) % all : (d > 0 ? 0 : all - 1);
+    for (k = 0, n = 0; k < NKITS; k++)
+        if ((k < NFKITS || user_kit_name[k - NFKITS][0]) && n++ == to)
+            break;
+    *out_to = to;
+    *out_all = all;
+    return k;
+}
 static void kit_step(int trk, int d)
 {
     char t[24], a[16];
-    int at = -1, n = 0, to, k, all;
+    int at = -1, to, k, all;
     if (ui.pick_kit < NKITS) {
         kit_kname(ui.pick_kit, t);
         if (name_is(t, proj.trk[trk].name))
@@ -5636,17 +5654,7 @@ static void kit_step(int trk, int d)
         }
     if (at < 0 && (k = kit_stored(trk)) < NKITS) /* (no name of one: the kit its sounds are) */
         at = k;
-    for (k = 0; k < NKITS; k++)                  /* (the kits there are; at: its place among them) */
-        if (k < NFKITS || user_kit_name[k - NFKITS][0]) {
-            if (k == at)
-                at = -2 - n;
-            n++;
-        }
-    all = n;
-    to = at <= -2 ? ((-2 - at + d) % all + all) % all : (d > 0 ? 0 : all - 1);
-    for (k = 0, n = 0; k < NKITS; k++)
-        if ((k < NFKITS || user_kit_name[k - NFKITS][0]) && n++ == to)
-            break;
+    k = kit_next_slot(at, d, &to, &all);
     kit_quiet = (uint8_t)(2u | (plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND &&
                                 undo.trk == trk));
     act_kit_trk(trk, k);
@@ -5655,6 +5663,66 @@ static void kit_step(int trk, int d)
     ui.pick_kit = (uint8_t)k;
     kit_label(k, t);
     s_num(s_num(a, "KIT ", (uint32_t)to + 1u), "/", (uint32_t)all);
+    say(a, t);
+}
+/* step a single drum key's sound (snd: 0..DL_NSOUND-1) across factory & user kits without touching the other keys */
+static uint8_t kit_snd_last[DL_NSOUND];
+static uint8_t kit_snd_trk = 0xFFu;
+static int kit_snd_load(int k, uint8_t *img)
+{
+    if (k < NFKITS) {
+        kit_factory(k, img);
+        return 0;
+    }
+    return kit_load(k - NFKITS, img);
+}
+static int kit_snd_match(const uint8_t *par, const uint8_t *img, int snd)
+{
+    const int o1 = NAME_LEN + NTP_SOUND + (TP_DRUM(snd, 0) - TP_DRUM0);
+    const int o2 = NAME_LEN + NTP_SOUND + (TP_DRUMX(snd, 0) - TP_DRUM0);
+    return !memcmp(par + TP_DRUM(snd, 0), img + o1, DP_N) &&
+           !memcmp(par + TP_DRUMX(snd, 0), img + o2, DPX_N) &&
+           !memcmp(par + TP_DFE(snd, 0), img + KIT_LEN17 + snd * DFE_N, DFE_N);
+}
+static void kit_sound_step(int trk, int snd, int d)
+{
+    uint8_t img[KIT_LEN], *par = proj.trk[trk].par;
+    char t[24], a[24];
+    int at = -1, to, all, k;
+    if (!is_drum(trk) || snd < 0 || snd >= DL_NSOUND)
+        return;
+    if (kit_snd_trk == (uint8_t)trk && kit_snd_last[snd] < NKITS &&
+        kit_snd_load(kit_snd_last[snd], img) >= 0 && kit_snd_match(par, img, snd))
+        at = kit_snd_last[snd];
+    if (at < 0 && ui.pick_kit < NKITS &&
+        kit_snd_load(ui.pick_kit, img) >= 0 && kit_snd_match(par, img, snd))
+        at = ui.pick_kit;
+    for (k = 0; k < NKITS && at < 0; k++)
+        if ((k < NFKITS || user_kit_name[k - NFKITS][0]) &&
+            kit_snd_load(k, img) >= 0 && kit_snd_match(par, img, snd))
+            at = k;
+    k = kit_next_slot(at, d, &to, &all);
+    if (kit_snd_load(k, img) < 0)
+        return;
+    if (!(plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND && undo.trk == trk)) {
+        undo.t = plat_ms() - UNDO_RUN_MS;
+        undo_sound(trk);
+    }
+    memcpy(par + TP_DRUM(snd, 0), img + NAME_LEN + NTP_SOUND + (TP_DRUM(snd, 0) - TP_DRUM0), DP_N);
+    memcpy(par + TP_DRUMX(snd, 0), img + NAME_LEN + NTP_SOUND + (TP_DRUMX(snd, 0) - TP_DRUM0), DPX_N);
+    memcpy(par + TP_DFE(snd, 0), img + KIT_LEN17 + snd * DFE_N, DFE_N);
+    if (par[TP_DRUM(snd, DP_MODEL)] >= NDM)
+        par[TP_DRUM(snd, DP_MODEL)] = DM_KICK;
+    engine_set_all(trk);
+    mark_dirty();
+    kit_step_t = plat_ms();
+    if (kit_snd_trk != (uint8_t)trk) {
+        memset(kit_snd_last, NKITS, sizeof kit_snd_last);
+        kit_snd_trk = (uint8_t)trk;
+    }
+    kit_snd_last[snd] = (uint8_t)k;
+    kit_label(k, t);
+    s_num(s_num(s_cat(a, DL_SOUND_NAME[snd]), " ", (uint32_t)to + 1u), "/", (uint32_t)all);
     say(a, t);
 }
 static void kit_custom(void)                      /* custom back (the visit's undo step: the kit as it was), the step kept */

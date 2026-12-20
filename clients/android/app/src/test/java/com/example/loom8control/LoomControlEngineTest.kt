@@ -1127,4 +1127,62 @@ class LoomControlEngineTest {
         assertEquals(1, tapCmds.size)
         assertEquals(LcpConstants.UI_NAV_VIEW_NEXT, tapCmds[0][7].toInt() and 0xFF)
     }
+
+    @Test
+    fun heldDrumUpDownStepsSingleDrumKitPresetAndAuditionsWhenStopped() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        // Enter Drums mode (tap SOLO 83 without holding any track pad)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 83, 127), 1100L)
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), 83, 0), 1140L)
+        transport.drainLcpCommands()
+        transport.drainMidiNotes()
+
+        // Hold Kick pad (index 0 -> drum 1)
+        val kickPad = LoomControlEngine.indexToPad(0)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), kickPad.toByte(), 127), 1200L)
+        transport.drainLcpCommands()
+        transport.drainMidiNotes()
+
+        // Tap ▼ (65, dir +1 under default presetUpDir=-1) while stopped -> sends CMD_PRESET_STEP(trk=0, +1, snd=0) + audition noteOn
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 65, 127), 1250L)
+        val cmds = transport.drainLcpCommands()
+        assertEquals(1, cmds.size)
+        assertEquals(LcpConstants.CMD_PRESET_STEP, cmds[0][5].toInt() and 0xFF)
+        assertEquals(0, cmds[0][7].toInt() and 0xFF)  // kitTrack - 1
+        assertEquals(1, cmds[0][8].toInt() and 0xFF)  // dir +1
+        assertEquals(0, cmds[0][9].toInt() and 0xFF)  // snd 0 (Kick)
+        val audNotes = transport.drainMidiNotes()
+        assertEquals(1, audNotes.size)
+        assertEquals(0x90, audNotes[0][0].toInt() and 0xF0)
+        assertTrue(engine.buildUiState().footerText.contains("Kick"))
+        assertTrue(engine.buildUiState().footerText.contains("▲▼ kit"))
+
+        // While playing: tap ▲ (64, dir -1) -> sends CMD_PRESET_STEP(0, -1, 0) WITHOUT extra audition noteOn
+        engine.onFm1MidiMessage(
+            lcpFrame(LcpConstants.MSG_TRANSPORT_STATE, 2, 1, 0, 0, 0, 0, 0, 1200 and 0x7F, (1200 ushr 7) and 0x7F),
+            1300L,
+        )
+        transport.drainLcpCommands()
+        transport.drainMidiNotes()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 64, 127), 1350L)
+        val playCmds = transport.drainLcpCommands()
+        assertEquals(1, playCmds.size)
+        assertEquals(LcpConstants.CMD_PRESET_STEP, playCmds[0][5].toInt() and 0xFF)
+        assertEquals(0x7F, playCmds[0][8].toInt() and 0xFF) // s7(-1) = 0x7F
+        assertEquals(0, playCmds[0][9].toInt() and 0xFF)    // snd 0
+        assertTrue(transport.drainMidiNotes().isEmpty())
+
+        // Release Kick pad -> tap ▼ (65) now sends normal 2-arg whole-kit CMD_PRESET_STEP (no 3rd snd byte)
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), kickPad.toByte(), 0), 1400L)
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 65, 127), 1450L)
+        val kitCmds = transport.drainLcpCommands()
+        assertEquals(1, kitCmds.size)
+        assertEquals(LcpConstants.CMD_PRESET_STEP, kitCmds[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.NONE7, kitCmds[0][7].toInt() and 0xFF)
+        assertEquals(1, kitCmds[0][8].toInt() and 0xFF)
+        assertEquals(0xF7, kitCmds[0][9].toInt() and 0xFF) // frame ends right after dir
+    }
 }

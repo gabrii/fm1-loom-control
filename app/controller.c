@@ -789,7 +789,19 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         int t = ctl_trk(a[0]), d = (int)(int8_t)(a[1] << 1) >> 1;
         if (t < 0 || !d) rc = LCP_ERR_RANGE;
         else if (is_midi(t)) rc = LCP_ERR_UNSUP;
-        else {
+        else if (na >= 3) {
+            int snd = a[2];
+            if (!is_drum(t)) rc = LCP_ERR_UNSUP;
+            else if (snd >= DL_NSOUND) rc = LCP_ERR_RANGE;
+            else {
+                kit_sound_step(t, snd, d);
+                if (t == inst_trk()) {
+                    ui.dsound = (uint8_t)snd;
+                    for (int p = 0; p < LCP_NPARAM; p++) ctl.c_pdesc[p] ^= 0xFFu;
+                }
+                ctl.edited |= (uint8_t)(1u << t);
+            }
+        } else {
             if (is_drum(t)) kit_step(t, d);
             else preset_step(t, d);
             ctl.edited &= (uint8_t)~(1u << t);

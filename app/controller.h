@@ -34,7 +34,7 @@ enum {
     LCP_CMD_HELLO            = 0x01,  /* req, caps_lo, caps_hi, meter_ms */
     LCP_CMD_GET_STATE        = 0x02,  /* req, sections (0x7F = all) */
     LCP_CMD_SELECT_TRACK     = 0x03,  /* req, trk (0..7 or 0..AUX_MOD) */
-    LCP_CMD_PRESET_STEP      = 0x04,  /* req, trk (0..7 or 0x7F=active), dir (signed 7-bit) */
+    LCP_CMD_PRESET_STEP      = 0x04,  /* req, trk (0..7 or 0x7F=active), dir (signed 7-bit)[, snd (0..10: single drum key)] */
     LCP_CMD_PRESET_LOAD      = 0x05,  /* req, trk, kind (1..4), id_lo, id_hi */
     LCP_CMD_GET_PRESETS      = 0x06,  /* req, kind (1..4), eng (or 0x7F), from_lo, from_hi, count */
     LCP_CMD_PARAM_DELTA      = 0x07,  /* req, trk (or 0x7F), pid (0..15), delta (signed 7-bit) */

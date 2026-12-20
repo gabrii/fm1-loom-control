@@ -1014,6 +1014,53 @@ def test_step_move_engine_step_and_seq_snap_leds():
     print("  ok   P_STEPS snap LEDs, step move (UI_NAV 10/11 + OCT+ stuck-pad fix + auto-page), engine step (12/13)")
 
 
+def test_drum_sound_preset_step():
+    # Single-drum sound kit preset stepping via optional 3rd byte `snd` (0..10) on CMD_PRESET_STEP (0x04).
+    # Verify Loom -> Denim -> Linen -> Denim -> Loom on kick (snd=0) leaves snare (snd=1) untouched,
+    # works even when another track (T2) is selected, and rejects non-drum tracks & bad sound indices.
+    def sx(cmd: int, req: int, *args: int) -> str:
+        return "sysex " + lcp_hex(cmd, req, *args)
+
+    _, msgs = run_scenario([
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 40),
+        "wait 180",
+        "tap EDIT",
+        "wait 60",
+        # Step T1 kick (snd=0) +1 -> Denim (kit 1); snare (snd=1) stays Loom default (DP_K1=79)
+        sx(CMD_PRESET_STEP, 2, 0, s7(1), 0),
+        "wait 80",
+        # Step T1 kick +1 -> Linen (kit 2)
+        sx(CMD_PRESET_STEP, 3, 0, s7(1), 0),
+        "wait 80",
+        # Step T1 kick -2 -> back to Loom (kit 0)
+        sx(CMD_PRESET_STEP, 4, 0, s7(-1), 0),
+        "wait 60",
+        sx(CMD_PRESET_STEP, 5, 0, s7(-1), 0),
+        "wait 80",
+        # Select T2 (synth) and step T1 snare (snd=1) +1 remotely -> succeeds without switching away from T2
+        sx(CMD_SELECT_TRACK, 6, 1),
+        "wait 80",
+        sx(CMD_PRESET_STEP, 7, 0, s7(1), 1),
+        "wait 60",
+        # Error cases: synth track T2 with snd -> ERR_UNSUP (2); snd=11 -> ERR_RANGE (1)
+        sx(CMD_PRESET_STEP, 8, 1, s7(1), 0),
+        sx(CMD_PRESET_STEP, 9, 0, s7(1), 11),
+        "wait 40",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    for r in (2, 3, 4, 5, 6, 7):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    assert acks[8]["status"] == 2, f"expected ERR_UNSUP on synth track: {acks[8]}"
+    assert acks[9]["status"] == 1, f"expected ERR_RANGE for snd=11: {acks[9]}"
+    # Verify T1 kick K2 on P_ENGINE stepped Loom(42) -> Denim(64) -> Linen(73) -> Denim(64) -> Loom(42)
+    t1_p5 = [m["val"] for m in msgs if m.get("msg") in (MSG_PARAM_DESC, MSG_PARAM_STATE) and m["trk"] == 0 and m["pid"] == 5]
+    assert len(t1_p5) >= 6 and t1_p5[-5:] == [42, 64, 73, 64, 42], f"unexpected kick K2 sequence across kits: {t1_p5}"
+    # Verify T1 marked edited (LCP_PK_EDITED = 0x08) after single-drum swap
+    t1_info = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == 0]
+    assert any(m["pkind"] & 0x08 for m in t1_info), f"expected T1 edited flag after single-drum swap: {t1_info}"
+    print("  ok   Single-drum kit preset stepping (CMD_PRESET_STEP optional snd byte + error checks)")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -1029,6 +1076,7 @@ def main():
     test_sequencer_step_pad_and_rec_hold()
     test_aux_tracks_and_brain_keys()
     test_step_move_engine_step_and_seq_snap_leds()
+    test_drum_sound_preset_step()
     print("ALL LCP HOST TESTS PASSED")
 
 
