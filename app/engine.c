@@ -63,6 +63,7 @@ volatile uint8_t eng_step[NSEQT];
 volatile uint16_t eng_peak[NALLTRK];
 volatile uint8_t eng_drum_hit[NDRUM];
 volatile uint16_t eng_kit_hit[NTRK];
+volatile int8_t eng_hit_trk;
 volatile uint8_t eng_midi_hit[NTRK];
 volatile uint8_t eng_voices, eng_voices_max = NVOICE;
 volatile uint32_t eng_guard_count;
@@ -657,7 +658,7 @@ static void s_drum(void *x, int trk, int sound, int vel, int pitch_semi, int sho
     synth_duck_trigger(SY, trk);                       /* duck LFOs listening to this track drop */
     pump_drum(trk, sound, vel);
     eng_kit_hit[trk] |= (uint16_t)(1u << sound);
-    if (trk == proj.trk_sel)
+    if (trk == eng_hit_trk)
         eng_drum_hit[sound] = (uint8_t)(vel >= 127 ? 255 : vel * 2);
     PROF_ADD(PR_NOTE, pn);
 }

@@ -223,7 +223,7 @@ static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 39u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+    uint8_t rep[12] = {req, LCP_VER, 0u, 40u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
@@ -789,17 +789,11 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         int t = ctl_trk(a[0]), d = (int)(int8_t)(a[1] << 1) >> 1;
         if (t < 0 || !d) rc = LCP_ERR_RANGE;
         else if (is_midi(t)) rc = LCP_ERR_UNSUP;
-        else if (is_drum(t)) {
-            uint8_t list[NKITS]; int cnt = 0, at = -1;
-            for (int k = 0; k < NKITS; k++) {
-                const char *nm = k < NFKITS ? kit_name(k) : user_kit_name[k - NFKITS];
-                if (nm[0]) { if (at < 0 && name_is(nm, proj.trk[t].name)) at = cnt; list[cnt++] = (uint8_t)k; }
-            }
-            if (!cnt || act_kit_trk(t, list[at < 0 ? (d > 0 ? 0 : cnt - 1) : ((at + d) % cnt + cnt) % cnt]))
-                rc = LCP_ERR_EMPTY;
-            else
-                ctl.edited &= (uint8_t)~(1u << t);
-        } else { preset_step(t, d); ctl.edited &= (uint8_t)~(1u << t); }
+        else {
+            if (is_drum(t)) kit_step(t, d);
+            else preset_step(t, d);
+            ctl.edited &= (uint8_t)~(1u << t);
+        }
         break;
     }
     case LCP_CMD_PARAM_DELTA:
