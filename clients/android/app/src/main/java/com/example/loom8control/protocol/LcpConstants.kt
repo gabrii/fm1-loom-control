@@ -176,6 +176,20 @@ object LcpConstants {
         else -> PAGE_NAMES[wirePage] ?: "Envelope"
     }
 
+    /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`). */
+    fun sectionFor(wirePage: Int): String = when (wirePage) {
+        0, 1 -> "HOME"
+        2, 3, 37, 38, 40 -> "SEQ"
+        in 4..9 -> "EDIT"
+        in 10..15 -> "ENV"
+        16, 17, 18, 21 -> "FX"
+        22, 23 -> "LFO"
+        in 24..27 -> "ARP"
+        19, 20, in 28..36 -> "GLO"
+        39 -> "REC"
+        else -> "ENV"
+    }
+
     val PAGE_NAMES: Map<Int, String> = mapOf(
         0 to "Arrange", 1 to "Song", 2 to "Steps", 3 to "Feel",
         4 to "Engine", 5 to "Notes", 6 to "Output", 7 to "Sub", 8 to "Osc 2", 9 to "Mod",
