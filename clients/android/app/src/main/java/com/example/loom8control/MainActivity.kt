@@ -134,6 +134,8 @@ class MainActivity : ComponentActivity() {
                         state = dashboard,
                         activeTransport = connection.activeFm1Transport,
                         bridgeStopped = connection.bridgeStopped,
+                        onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
+                        onToggleTrackMute = { trackNumber1 -> svc?.toggleTrackMute(trackNumber1) },
                         onSelectAuxTrack = { trackId0 -> svc?.selectAuxTrack(trackId0) },
                         onOpenDevices = {
                             showGuide = false

@@ -4,8 +4,10 @@ import com.example.loom8control.engine.LinkStatus
 import com.example.loom8control.engine.LoomConfig
 import com.example.loom8control.engine.LoomControlEngine
 import com.example.loom8control.engine.MidiTransportSink
+import com.example.loom8control.engine.TrackStatusKind
 import com.example.loom8control.protocol.LcpConstants
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,7 +117,7 @@ class LoomControlEngineTest {
         val ui = engine.buildUiState()
         assertEquals(LinkStatus.LINKED, ui.linkStatus)
         assertEquals("T1", ui.headerTrackText)
-        assertEquals("S1", ui.sceneText)
+        assertEquals("Scene 1", ui.sceneText)
         assertEquals("SCNS 1", ui.modePill.text)
         assertEquals("120.0", ui.bpmText)
 
@@ -1184,5 +1186,60 @@ class LoomControlEngineTest {
         assertEquals(LcpConstants.NONE7, kitCmds[0][7].toInt() and 0xFF)
         assertEquals(1, kitCmds[0][8].toInt() and 0xFF)
         assertEquals(0xF7, kitCmds[0][9].toInt() and 0xFF) // frame ends right after dir
+    }
+
+    @Test
+    fun sidebarTrackClickMuteButtonAndFm1SectionHeader() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        transport.drainLcpCommands()
+
+        // 1. FM-1 header section tag mirrors FM-1 button boxes: T1 [SEQ] Steps, T2 [EDIT] Engine, etc.
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2, 0, 0, 0, 2), 1100L) // P_STEPS
+        val seqUi = engine.buildUiState()
+        assertEquals("T1", seqUi.headerTrackText)
+        assertEquals("SEQ", seqUi.headerSectionText)
+        assertEquals("Steps", seqUi.headerPageText)
+        assertEquals("Scene 1", seqUi.sceneText)
+
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 1, 1, 0, 4), 1110L) // P_ENGINE
+        assertEquals("EDIT" to "Engine", engine.buildUiState().let { it.headerSectionText to it.headerPageText })
+
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, 1, 1, 0, 39), 1120L) // REC-hold
+        assertEquals("REC" to "Record Settings", engine.buildUiState().let { it.headerSectionText to it.headerPageText })
+
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 5, 1, 1, 0, 34), 1130L) // P_SETUP
+        assertEquals("GLO" to "Setup", engine.buildUiState().let { it.headerSectionText to it.headerPageText })
+
+        // Cued scene displays clearly as "Scene 1→4"
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_SCENE_STATE, 6, 0, 3, 0, 0, 2), 1140L)
+        assertEquals("Scene 1→4", engine.buildUiState().sceneText)
+
+        // 2. Clicking a track row in the sidebar sends CMD_SELECT_TRACK(trk - 1)
+        transport.drainLcpCommands()
+        engine.selectTrack(5, 1200L)
+        val selCmds = transport.drainLcpCommands()
+        assertEquals(1, selCmds.size)
+        assertEquals(LcpConstants.CMD_SELECT_TRACK, selCmds[0][5].toInt() and 0xFF)
+        assertEquals(4, selCmds[0][7].toInt() and 0xFF) // T5 -> 0-based 4
+
+        // 3. Clicking the sidebar MUTE button toggles mute via CMD_MUTE_SET and updates UI & APC red pads
+        engine.toggleTrackMute(3, 1300L)
+        val muteCmds = transport.drainLcpCommands()
+        assertEquals(1, muteCmds.size)
+        assertEquals(LcpConstants.CMD_MUTE_SET, muteCmds[0][5].toInt() and 0xFF)
+        assertEquals(2, muteCmds[0][8].toInt() and 0xFF)  // T3 -> 0-based 2
+        assertEquals(1, muteCmds[0][10].toInt() and 0xFF) // muted=1
+        assertTrue(engine.buildUiState().tracks[2].isEffectivelyMuted)
+        assertEquals(TrackStatusKind.MUTE, engine.buildUiState().tracks[2].statusKind)
+
+        // Second tap unmutes cleanly
+        engine.toggleTrackMute(3, 1400L)
+        val unmuteCmds = transport.drainLcpCommands()
+        assertEquals(1, unmuteCmds.size)
+        assertEquals(0, unmuteCmds[0][10].toInt() and 0xFF) // muted=0
+        assertFalse(engine.buildUiState().tracks[2].isEffectivelyMuted)
+        assertEquals(TrackStatusKind.NONE, engine.buildUiState().tracks[2].statusKind)
     }
 }

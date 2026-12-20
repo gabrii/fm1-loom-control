@@ -289,6 +289,47 @@ class LoomControlEngine(
         padsDirty = false
     }
 
+    /** Select an instrument track (1..8) directly from the companion sidebar. */
+    fun selectTrack(trackNumber1: Int, nowMs: Long) {
+        if (trackNumber1 !in 1..8) return
+        if (!sink.isFm1TransportReady()) return
+        disarmConfirm(silent = true)
+        when (middleView) {
+            MiddleView.DRUM_SEQ -> {
+                middleView = MiddleView.METERS
+                actionSelectTrack(trackNumber1)
+            }
+
+            MiddleView.TRACK_SEQ -> {
+                releaseHeldStepPads()
+                trackSeqPage = 0
+                trackFollowPlayhead = true
+                actionSelectTrack(trackNumber1)
+                sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, trackNumber1 - 1, 0)
+            }
+
+            else -> actionSelectTrack(trackNumber1)
+        }
+        padsDirty = true
+        uiDirty = true
+        if (padsDirty) {
+            padsDirty = false
+            drawAllHardware(nowMs)
+        }
+    }
+
+    /** Toggle mute on an instrument track (1..8) directly from the companion sidebar. */
+    fun toggleTrackMute(trackNumber1: Int, nowMs: Long) {
+        if (trackNumber1 !in 1..8) return
+        if (!sink.isFm1TransportReady()) return
+        disarmConfirm(silent = false)
+        actionToggleNoteMute(trackNumber1, nowMs)
+        if (padsDirty) {
+            padsDirty = false
+            drawAllHardware(nowMs)
+        }
+    }
+
     /** Select an aux track (COND/THROW/WEAVE/MOD) directly from the companion dashboard. */
     fun selectAuxTrack(trackId0: Int, nowMs: Long) {
         if (trackId0 !in 0..LcpConstants.AUX_MOD) return
@@ -1532,6 +1573,14 @@ class LoomControlEngine(
         }
         val hdrEngTxt = if (isAuxUi) "" else engName
 
+        val pgSection = when {
+            r2Page == 39 -> "REC"
+            r2Page == 40 -> "SEQ"
+            hd != null || middleView == MiddleView.DRUM_SEQ || middleView == MiddleView.PATTERNS -> "SEQ"
+            shiftOn -> "ENV"
+            else -> LcpConstants.sectionFor(r2Page)
+        }
+
         val pgTitle = when {
             r2Page == 39 -> "Record Settings"
             r2Page == 40 -> "Step Edit"
@@ -1578,9 +1627,9 @@ class LoomControlEngine(
         )
 
         val (sceneTxt, sceneBright) = when {
-            link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> "S—" to false
-            sceneCued != null && sceneCued != sceneActive -> "S${sceneActive + 1}→${sceneCued!! + 1}" to true
-            else -> "S${sceneActive + 1}" to false
+            link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> "Scene —" to false
+            sceneCued != null && sceneCued != sceneActive -> "Scene ${sceneActive + 1}→${sceneCued!! + 1}" to true
+            else -> "Scene ${sceneActive + 1}" to false
         }
 
         val bpmTxt = String.format(Locale.US, "%.1f", bpmX10 / 10.0)
@@ -1758,10 +1807,10 @@ class LoomControlEngine(
                 val velHint = if (fixedVelocity) "  ·  VEL ${LcpConstants.FM1_DEFAULT_KEY_VEL}" else ""
                 if (isAuxUi) {
                     val keyHint = if (uiTrack == LcpConstants.AUX_BRAIN + 1) "  ·  Keys set chord" else ""
-                    "$hdrTrkTxt  >  S${sceneActive + 1}$keyHint  ·  Tap Shift views$velHint"
+                    "$hdrTrkTxt  >  Scene ${sceneActive + 1}$keyHint  ·  Tap Shift views$velHint"
                 } else {
                     val pTag = pats[instTrack - 1].let { if (it in 0..7) "P${it + 1}" else "—" }
-                    "T$instTrack $engName  >  $pTag  >  S${sceneActive + 1}  ·  Tap Shift views$velHint"
+                    "T$instTrack $engName  >  $pTag  >  Scene ${sceneActive + 1}  ·  Tap Shift views$velHint"
                 }
             }
 
@@ -1777,6 +1826,7 @@ class LoomControlEngine(
             rxCount = rxCount,
             headerTrackText = hdrTrkTxt,
             headerTrackBgRgb = hdrTrkBg,
+            headerSectionText = pgSection,
             headerPageText = pgTitle,
             headerSoundText = hdrSoundTxt,
             headerEngineText = hdrEngTxt,

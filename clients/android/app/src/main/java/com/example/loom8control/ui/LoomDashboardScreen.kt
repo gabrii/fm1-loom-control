@@ -60,6 +60,8 @@ fun LoomDashboardScreen(
     state: LoomDashboardState,
     activeTransport: ActiveFm1Transport = ActiveFm1Transport.NONE,
     bridgeStopped: Boolean = false,
+    onSelectTrack: (Int) -> Unit = {},
+    onToggleTrackMute: (Int) -> Unit = {},
     onSelectAuxTrack: (Int) -> Unit = {},
     onOpenDevices: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -68,61 +70,47 @@ fun LoomDashboardScreen(
 ) {
     val palette = remember(state.themeIx) { loomPaletteFor(state.themeIx) }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bg)
             .safeDrawingPadding()
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        HeaderBar(
-            state = state,
-            activeTransport = activeTransport,
-            bridgeStopped = bridgeStopped,
-            palette = palette,
-            onOpenDevices = onOpenDevices,
-            onOpenSettings = onOpenSettings,
-            onOpenGuide = onOpenGuide,
-        )
+        if (maxWidth >= maxHeight) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TrackColumn(
+                    tracks = state.tracks,
+                    auxTracks = state.auxTracks,
+                    palette = palette,
+                    onSelectTrack = onSelectTrack,
+                    onToggleTrackMute = onToggleTrackMute,
+                    onSelectAuxTrack = onSelectAuxTrack,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .weight(0.30f),
+                )
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            if (maxWidth >= maxHeight) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TrackColumn(
-                        tracks = state.tracks,
-                        auxTracks = state.auxTracks,
-                        palette = palette,
-                        onSelectAuxTrack = onSelectAuxTrack,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .weight(0.285f),
-                    )
-
-                    KnobArea(
-                        state = state,
-                        palette = palette,
-                        onFooterClick = {
-                            if (state.linkStatus != LinkStatus.LINKED || bridgeStopped) onOpenDevices()
-                        },
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .weight(0.715f),
-                    )
-                }
-            } else {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .weight(0.70f),
                 ) {
+                    HeaderBar(
+                        state = state,
+                        activeTransport = activeTransport,
+                        bridgeStopped = bridgeStopped,
+                        palette = palette,
+                        onOpenDevices = onOpenDevices,
+                        onOpenSettings = onOpenSettings,
+                        onOpenGuide = onOpenGuide,
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     KnobArea(
                         state = state,
                         palette = palette,
@@ -131,18 +119,47 @@ fun LoomDashboardScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.55f),
-                    )
-                    TrackColumn(
-                        tracks = state.tracks,
-                        auxTracks = state.auxTracks,
-                        palette = palette,
-                        onSelectAuxTrack = onSelectAuxTrack,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.45f),
+                            .weight(1f),
                     )
                 }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HeaderBar(
+                    state = state,
+                    activeTransport = activeTransport,
+                    bridgeStopped = bridgeStopped,
+                    palette = palette,
+                    onOpenDevices = onOpenDevices,
+                    onOpenSettings = onOpenSettings,
+                    onOpenGuide = onOpenGuide,
+                )
+
+                KnobArea(
+                    state = state,
+                    palette = palette,
+                    onFooterClick = {
+                        if (state.linkStatus != LinkStatus.LINKED || bridgeStopped) onOpenDevices()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.56f),
+                )
+
+                TrackColumn(
+                    tracks = state.tracks,
+                    auxTracks = state.auxTracks,
+                    palette = palette,
+                    onSelectTrack = onSelectTrack,
+                    onToggleTrackMute = onToggleTrackMute,
+                    onSelectAuxTrack = onSelectAuxTrack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(0.44f),
+                )
             }
         }
     }
@@ -164,12 +181,12 @@ private fun HeaderBar(
             .height(34.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Track pill (e.g. "T2")
+        // Track pill (e.g. "T1", "COND") — mirrors FM-1 draw_header()
         Box(
             modifier = Modifier
-                .height(30.dp)
-                .widthIn(min = 52.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .height(28.dp)
+                .widthIn(min = 44.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(state.headerTrackBgRgb.toComposeColor())
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
@@ -177,8 +194,31 @@ private fun HeaderBar(
             Text(
                 text = state.headerTrackText,
                 color = palette.bg,
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        Spacer(modifier = Modifier.width(7.dp))
+
+        // Outlined section box (e.g. "[SEQ]", "[EDIT]", "[ENV]") — exact mirror of FM-1 draw_header()
+        Box(
+            modifier = Modifier
+                .height(24.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(palette.bg)
+                .border(1.dp, palette.dim, RoundedCornerShape(4.dp))
+                .padding(horizontal = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = state.headerSectionText,
+                color = palette.dim,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -186,76 +226,41 @@ private fun HeaderBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Page title box (e.g. "Envelope")
-        Box(
-            modifier = Modifier
-                .height(30.dp)
-                .widthIn(min = 122.dp, max = 152.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(palette.panel)
-                .border(1.dp, palette.line, RoundedCornerShape(6.dp))
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = state.headerPageText,
-                color = palette.text,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Sound/preset name + engine tag
+        // Plain bold page title (e.g. "Steps", "Envelope") + preset/sound & engine tag
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = state.headerSoundText,
+                text = state.headerPageText,
                 color = palette.text,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
+            if (state.headerSoundText.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = state.headerSoundText,
+                    color = palette.dim,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
             if (state.headerEngineText.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = state.headerEngineText,
-                    color = palette.dim,
-                    fontSize = 14.sp,
+                    color = palette.faint,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        // Compact status pills: Mode, (VEL when fixed), SUS, REC, PLAY
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusPill(pill = state.modePill, minWidthDp = 58)
-            if (state.fixedVelocity) {
-                StatusPill(
-                    pill = HeaderPillUi(
-                        text = "VEL",
-                        bgRgb = LcpConstants.themeAt(state.themeIx).text,
-                        fgRgb = LcpConstants.themeAt(state.themeIx).bg,
-                    ),
-                    minWidthDp = 40,
-                )
-            }
-            StatusPill(pill = state.susPill, minWidthDp = 42)
-            StatusPill(pill = state.recPill, minWidthDp = 44)
-            StatusPill(pill = state.playPill, minWidthDp = 34)
         }
 
         Spacer(modifier = Modifier.width(8.dp))
@@ -280,21 +285,20 @@ private fun HeaderBar(
                     state.sceneActiveHighlight -> palette.text
                     else -> palette.dim
                 },
-                fontSize = 17.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 34.dp),
             )
 
             Text(
                 text = state.bpmText,
                 color = palette.text,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 48.dp),
+                modifier = Modifier.widthIn(min = 44.dp),
             )
 
             // Compact live link pill (dot + USB/BLE/OFF)
@@ -417,6 +421,8 @@ private fun TrackColumn(
     tracks: List<TrackRowUi>,
     auxTracks: List<AuxTrackButtonUi>,
     palette: LoomUiPalette,
+    onSelectTrack: (Int) -> Unit,
+    onToggleTrackMute: (Int) -> Unit,
     onSelectAuxTrack: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -431,6 +437,8 @@ private fun TrackColumn(
             TrackRowItem(
                 row = row,
                 palette = palette,
+                onSelectTrack = onSelectTrack,
+                onToggleTrackMute = onToggleTrackMute,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -495,6 +503,8 @@ private fun AuxTrackRow(
 private fun TrackRowItem(
     row: TrackRowUi,
     palette: LoomUiPalette,
+    onSelectTrack: (Int) -> Unit,
+    onToggleTrackMute: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ink = row.inkRgb.toComposeColor()
@@ -505,17 +515,19 @@ private fun TrackRowItem(
         row.isEffectivelyMuted -> palette.faint
         else -> palette.dim
     }
-    val statusColor = when (row.statusKind) {
-        TrackStatusKind.SOLO -> palette.text
-        TrackStatusKind.MUTE -> palette.rec
-        TrackStatusKind.WET -> palette.dim
-        TrackStatusKind.NONE -> Color.Transparent
+    val muteShape = RoundedCornerShape(5.dp)
+    val (muteLabel, muteBg, muteFg, muteBorder) = when (row.statusKind) {
+        TrackStatusKind.SOLO -> Quad("SOLO", palette.text, palette.bg, null)
+        TrackStatusKind.MUTE -> Quad("MUTE", palette.rec, Color.White, null)
+        TrackStatusKind.WET -> Quad("WET", meterBg, palette.dim, palette.line)
+        TrackStatusKind.NONE -> Quad("MUTE", meterBg, palette.faint, palette.line)
     }
 
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(rowBg)
+            .clickable { onSelectTrack(row.trackNumber) }
             .padding(horizontal = 5.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -547,11 +559,11 @@ private fun TrackRowItem(
         Text(
             text = row.patternText,
             color = ink,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.width(44.dp),
+            modifier = Modifier.width(40.dp),
         )
 
         Spacer(modifier = Modifier.width(4.dp))
@@ -560,7 +572,7 @@ private fun TrackRowItem(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 4.dp),
+                .padding(end = 5.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
@@ -597,19 +609,32 @@ private fun TrackRowItem(
             }
         }
 
-        // Right status tag (SOLO / MUTE / mute / wet)
-        Text(
-            text = row.statusText,
-            color = statusColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.widthIn(min = 28.dp),
-        )
+        // Tappable / pulsable MUTE button (shows MUTE in red when muted, SOLO when soloed, WET when wet)
+        Box(
+            modifier = Modifier
+                .height(22.dp)
+                .widthIn(min = 38.dp)
+                .clip(muteShape)
+                .background(muteBg)
+                .then(if (muteBorder != null) Modifier.border(1.dp, muteBorder, muteShape) else Modifier)
+                .clickable { onToggleTrackMute(row.trackNumber) }
+                .padding(horizontal = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = muteLabel,
+                color = muteFg,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.2.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun KnobArea(
@@ -645,24 +670,53 @@ private fun KnobArea(
                 .weight(1f),
         )
 
-        Spacer(modifier = Modifier.height(5.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        Text(
-            text = state.footerText,
-            color = palette.dim,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        // Footer hint (left) + relocated status pills: Mode, (VEL), SUS, REC, PLAY (right)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onFooterClick,
-                )
-                .padding(horizontal = 4.dp),
-        )
+                .height(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = state.footerText,
+                color = palette.dim,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onFooterClick,
+                    )
+                    .padding(horizontal = 4.dp),
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(pill = state.modePill, minWidthDp = 54)
+                if (state.fixedVelocity) {
+                    StatusPill(
+                        pill = HeaderPillUi(
+                            text = "VEL",
+                            bgRgb = LcpConstants.themeAt(state.themeIx).text,
+                            fgRgb = LcpConstants.themeAt(state.themeIx).bg,
+                        ),
+                        minWidthDp = 38,
+                    )
+                }
+                StatusPill(pill = state.susPill, minWidthDp = 40)
+                StatusPill(pill = state.recPill, minWidthDp = 42)
+                StatusPill(pill = state.playPill, minWidthDp = 32)
+            }
+        }
     }
 }
 
@@ -867,6 +921,7 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
         rxCount = 1240,
         headerTrackText = "T2",
         headerTrackBgRgb = t2,
+        headerSectionText = "ENV",
         headerPageText = "Envelope",
         headerSoundText = "warm bass *",
         headerEngineText = "knit",
@@ -874,7 +929,7 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
         susPill = HeaderPillUi("SUS", th.text, th.bg),
         recPill = HeaderPillUi("REC", th.rec, th.text),
         playPill = HeaderPillUi("▶", th.panel2, th.text),
-        sceneText = "S1→4",
+        sceneText = "Scene 1→4",
         sceneActiveHighlight = true,
         bpmText = "126.0",
         linkDotRgb = LcpConstants.STATUS_OK,

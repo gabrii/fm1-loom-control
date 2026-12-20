@@ -513,6 +513,22 @@ class LoomControlService : Service() {
         }
     }
 
+    fun selectTrack(trackNumber1: Int) {
+        if (bridgeStopped) return
+        engineHandler.post {
+            engine.selectTrack(trackNumber1, SystemClock.elapsedRealtime())
+            publishDashboardImmediately()
+        }
+    }
+
+    fun toggleTrackMute(trackNumber1: Int) {
+        if (bridgeStopped) return
+        engineHandler.post {
+            engine.toggleTrackMute(trackNumber1, SystemClock.elapsedRealtime())
+            publishDashboardImmediately()
+        }
+    }
+
     fun selectAuxTrack(trackId0: Int) {
         if (bridgeStopped) return
         engineHandler.post {
