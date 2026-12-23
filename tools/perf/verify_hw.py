@@ -495,6 +495,17 @@ def on_edit() -> str:
     raise SystemExit(f"verify_hw: could not reach Engine: {where()!r}")
 
 
+def tap_page1(btn: str) -> str:
+    """Tap a mode button and ensure page 1 is shown (handles v0.42+ per-button page memory)."""
+    run("tap", btn, "wait", 260)
+    s = where()
+    m = re.search(r"page (\d+) of (\d+)", s)
+    if m and int(m.group(1)) != 1:
+        run("tap", btn, "wait", 260)
+        s = where()
+    return s
+
+
 def set_usb_full():
     s = open_glo_submenu("SETTINGS")
     for _ in range(12):
@@ -905,8 +916,7 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
         screens[f"edit_p{p + 1}"] = where()
         run("turn", "SELECT", 1, "wait", 200)
     for btn in ("ENV", "LFO", "FX", "SEQ", "ARP"):
-        run("tap", btn, "wait", 260)
-        screens[f"mode_{btn.lower()}"] = where()
+        screens[f"mode_{btn.lower()}"] = tap_page1(btn)
         if do_mirror and btn == "ENV" and "env_curve" not in shots:
             h = mirror_grab(out_dir / "lcd_env_curve.png")
             if h:
@@ -1125,7 +1135,8 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
 
 def compare_snapshots(base_path: Path, cand_path: Path,
                       max_cpu_reg: float = 1.0, max_sweep_reg: float = 2.5,
-                      max_stack_drop: int = 512) -> int:
+                      max_worst_reg: float = 3.0, max_stack_drop: int = 512,
+                      allow_ui_diff: bool = False) -> int:
     b = json.loads(base_path.read_text())
     o = json.loads(cand_path.read_text())
     fails = []
@@ -1134,6 +1145,7 @@ def compare_snapshots(base_path: Path, cand_path: Path,
     print(f"Baseline : {b.get('label', base_path.name)} ({b.get('identity', '')})")
     print(f"Candidate: {o.get('label', cand_path.name)} ({o.get('identity', '')})\n")
 
+    song_deltas, song_worst_deltas = [], []
     common_songs = [n for n in ("stress", "stress_new", "stress_lace", "techno", "ambient", "weave_demo", "weave_live", "dense_v035")
                     if n in b.get("songs", {}) and n in o.get("songs", {})]
     if common_songs:
@@ -1146,15 +1158,20 @@ def compare_snapshots(base_path: Path, cand_path: Path,
             bw, ow = bs["worst"]["all"], os_["worst"]["all"]
             bn, on = bs["stages"]["note"], os_["stages"]["note"]
             delta = oa - ba
+            wdelta = ow - bw
+            song_deltas.append(delta)
+            song_worst_deltas.append(wdelta)
             ba_aud, oa_aud = bs.get("audio"), os_.get("audio")
             bg = f"{ba_aud['repeat']}/{ba_aud['zeros']}/{ba_aud['hold']}" if ba_aud else "-"
             og = f"{oa_aud['repeat']}/{oa_aud['zeros']}/{oa_aud['hold']}" if oa_aud else "-"
             rms_s = f"{ba_aud['rms_db']:6.2f}/{oa_aud['rms_db']:6.2f}" if (ba_aud and oa_aud) else "-"
-            flag = "  FAIL" if delta > max_cpu_reg else ""
+            flag = "  FAIL" if (delta > max_cpu_reg or wdelta > max_worst_reg) else ""
             print(f"{name:<12} {ba:8.2f}% {oa:8.2f}% {delta:+6.2f}% | {bw:7.1f}% {ow:7.1f}% | "
                   f"{bn:8.2f}% {on:8.2f}% | {bg:>6} / {og:<5} | {rms_s:>14}{flag}")
             if delta > max_cpu_reg:
                 fails.append(f"song {name}: CPU load regressed {delta:+.2f}% (limit +{max_cpu_reg:.2f}%)")
+            if wdelta > max_worst_reg:
+                fails.append(f"song {name}: worst block regressed {wdelta:+.1f}% (limit +{max_worst_reg:.1f}%)")
             if oa_aud and any(oa_aud[k] > 0 for k in ("repeat", "zeros", "hold")):
                 fails.append(f"song {name}: USB audio glitch detected ({og})")
             if os_.get("drops", 0) > bs.get("drops", 0):
@@ -1173,6 +1190,7 @@ def compare_snapshots(base_path: Path, cand_path: Path,
             if "chunk" in be and "chunk" in oe:
                 print(f"    chunk: {be['chunk']:.2f}% -> {oe['chunk']:.2f}% ({oe['chunk'] - be['chunk']:+.2f}%)")
 
+    sweep_deltas = []
     common_eng = [e for e in b.get("sweep", {}) if e in o.get("sweep", {})]
     if common_eng:
         print("\n--- 3. Rapid Polyphonic Note-On + Chord Sweep ---")
@@ -1181,6 +1199,7 @@ def compare_snapshots(base_path: Path, cand_path: Path,
         for eng in common_eng:
             be, oe = b["sweep"][eng], o["sweep"][eng]
             delta = oe["all"] - be["all"]
+            sweep_deltas.append(delta)
             flag = "  FAIL" if delta > max_sweep_reg else ""
             print(f"{eng:<10} {be['all']:8.2f}% {oe['all']:8.2f}% {delta:+6.2f}% | "
                   f"{be['note']:9.2f}% {oe['note']:9.2f}% | {be['worst_all']:7.1f}% {oe['worst_all']:7.1f}%{flag}")
@@ -1193,8 +1212,11 @@ def compare_snapshots(base_path: Path, cand_path: Path,
     if common_m:
         print("\n--- 4. Live Hardware LCD Mirror Pixel Parity (240x240 RGB SHA-256) ---")
         for k in common_m:
-            st = "MATCH" if bm[k] == om[k] else "DIFF"
+            match = bm[k] == om[k]
+            st = "MATCH" if match else "DIFF"
             print(f"  {k:<15}: base={bm[k]} cand={om[k]} -> {st}")
+            if not match and not allow_ui_diff:
+                fails.append(f"mirror {k}: live LCD SHA-256 mismatch ({bm[k]} -> {om[k]})")
 
     bst = b.get("stacks", {}).get("left", {})
     ost = o.get("stacks", {}).get("left", {})
@@ -1207,6 +1229,15 @@ def compare_snapshots(base_path: Path, cand_path: Path,
                 print(f"  {k:<6}: base={bst[k]:5d} B -> cand={ost[k]:5d} B ({diff:+d} B){flag}")
                 if diff < -max_stack_drop:
                     fails.append(f"stack {k}: headroom dropped by {-diff} B (limit {max_stack_drop} B)")
+
+    if song_deltas or sweep_deltas:
+        print("\n--- Summary Deltas (Cand - Base) ---")
+        if song_deltas:
+            print(f"  Songs mean all%: {sum(song_deltas)/len(song_deltas):+.2f}%  "
+                  f"max worst-block: {max(song_worst_deltas):+.1f}%")
+        if sweep_deltas:
+            print(f"  Sweep mean all%: {sum(sweep_deltas)/len(sweep_deltas):+.2f}%  "
+                  f"max engine: {max(sweep_deltas):+.2f}%")
 
     bc, oc = b.get("crashes_total", 0), o.get("crashes_total", 0)
     print(f"\nCrashes: base={bc}, cand={oc}")
@@ -1265,16 +1296,25 @@ def cmd_release_qa(args) -> int:
 
         log = crash_log()
         results["log_tail"] = log
-        results["ble_advertising"] = any("advertise:" in ln or "BT: starting (own stack)" in ln for ln in log)
+        results["ble_started"] = any("BT: starting (own stack)" in ln for ln in log)
+        results["ble_advertising"] = any("advertise:" in ln for ln in log)
+        results["ble_cal_lines"] = [ln for ln in log if ln.startswith(("cal ", "cal us ", "rf "))]
         results["sound_ready"] = any("sound back: ready" in ln for ln in log)
         results["crashes_total"] = assert_no_crash("release_final", base_crashes)
+        if not results["ble_advertising"]:
+            fails.append("BLE radio did not reach 'advertise:' state (check ble_rf_prog / rfs_rf_up init)")
+        if not results["sound_ready"]:
+            fails.append("audio subsystem did not log 'sound back: ready'")
+        if any(re.search(r"\b(bad_op|timeout|failed)\b", ln, re.I) for ln in results["ble_cal_lines"]):
+            fails.append(f"BLE radio calibration error in log: {results['ble_cal_lines']}")
     finally:
         release_all()
         disconnect()
 
     out_path = out_dir / "release_qa.json"
     out_path.write_text(json.dumps(results, indent=2) + "\n")
-    print(f"==> Saved {out_path} (BLE={results['ble_advertising']} sound_ready={results['sound_ready']} "
+    print(f"==> Saved {out_path} (BLE_start={results['ble_started']} BLE_adv={results['ble_advertising']} "
+          f"cal={len(results['ble_cal_lines'])} sound_ready={results['sound_ready']} "
           f"crashes={results['crashes_total']})", flush=True)
     if fails:
         print("RELEASE QA FAILED:")
@@ -1325,7 +1365,9 @@ def main() -> int:
     p_cmp.add_argument("--no-backup", action="store_true")
     p_cmp.add_argument("--max-cpu-reg", type=float, default=1.0)
     p_cmp.add_argument("--max-sweep-reg", type=float, default=2.5)
+    p_cmp.add_argument("--max-worst-reg", type=float, default=3.0)
     p_cmp.add_argument("--max-stack-drop", type=int, default=512)
+    p_cmp.add_argument("--allow-ui-diff", action="store_true")
     p_cmp.add_argument("--no-restore", action="store_true")
 
     p_rel = sub.add_parser("release-qa", help="Run full automated QA on an unmodified release .fwsc")
@@ -1375,7 +1417,9 @@ def main() -> int:
             args.base_json, cand_json,
             max_cpu_reg=args.max_cpu_reg,
             max_sweep_reg=args.max_sweep_reg,
+            max_worst_reg=args.max_worst_reg,
             max_stack_drop=args.max_stack_drop,
+            allow_ui_diff=args.allow_ui_diff,
         )
     if args.cmd == "release-qa":
         if not args.pkg and not args.no_flash:

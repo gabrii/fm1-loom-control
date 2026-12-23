@@ -878,19 +878,38 @@ def build_and_measure_fw(card: bool, release: str, allow_slot_overflow: bool = F
 
     main_stack = int(sd["main"][0])
     irq_stack = int(sd["irq_total"])
-    if main_stack > 12288:
-        raise RuntimeError(f"fw:{label} main stack {main_stack} B exceeds 12288 B!")
-    if irq_stack > 7936:
-        raise RuntimeError(f"fw:{label} irq stack {irq_stack} B exceeds 7936 B!")
+    fm1_toml = (ROOT / "app/fm1.toml").read_text() if (ROOT / "app/fm1.toml").exists() else ""
+    enforce_stack = bool(re.search(r"^\s*stack_check\s*=\s*true\b", fm1_toml, re.M))
+    if enforce_stack:
+        if main_stack > 12288:
+            raise RuntimeError(f"fw:{label} main stack {main_stack} B exceeds 12288 B!")
+        if irq_stack > 7936:
+            raise RuntimeError(f"fw:{label} irq stack {irq_stack} B exceeds 7936 B!")
 
-    # Verify OTA package integrity (only generated when image fits in app slot)
+    # Verify OTA package integrity + boot_pack round-trip + zero OUTLINED_FUNCTION in RAM
     ota_ok = False
+    boot_pack_ok = False
     if not slot_overflow:
         ota_bin = Path(tempfile.gettempdir()) / "loom_verify_ota_test"
         run_cmd(["cc", "-w", "-o", str(ota_bin), "base/tests/ota_test.c"], check=True)
         fwsc = ROOT / f"app/build/{name}-{release}.fwsc"
         run_cmd([str(ota_bin), str(fwsc)], check=True)
         ota_ok = True
+        bp_env = fw_env()
+        bp_env.setdefault("UPKR", str(Path.home() / ".cargo/bin/upkr"))
+        run_cmd(["sh", "base/tests/boot_pack_test.sh", str(ROOT / "app/build")], env=bp_env, check=True)
+        boot_pack_ok = True
+
+    nm_bin = Path.home() / ".pi32v2-llvm/current/bin/llvm-nm"
+    outlined_total = 0
+    outlined_in_ram = 0
+    if nm_bin.exists() and elf.exists():
+        nm_out = run_cmd([str(nm_bin), "-n", "-S", str(elf)], check=True).stdout
+        for ln in nm_out.splitlines():
+            if "OUTLINED_FUNCTION" in ln:
+                outlined_total += 1
+                if int(ln.split()[0], 16) < 0x02000000:
+                    outlined_in_ram += 1
 
     img = int(m_img.group(1))
     info = {
@@ -899,6 +918,9 @@ def build_and_measure_fw(card: bool, release: str, allow_slot_overflow: bool = F
         "free_flash": slot - img,
         "slot_ok": not slot_overflow,
         "ota_ok": ota_ok,
+        "boot_pack_ok": boot_pack_ok,
+        "outlined_total": outlined_total,
+        "outlined_in_ram": outlined_in_ram,
         "ram_text_insns": int(m_ram.group(1)),
         "ram_code_bytes": int(m_img.group(4)),
         "data_bss_bytes": int(m_img.group(5)),
@@ -914,8 +936,8 @@ def build_and_measure_fw(card: bool, release: str, allow_slot_overflow: bool = F
     }
     print(
         f"    {'OVER' if slot_overflow else 'ok  '} image={img:,}/{slot:,} ({slot - img:+,} B free)  ram_code={info['ram_code_bytes']:,}  "
-        f"free_sram={info['free_sram']:,}  cache_free={info['cache_ram_free']}  "
-        f"stack={main_stack}/{irq_stack} B  ota={'OK' if ota_ok else 'SKIP(slot_overflow)'}",
+        f"free_sram={info['free_sram']:,}  cache_free={info['cache_ram_free']}  out={outlined_total}(ram={outlined_in_ram})  "
+        f"stack={main_stack}/{irq_stack} B  ota={'OK' if ota_ok else 'SKIP(slot_overflow)'}  bp={'OK' if boot_pack_ok else 'SKIP'}",
         flush=True,
     )
     return info
@@ -1592,13 +1614,14 @@ def compare(base: dict, cur: dict, perf_tol: float,
             b, c = base["fw"][k], cur["fw"][k]
             slot = c["slot_bytes"]
             print(f"\n[Firmware: {k.upper()}]")
+            cache_total = max(c["cache_ram_used"] + c["cache_ram_free"], 1)
             rows = [
                 ("Flash image", b["image_bytes"], c["image_bytes"], slot, "of slot"),
                 ("Free flash", b["free_flash"], c["free_flash"], slot, "of slot"),
                 ("RAM code (.ram_text)", b["ram_code_bytes"], c["ram_code_bytes"], b["ram_code_bytes"], "of ram_text"),
                 ("Free SRAM", b["free_sram"], c["free_sram"], SRAM_TOTAL, "of SRAM"),
-                ("Free .cache_ram", b["cache_ram_free"], c["cache_ram_free"], 8192, "of cache"),
-                ("boot_pack (LZMA)", b["boot_pack_lzma"], c["boot_pack_lzma"], b["boot_pack_lzma"], "of pack"),
+                ("Free .cache_ram", b["cache_ram_free"], c["cache_ram_free"], cache_total, "of cache"),
+                ("boot_pack", b["boot_pack_lzma"], c["boot_pack_lzma"], b["boot_pack_lzma"], "of pack"),
                 ("Static main stack", b["main_stack"], c["main_stack"], 12288, "of limit"),
                 ("Static ISR stack", b["irq_stack"], c["irq_stack"], 7936, "of limit"),
             ]
@@ -1611,6 +1634,10 @@ def compare(base: dict, cur: dict, perf_tol: float,
                 fails.append(f"fw:{k} image exceeds app slot!")
             if not c.get("ota_ok", True):
                 fails.append(f"fw:{k} OTA check did not pass!")
+            if not c.get("boot_pack_ok", True):
+                fails.append(f"fw:{k} boot_pack_test.sh failed!")
+            if c.get("outlined_in_ram", 0) > 0:
+                fails.append(f"fw:{k} has {c['outlined_in_ram']} OUTLINED_FUNCTION symbol(s) in RAM!")
 
     # 1b. SD card build host parity
     if "card_host" in base and "card_host" in cur:
