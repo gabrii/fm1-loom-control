@@ -11,6 +11,8 @@ description: >-
 
 This skill defines the end-to-end loop for shrinking Flash/SRAM or improving CPU headroom on LOOM-8 while guaranteeing bit-exact audio/DSP output, pixel-exact UI parity (or reviewed visual waivers), and zero hardware regressions.
 
+> **Delegation & Zero-`SEL` Policy:** The main agent only plans, diagnoses, reviews, and coordinates. Always delegate builds, `verify_opt.py`, `verify_hw.py`, `release-qa`, and unattended backup/restore to **fresh single-use `flash` subagents** (`Model="flash"`). **Never ask the user to press physical `SEL` on the FM-1** — always use `verify_hw.py`'s cached `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Never pass `--no-auto-restorer` unless explicitly requested.
+
 ## Environment Defaults
 
 Set these when running builds or verification tools on macOS:
@@ -122,7 +124,9 @@ For multi-issue optimization campaigns, split work cleanly into **3 sequential r
 | --- | --- | --- | --- |
 | **Coordinator** (you) | `inherit` | Campaign plan, batching, reviewing diffs & visual waivers, git rebases/PRs, go/no-go gates | Heavy C implementation or running long test batteries directly |
 | **Optimizer** (`optimizer`) | `inherit` (strong reasoning model) | Profiling `.elf`/IR, implementing 1 optimization per commit in the worktree, quick targeted compile checks | Full `verify_opt.py` / `verify_hw.py` test sweeps |
-| **QA Engineer** (`qa-engineer`) | `flash` (fast/light model) | Running `verify_opt.py save/compare`, `verify_hw.py`, `tests/run_tests.sh`, inspecting diff PNGs, reporting compact pass/fail & byte/CPU delta tables | Editing firmware source code |
+| **QA Engineer** (`qa-engineer`) | `flash` (fresh single-use subagent) | Running `verify_opt.py save/compare`, `verify_hw.py`, `tests/run_tests.sh`, inspecting diff PNGs, reporting compact pass/fail & byte/CPU delta tables | Editing firmware source code |
+
+Prefer **fresh single-use `flash` subagents** over reusing stale long-lived workers for each QA/build batch so context stays clean and deterministic.
 
 **Cadence per batch:**
 1. **QA Engineer** captures stock baseline (Step 2).
