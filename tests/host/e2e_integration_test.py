@@ -307,15 +307,15 @@ def test_08_piano_keys_audio_fm1_leds_auto_octave_sustain_and_snap(host_bin: str
     rig.sync(wait_ms=80, read_leds=True)
     rig.assert_fm1_leds(total=0)
 
-    # COND + Scale Snap sibling lighting: press C#4 -> snaps to C4 -> BOTH C4 (white[11]) & C#4 (black[8]) light on FM-1!
+    # COND + Scale Snap: holding C#4 lights held black[8] cleanly (sibling snap loop removed in favor of PR #136 Players live LED mirror)
     rig.fm1_do("param 2 brain 1", "param 9 x1 1")
     rig.press_key("C#4", vel=100)
     rig.sync(wait_ms=100, read_leds=True)
-    rig.assert_fm1_leds(white_indices=[11], black_indices=[8])
+    rig.assert_fm1_leds(white_indices=[], black_indices=[8])
     rig.release_key("C#4")
     rig.sync(wait_ms=80, read_leds=True)
     rig.assert_fm1_leds(total=0)
-    print("  [PASS] E2E-08 Piano keys: Edit jump, real audio, FM-1 LED mirror, auto-octave, 1-click sustain, COND+snap siblings")
+    print("  [PASS] E2E-08 Piano keys: Edit jump, real audio, FM-1 LED mirror, auto-octave, 1-click sustain, COND+snap held key")
 
 
 def test_09_knobs_mirrored_shift_and_discrete_quantization(host_bin: str):

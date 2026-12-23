@@ -641,8 +641,8 @@ def test_r10_piano_keys_edit_jump_fm1_leds_and_snap_siblings(tosc: TouchOSCSandb
     assert tosc.drain_loom_midi() == [[0x81, 67, 0]]
     tosc.drain_loom_sysex()
 
-    # Scale Snap sibling lighting (Idea A): enable COND diatonic on T2 + SNAP=1 (C major), press C#4 (61) ->
-    # C#4 snaps to C4, so BOTH C4 (white) and C#4 (black) must light up on the FM-1 keyboard!
+    # COND + Scale Snap: holding C#4 (61) lights the held black key cleanly and clears on release
+    # (sibling snap loop removed in favor of PR #136 Players live LED mirror)
     tosc.key_note(61, 100)
     _, out_snap = sess.sync(
         ["param 2 brain 1", "param 9 x1 1"],
@@ -653,12 +653,12 @@ def test_r10_piano_keys_edit_jump_fm1_leds_and_snap_siblings(tosc: TouchOSCSandb
     tosc.key_note(61, 0)
     _, out_snap_rel = sess.sync(wait_ms=100, post_host_cmds=["leds"], forward_midi=True)
     ws, bs, wns, bns, lns = parse_lit_keys(out_snap)
-    assert wns >= 1 and bns >= 1 and (wns + bns) >= 2, (
-        f"Expected BOTH C4 (white) AND C#4 (black) lit under COND+snap, got {lns}"
+    assert wns == 0 and bns == 1, (
+        f"Expected C#4 (black) lit under COND+snap, got {lns}"
     )
     _, _, wnr, bnr, lnr = parse_lit_keys(out_snap_rel)
     assert wnr == 0 and bnr == 0, f"Expected 0 keys lit after C#4 release, got {lnr}"
-    print(f"  [PASS] R10: Piano keys jump to Edit (Engine), mirror onto FM-1 keyboard LEDs, and light COND+snap sibling keys ({lns.strip()})")
+    print(f"  [PASS] R10: Piano keys jump to Edit (Engine), mirror onto FM-1 keyboard LEDs, and clear on release ({lns.strip()})")
 
 
 def main():

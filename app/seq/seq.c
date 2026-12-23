@@ -811,7 +811,6 @@ static int brain_note(const seq_t *s, int t, int note)
     }
     return brain_shift(note, s->brain_key, s->brain_scale, brain_deg(s), mode, s->par[AUX_BRAIN][TP_BSNAP] & 1);
 }
-int seq_brain_note(const seq_t *s, int t, int note) { return brain_note(s, t, note); }
 
 /* the degree a chord root sets: its distance in scale degrees from the tonic in middle C's octave */
 static void brain_set_root(seq_t *s, int root)
