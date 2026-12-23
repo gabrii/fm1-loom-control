@@ -58,11 +58,11 @@ If an FM-1 is attached over USB and you plan to validate on real silicon, also c
 "$HW_PY" tools/perf/verify_hw.py pack --repo /Users/gab/side/fm1-opt-<topic> --out /tmp/hw_packs
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
-  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom.fwsc \
-  --packs /tmp/hw_packs --no-backup
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
+  --packs /tmp/hw_packs --only stress,sweep,ui,stacks --no-backup
 ```
 
-*(Pass `--no-restore` on follow-up runs when slots already hold the factory packs to avoid physical `SEL` restore confirmations on the FM-1.)*
+*(Unattended zero-`SEL` restore: `verify_hw.py` automatically builds and caches `build/hw_qa/loom-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork and flashes it only to load factory packs and restore user backups — so the stock/candidate/release firmwares you profile remain 100% unmodified and zero physical `SEL` presses are required. Pass `--no-restore` on follow-up runs when slots already hold `pack_stress.loom8` to skip redundant flashes, or `--no-auto-restorer` if you explicitly want manual `SEL` confirmation. Pass `--clear-crashes` to clear any stale flash crash record before starting.)*
 
 ### 3. Implement Optimizations (1 Commit per Optimization)
 
@@ -96,8 +96,8 @@ Bundle multiple virtually-verified commits before flashing the FM-1 to minimize 
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
 "$HW_PY" tools/perf/verify_hw.py compare /tmp/hw_base.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
-  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom.fwsc \
-  --packs /tmp/hw_packs --no-backup --no-restore
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
+  --packs /tmp/hw_packs --only stress,sweep,ui,stacks --no-backup --no-restore
 
 # B. Unmodified Release QA (BLE stack active, LOOM_DIAG=0, real OTA flash + stress + UI walk):
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --release <ver>)
