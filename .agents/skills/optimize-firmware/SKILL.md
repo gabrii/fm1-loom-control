@@ -133,6 +133,27 @@ Reject or refine any commit that increases real-silicon CPU load or drops stack 
 - Summarize Flash and SRAM savings by **percentage** (alongside bytes) for both Standard and SD Card builds.
 - **GitHub formatting gotcha:** Never label commits `#1`, `#2`, etc. in PR titles/bodies — GitHub auto-links `#N` to unrelated upstream issues.
 
+## Known Dead Ends & Compiler Pitfalls (Do Not Re-Try)
+
+Every item below was empirically tested on LOOM-8 / `pi32v2-llvm` and either regressed real FM-1 silicon performance, grew the binary, crashed the linker, or turned out to be a no-op:
+
+- **Whole-function `-Oz` on `voice_chunk` / `char_ramp`:** Looked free on host (`-6.8 KB` flash), but regressed real-FM-1 `chunk` CPU by **`+2.1–3.7%`** due to XIP flash cache stalls. Never put hot per-sample/per-chunk DSP at `-Oz` without real-silicon A/B profiling.
+- **Full LTO (`--lto=full`, `reruns=2` or `reruns=1`) & Non-DSP Full LTO (`nondsp_full_r1`):**
+  - `full_r2` saved `-4,440 B` Std / `-6,160 B` SD flash beyond UPKR `ble_rf_prog`, **but** regressed real-FM-1 CPU on `--tier deep` across 7/8 songs (`+0.39%` mean, `stress +1.86%`, worst-block `+3.3%`/`+3.6%`) and 12/13 engines (`+0.38%` mean), consistently slowing `master` (`4.6% → 5.0%`), `prep` (`+0.3–0.4%`), and `seq` (`4.4% → 4.6%`), and dropping `main` stack by `-392 B`.
+  - `full_r1` differed from `full_r2` by only `4–28 B`.
+  - `nondsp_full_r1` (leaving hot `-O2` `dsp/*.c` native `.o` outside LTO) still regressed `stress +0.46%` and `stress_new +0.36%`, confirming aggressive Full LTO cross-unit inlining/layout is the culprit.
+  - **If revisiting LTO:** start with **`ThinLTO` (`lto = "thin"`, `outliner-reruns=1`)** — it beat stock on `--tier quick` (`-0.43%` mean CPU, `-3,276 B` Std / `-4,536 B` SD flash, `+336 B` / `+560 B` free SRAM). Tracked in `gabrii/fm1-loom-control#6`.
+- **`pi32v2-llvm < 23.1.8-4` with LTO:** `23.1.6-2` hit a watchdog reset in `app_frame` on real FM-1 silicon under LTO. Always match upstream's pinned `pi32v2-llvm >= 23.1.8-4`.
+- **Disproved compiler / linker / UPKR flags (`pi32v2-llvm` 22-variant sweep):**
+  - `-fomit-frame-pointer`: no-op on `pi32v2-llvm` (closed as `#11`).
+  - `--mllvm=-outliner-benefit-threshold=0`: crashes `ld.lld` (`SmallVectorBase::set_size`).
+  - `--pi32v2-shared-text=false`: `+764 B` larger.
+  - `--global-merge-on-const=true`: `+568 B` larger.
+  - `--lto-O1` / `--lto-O3` / `--lto-CGO3`: `+3,108 B` / `+3,244 B` / `+508 B` larger than `--lto-O2 --lto-CGO2`.
+  - `upkr -p 1` / `-p 4`: `+125` to `+313 B` larger than default `upkr -9 -p 2`.
+  - LTO without `-funified-lto` fails `ld.lld`'s bitcode compatibility check; non-`volatile` XIP→RAM function pointers (`c2_run` / `c2_wait`) under LTO devirtualize into out-of-range `R_PI32V2_LONG_JUMP_23M2` relocations.
+- **`tools/size_fns.py` `COLD` propagation:** Never add a wrapper that exclusively calls a hot DSP loop to `COLD` (`cold_helpers()` propagates `COLD` downward).
+
 ## Swarm Coordination (`/swarm`)
 
 For multi-issue optimization campaigns, split work cleanly into **3 sequential roles** sharing the clean worktree (`workspace: "inherit"` — do not let two workers edit files concurrently):
