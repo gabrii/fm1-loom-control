@@ -24,6 +24,8 @@ export HW_PY=/Users/gab/g22/base/.venv/bin/python
 ```
 
 > **Architecture rule:** The verification harness (`tools/perf/verify_opt.py` and `tools/perf/verify_hw.py`) lives on the `loom-control` branch, while upstreamable optimizations live in a **clean git worktree** branched directly off `upstream/main`. Always drive the harness against that clean worktree with `--repo <worktree>` so upstream PRs never carry fork files.
+>
+> **When an optimization lives in `base/` (`fm1-base`):** Create the clean `fm1-opt-<topic>` worktree off `upstream/main`, then check out a topic branch inside `base/` off `charlesvestal/fm1-base:main` (`git -C base checkout -b opt-<topic> origin/main`). Run the exact same `verify_opt.py` / `verify_hw.py` baseline-and-compare loop against `/Users/gab/side/fm1-opt-<topic>` (plus `sh base/tests/run_tests.sh`), push the `base/` branch to `gabrii/fm1-base`, and open the upstream PR against `charlesvestal/fm1-base:main` (see `contribute-upstream`). *(If an optimization targets `base/bsp/`, that lives one submodule deeper in `hugelton/felucca-bsp`.)*
 
 ## Core Optimization Loop
 

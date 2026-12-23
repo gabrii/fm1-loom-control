@@ -2,8 +2,9 @@
 name: contribute-upstream
 description: >-
   Prepare and open clean, idiomatic upstream Pull Requests to charlesvestal/fm1-loom
-  from a separate worktree off upstream/main. Use when the user asks to contribute a
-  feature, bug fix, or improvement upstream.
+  or its base/ submodule (charlesvestal/fm1-base via gabrii/fm1-base) from a clean
+  worktree off upstream/main. Use when the user asks to contribute a feature, bug
+  fix, or improvement upstream.
 ---
 
 # Contribute Upstream to `charlesvestal/fm1-loom`
@@ -12,7 +13,7 @@ Use this skill whenever opening a feature, UX tweak, bug fix, or optimization PR
 
 ## Core Principles
 
-1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `clients/`, `.agents/`).
+1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `clients/`, `.agents/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).
 2. **Keep code simple, small, and idiomatic — never overengineer:**
    - Read surrounding code in `app/pages.c`, `app/ui.c`, `app/seq/seq.c`, and `app/project.c` first and mirror Charles Vestal's exact style (compact static tables, e.g. `CLOCK_POS`/`CLOCK_AT`, minimal helper layers, concise inline comments, no unnecessary abstractions).
    - Avoid project format bumps (`PROJ_FORMAT`) whenever existing reserved bytes or backward-compatible enum values work cleanly.
@@ -125,3 +126,30 @@ EOF
 ```
 
 *(Clean up the temporary worktree later with `git worktree remove /Users/gab/side/fm1-<topic>` once merged or closed.)*
+
+## Contributing to `charlesvestal/fm1-base` (Submodule PRs)
+
+When a change lives inside `base/` (for example build-pipeline changes in `base/tools/build.py` such as cross-unit `-flto`, compiler flags, or platform/BLE drivers):
+
+1. **Sync `gabrii/fm1-base:main` and branch from `upstream/main`** inside a clean `fm1-loom` worktree so you can validate both `fm1-base` unit tests and full `LOOM-8` Standard/SD Card builds together:
+   ```sh
+   gh repo sync gabrii/fm1-base -b main
+   git fetch upstream --tags
+   git worktree add -b test-base-<topic> /Users/gab/side/fm1-base-<topic> upstream/main
+   cd /Users/gab/side/fm1-base-<topic>
+   git submodule update --init --recursive --reference /Users/gab/side/fm1-loom-controller/base
+   git -C base remote add fork git@github.com:gabrii/fm1-base.git 2>/dev/null || true
+   git -C base fetch origin
+   git -C base checkout -b <topic-branch> origin/main
+   ```
+2. **Verify at both layers:**
+   - Run `fm1-base`'s own suite: `sh base/tests/run_tests.sh`.
+   - Run LOOM-8's full build & test suite (`sh tests/run_tests.sh`, Standard & SD Card `--release`, UPKR `boot_pack_test.sh`, and `verify_opt.py` / `verify_hw.py` for optimization PRs) with `base/` checked out at `<topic-branch>`.
+3. **Push to `gabrii/fm1-base` and open a Draft PR against `charlesvestal/fm1-base:main`:**
+   ```sh
+   git -C base push -u fork <topic-branch>
+   gh pr create --draft -R charlesvestal/fm1-base --head gabrii:<topic-branch> --base main \
+     --title "Suggestion: <concise summary>" --body "<short summary + memory impact + verification>"
+   ```
+4. **Never bump `base` to a fork commit in an upstream `charlesvestal/fm1-loom` PR** — wait for the `fm1-base` PR to merge upstream first (or, if carrying it temporarily on our own fork, merge it into `gabrii/fm1-base:loom-control` via a fork PR and point `gabrii/fm1-loom-control:loom-control`'s `base` gitlink there).
+5. *(Note: `base/bsp/` is a second-level submodule pointing to `hugelton/felucca-bsp`; changes under `base/bsp/` belong to `felucca-bsp` rather than `fm1-base`.)*
