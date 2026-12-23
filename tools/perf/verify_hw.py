@@ -30,9 +30,13 @@ Subcommands:
           Themes, and (when --dev mirror is built in) live 240x240 LCD captures.
         - Reads hardware stack watermarks (perf_read.py --stacks) and asserts
           zero crashes throughout.
-      Note: fm1_backup.py restore asks "RESTORE FROM USB? SEL yes, HOME no" on
-      standard DEV builds (press SEL on the FM-1, or use a local DEVTEST build
-      for unattended batch runs as in tools/demos/device_load.py).
+      Zero-SEL unattended restore:
+      By default, `save` and `compare` build/cache a local restorer package
+      (`build/hw_qa/loom-restorer.fwsc`, compiled from the fork with
+      `-DFM1B_AUTO_RESTORE=1`) and use it only to load factory packs and
+      restore user backups without requiring physical `SEL` presses on the
+      FM-1. Tested stock/candidate/release firmwares stay 100% unmodified.
+      Pass `--no-auto-restorer` to fall back to manual `SEL` confirmation.
 
   compare BASE.json [CAND.json] [--pkg PKG | --no-flash] [--out DIR]
           [--max-cpu-reg PCT] [--max-sweep-reg PCT] [--max-stack-drop BYTES]
@@ -65,7 +69,9 @@ import time
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
-ROOT = HARNESS_DIR.parents[1]
+FORK_ROOT = HARNESS_DIR.parents[1]
+DEFAULT_RESTORER = FORK_ROOT / "build" / "hw_qa" / "loom-restorer.fwsc"
+ROOT = FORK_ROOT
 BASE_TOOLS = ROOT / "base" / "tools"
 TOOLS = ROOT / "tools"
 DEMOS = TOOLS / "demos"
@@ -396,16 +402,106 @@ def backup_device(path: Path):
         raise SystemExit(f"verify_hw: fm1_backup.py backup failed (rc={r.returncode})")
 
 
-def restore_backup(path: Path):
+def ensure_restorer(restorer_arg: str | Path | None = None) -> Path:
+    """Return a local FM1B_AUTO_RESTORE DEV .fwsc package, building & caching it once if missing."""
+    path = Path(restorer_arg) if restorer_arg else DEFAULT_RESTORER
+    if path.exists():
+        return path
+    if restorer_arg:
+        raise SystemExit(f"verify_hw: restorer package not found: {path}")
+    print(f"==> Building cached unattended QA restorer -> {path} ...", flush=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="fm1_restorer_") as td:
+        wt = Path(td) / "repo"
+        base_wt = wt / "base"
+        bsp_wt = base_wt / "bsp"
+        subprocess.run(
+            ["git", "-C", str(FORK_ROOT), "worktree", "add", "--detach", str(wt), "HEAD"],
+            check=True,
+        )
+        try:
+            base_sha = subprocess.check_output(
+                ["git", "-C", str(wt), "ls-tree", "HEAD", "base"], text=True
+            ).split()[2]
+            subprocess.run(
+                ["git", "-C", str(FORK_ROOT / "base"), "worktree", "add", "--detach", str(base_wt), base_sha],
+                check=True,
+            )
+            try:
+                bsp_sha = subprocess.check_output(
+                    ["git", "-C", str(base_wt), "ls-tree", "HEAD", "bsp"], text=True
+                ).split()[2]
+                if bsp_wt.exists():
+                    bsp_wt.rmdir()
+                subprocess.run(
+                    ["git", "-C", str(FORK_ROOT / "base" / "bsp"), "worktree", "add", "--detach", str(bsp_wt), bsp_sha],
+                    check=True,
+                )
+                try:
+                    tc = FORK_ROOT / "base" / ".toolchain"
+                    if tc.exists():
+                        (base_wt / ".toolchain").symlink_to(tc)
+                    env = dict(os.environ)
+                    prev_cflags = env.get(
+                        "FM1B_OPEN_CFLAGS",
+                        "-faddrsig -mllvm -enable-machine-outliner -DFM_COPEX=1",
+                    )
+                    if "FM1B_AUTO_RESTORE" not in prev_cflags:
+                        prev_cflags += " -DFM1B_AUTO_RESTORE=1"
+                    env["FM1B_OPEN_CFLAGS"] = prev_cflags
+                    subprocess.run(["./build.sh", "--dev"], cwd=str(wt), env=env, check=True)
+                    built = wt / "app" / "build" / "loom-usb.fwsc"
+                    if not built.exists():
+                        raise SystemExit(f"verify_hw: restorer build did not produce {built}")
+                    shutil.copy2(built, path)
+                finally:
+                    tc_link = base_wt / ".toolchain"
+                    if tc_link.is_symlink():
+                        tc_link.unlink()
+                    subprocess.run(
+                        ["git", "-C", str(FORK_ROOT / "base" / "bsp"), "worktree", "remove", "--force", str(bsp_wt)],
+                        check=False,
+                    )
+            finally:
+                subprocess.run(
+                    ["git", "-C", str(FORK_ROOT / "base"), "worktree", "remove", "--force", str(base_wt)],
+                    check=False,
+                )
+        finally:
+            subprocess.run(
+                ["git", "-C", str(FORK_ROOT), "worktree", "remove", "--force", str(wt)],
+                check=False,
+            )
+    return path
+
+
+def clear_crashes():
     disconnect()
-    time.sleep(0.4)
-    print(f"\n{'='*72}\n*** ACTION REQUIRED: Press SEL on the FM-1 now to confirm restore of {path.name} ***\n{'='*72}\n", flush=True)
+    time.sleep(0.25)
+    r = subprocess.run([PY, str(BASE_TOOLS / "fm1_remote.py"), "crashes", "--clear"], capture_output=True, text=True)
+    connect()
+    if r.returncode != 0:
+        raise SystemExit(f"verify_hw: crashes --clear failed: {r.stderr.strip() or r.stdout.strip()}")
+
+
+def restore_backup(path: Path, restorer: Path | None = None, reflash_pkg: str | Path | None = None):
+    if restorer is not None:
+        flash_pkg(restorer)
+        disconnect()
+        time.sleep(0.4)
+        print(f"==> Unattended restore of {path.name} (FM1B_AUTO_RESTORE) ...", flush=True)
+    else:
+        disconnect()
+        time.sleep(0.4)
+        print(f"\n{'='*72}\n*** ACTION REQUIRED: Press SEL on the FM-1 now to confirm restore of {path.name} ***\n{'='*72}\n", flush=True)
     r = subprocess.run([PY, str(BASE_TOOLS / "fm1_backup.py"), "restore", str(path), "--yes"])
     time.sleep(2.0)
     connect()
     time.sleep(0.4)
     if r.returncode != 0:
         raise SystemExit(f"verify_hw: fm1_backup.py restore failed (rc={r.returncode})")
+    if restorer is not None and reflash_pkg is not None:
+        flash_pkg(reflash_pkg)
 
 
 # ----------------------------------------------------------- UI navigation ---
@@ -1027,16 +1123,25 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
 def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
                     packs_dir: Path, only_str: str | None, record: bool,
                     do_mirror: bool, do_backup: bool, leave_stress: bool,
-                    resume: bool, no_restore: bool = False) -> dict:
+                    resume: bool, no_restore: bool = False,
+                    restorer_arg: str | None = None, no_auto_restorer: bool = False,
+                    do_clear_crashes: bool = False) -> dict:
     packs = _ensure_packs(packs_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if record and not _sox_available():
         print("  note: sox or numpy not found; skipping USB audio recording (pass --no-record to silence)", flush=True)
         record = False
 
+    restorer = None
+    needs_restore = (not no_restore) or leave_stress or do_backup
+    if needs_restore and not no_auto_restorer:
+        restorer = ensure_restorer(restorer_arg)
+
     ident = flash_pkg(pkg) if pkg else device_info()
     release_all()
     stop()
+    if do_clear_crashes:
+        clear_crashes()
     base_crashes = assert_no_crash("initial")
 
     user_bak = out_dir / "user_before.loom8"
@@ -1061,7 +1166,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
     try:
         if "stress" in only and any(n not in results["songs"] for _, n, _ in STRESS_SLOTS):
             if not no_restore:
-                restore_backup(packs / "pack_stress.loom8")
+                restore_backup(packs / "pack_stress.loom8", restorer=restorer, reflash_pkg=pkg)
             if record:
                 set_usb_full()
             for slot, name, secs in STRESS_SLOTS:
@@ -1073,7 +1178,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
 
         if "songs" in only and any(n not in results["songs"] for _, n, _ in SONG_SLOTS):
             if not no_restore:
-                restore_backup(packs / "pack_songs.loom8")
+                restore_backup(packs / "pack_songs.loom8", restorer=restorer, reflash_pkg=pkg)
             if record:
                 set_usb_full()
             for slot, name, secs in SONG_SLOTS:
@@ -1085,7 +1190,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
 
         if "extra" in only and any(n not in results["songs"] for _, n, _ in EXTRA_SLOTS):
             if not no_restore:
-                restore_backup(packs / "pack_extra.loom8")
+                restore_backup(packs / "pack_extra.loom8", restorer=restorer, reflash_pkg=pkg)
             if record:
                 set_usb_full()
             for slot, name, secs in EXTRA_SLOTS:
@@ -1110,11 +1215,11 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
             print("  [stacks]", json.dumps(results["stacks"]), flush=True)
 
         if leave_stress:
-            restore_backup(packs / "pack_stress.loom8")
+            restore_backup(packs / "pack_stress.loom8", restorer=restorer, reflash_pkg=pkg)
             if record:
                 set_usb_full()
         elif do_backup and user_bak.exists():
-            restore_backup(user_bak)
+            restore_backup(user_bak, restorer=restorer, reflash_pkg=pkg)
 
         release_all()
         results["crashes_total"] = assert_no_crash("final", base_crashes)
@@ -1124,7 +1229,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
     except Exception:
         if do_backup and user_bak.exists() and not leave_stress:
             try:
-                restore_backup(user_bak)
+                restore_backup(user_bak, restorer=restorer, reflash_pkg=pkg)
             except Exception:
                 pass
         release_all()
@@ -1350,6 +1455,9 @@ def main() -> int:
     p_save.add_argument("--leave-stress", action="store_true")
     p_save.add_argument("--resume", action="store_true")
     p_save.add_argument("--no-restore", action="store_true", help="Skip restoring backups (use existing projects in slots)")
+    p_save.add_argument("--restorer", default=None, help="Path to FM1B_AUTO_RESTORE .fwsc (default: auto-build/cache build/hw_qa/loom-restorer.fwsc)")
+    p_save.add_argument("--no-auto-restorer", action="store_true", help="Use manual SEL confirmation instead of auto-restorer")
+    p_save.add_argument("--clear-crashes", action="store_true", help="Clear saved crash history before starting")
 
     p_cmp = sub.add_parser("compare", help="Compare two hardware snapshots or profile live against a baseline JSON")
     p_cmp.add_argument("base_json", type=Path)
@@ -1360,6 +1468,7 @@ def main() -> int:
     p_cmp.add_argument("--no-flash", action="store_true")
     p_cmp.add_argument("--out", type=Path, default=None)
     p_cmp.add_argument("--packs", type=Path, default=None)
+    p_cmp.add_argument("--only", help="Comma subset: stress,songs,extra,sweep,ui,stacks")
     p_cmp.add_argument("--no-record", action="store_true")
     p_cmp.add_argument("--no-mirror", action="store_true")
     p_cmp.add_argument("--no-backup", action="store_true")
@@ -1369,6 +1478,9 @@ def main() -> int:
     p_cmp.add_argument("--max-stack-drop", type=int, default=512)
     p_cmp.add_argument("--allow-ui-diff", action="store_true")
     p_cmp.add_argument("--no-restore", action="store_true")
+    p_cmp.add_argument("--restorer", default=None, help="Path to FM1B_AUTO_RESTORE .fwsc (default: auto-build/cache build/hw_qa/loom-restorer.fwsc)")
+    p_cmp.add_argument("--no-auto-restorer", action="store_true", help="Use manual SEL confirmation instead of auto-restorer")
+    p_cmp.add_argument("--clear-crashes", action="store_true", help="Clear saved crash history before starting")
 
     p_rel = sub.add_parser("release-qa", help="Run full automated QA on an unmodified release .fwsc")
     p_rel.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
@@ -1396,6 +1508,9 @@ def main() -> int:
             args.only, not args.no_record, not args.no_mirror,
             not args.no_backup, args.leave_stress, args.resume,
             no_restore=args.no_restore,
+            restorer_arg=args.restorer,
+            no_auto_restorer=args.no_auto_restorer,
+            do_clear_crashes=args.clear_crashes,
         )
         return 0
     if args.cmd == "compare":
@@ -1407,9 +1522,12 @@ def main() -> int:
             out_dir = args.out or (cand_json.parent / (cand_json.stem + "_artifacts"))
             collect_profile(
                 cand_json, args.label, None if args.no_flash else args.pkg,
-                out_dir, args.packs or DEFAULT_PACKS, None, not args.no_record, not args.no_mirror,
+                out_dir, args.packs or DEFAULT_PACKS, args.only, not args.no_record, not args.no_mirror,
                 not args.no_backup, False, False,
                 no_restore=args.no_restore,
+                restorer_arg=args.restorer,
+                no_auto_restorer=args.no_auto_restorer,
+                do_clear_crashes=args.clear_crashes,
             )
         else:
             cand_json = cand_path
