@@ -111,7 +111,7 @@ static const char *const PLAYER_N[NPL] = {"off", "arp", "strum", "hold", "random
 static const char *const ARPSPD_N[NARPSPD] = {"1/4D", "1/4", "1/8D", "1/4T", "1/8", "1/16D", "1/8T", "1/16", "1/16T", "1/32",
                                                "1/32T", "1/64"};
 static const char *const ARPPAT_N[8] = {"up", "down", "bounce", "bounce+", "played", "random", "converge", "diverge"};
-static const char *const ARPSTY_N[7] = {"off", "pedal", "thirds", "double", "skip", "swap", "top ped"};
+static const char *const ARPSTY_N[7] = {"off", "pedal", "thirds", "double", "skip", "swap", "hi pedal"};
 static const char *const ARPGLD_N[3] = {"off", "low", "high"};
 static const char *const ARPSTE_N[3] = {"mono", "narrow", "wide"};
 static const char *const MPAT_N[4] = {"up", "down", "updown", "random"};
@@ -262,6 +262,7 @@ typedef struct {
     int8_t mono_voice;
     float last_pitch;                 /* the previous note: poly glide starts here */
     float cost_m;                     /* its voices' measured time (voice_t cost_m): a new note's first guess */
+    float stage_m;                    /* its bus's stage's (bus_out: the slots, the gains, the sends), the same way */
     float lfo_ph, lfo_sh, lfo_sm;     /* the LFO's phase, the drift's target and its slewed value */
     float duck, duck_hold;            /* the pump's level 0..1 and the hold time left, seconds */
     float lf_in, lf_out;              /* the fade envelope: seconds to fade in (or out), 0 = none */
@@ -304,6 +305,7 @@ struct synth {
     uint8_t grp[NVOICE];              /* this block: a voice on its track's bus, its track + 1 (bus_prepare; 0: on its own) */
     int8_t lead[NTRK];                /* each track's bus's first voice this block, which renders them all (-1 none) */
     int8_t split[NTRK];               /* a bus split across the cores this block: its pairs' slot (bus_sp), -1 none */
+    float share;                      /* a core's part of a stretch's voices and kits, clock ticks a frame (synth_share) */
     uint8_t split_on;                 /* splitting allowed (synth_split: its caller joins, synth_bus_join) */
     volatile uint8_t g_reset;         /* restart at the next prepare (the transport started) */
     volatile uint8_t drum_trk;        /* the synth tracks in the drums group (bit t: a slice track's break), the engine's:
@@ -659,6 +661,9 @@ static void rayon_prep(voice_t *v)
  * which rayon calls two or three times a sample */
 static inline float sin_q7(float ph)
 {
+#if FM_CX
+    return fm_sin_turns(ph);
+#else
     float x = ph - fm_floorf(ph + 0.5f), x2;
     if (x > 0.25f)
         x = 0.5f - x;
@@ -666,6 +671,7 @@ static inline float sin_q7(float ph)
         x = -0.5f - x;
     x2 = x * x;
     return x * (((-7.099341583e+01f * x2 + 8.134076691e+01f) * x2 - 4.133714294e+01f) * x2 + 6.283164024e+00f);
+#endif
 }
 /* rayon with its ops 3 and 4 (the Ops page; rayon_run's pair, the tine after it as there) */
 static __attribute__((noinline)) void rayon_ops(voice_t *v, float *xl, int m)
@@ -1756,19 +1762,21 @@ static __attribute__((noinline)) void tl_run(voice_t *v, float *xl, float *xr, i
 #endif
         {
             const float rinv = TL_RN(g) ? 1.0f / (float)TL_RN(g) : 0.0f;
-            float rg = TL_RN(g) ? (float)TL_RL(g) * rinv : 1.0f;
+            const float att = g->att, dph = g->dph, gl = g->gl, gr = g->gr;   /* (in registers: xl, xr may be them,
+                                                  * as far as the compiler knows) */
+            float rg = TL_RN(g) ? (float)TL_RL(g) * rinv : 1.0f, ph = g->ph;
             for (i = s; i < s + n; i++) {
-                float w = tl_win(g->ph, g->att) * rg, x;
-                x = tmp[i] * w;
-                xl[i] += x * g->gl;
-                xr[i] += x * g->gr;
+                const float x = tmp[i] * (tl_win(ph, att) * rg);
+                xl[i] += x * gl;
+                xr[i] += x * gr;
                 rg -= rinv;
-                g->ph += g->dph;
-                if (g->ph >= 1.0f) {
+                ph += dph;
+                if (ph >= 1.0f) {
                     g->on = 0;
                     break;
                 }
             }
+            g->ph = ph;
         }
 #if FM1B_SD
         if (g->rn) {
@@ -5686,6 +5694,7 @@ int synth_order(const synth_t *s, int8_t *ord)
                 continue;
             for (j = vi + 1; j < NVOICE; j++)
                 ck += s->grp[j] == s->grp[vi] ? synth_voice_cost(s, j) : 0;
+            ck += (int)(s->t[s->grp[vi] - 1].stage_m * (1.0f / COST_TICKS_UNIT) + 0.5f);   /* (and its stage) */
             ck = ck < 1 ? 1 : ck;
         }
         if (!ck)
@@ -6115,10 +6124,13 @@ static void bus_prepare(synth_t *s, uint32_t n)
             }
         }
     }
-    for (i = 0; i < NTRK; i++)
+    uint32_t was_split = 0;
+    for (i = 0; i < NTRK; i++) {
+        was_split |= (uint32_t)(s->split[i] >= 0) << i;
         s->split[i] = -1;
+    }
     if (s->split_on && n <= BUS_N) {             /* the busiest buses of two voices or more: split (by their cost) */
-        int cost[NTRK], cnt[NTRK], k;
+        int cost[NTRK], cnt[NTRK], k, whole = -1;
         for (i = 0; i < NTRK; i++)
             cost[i] = cnt[i] = 0;
         for (i = 0; i < NVOICE; i++)
@@ -6126,10 +6138,22 @@ static void bus_prepare(synth_t *s, uint32_t n)
                 cost[s->grp[i] - 1] += synth_voice_cost(s, i);
                 cnt[s->grp[i] - 1]++;
             }
+#ifndef PLAT_HOST
+        /* a split bus's stage waits for both cores, then runs with the other idle: the bus with the dearest stage stays
+         * whole, on one core beside the rest, when its voices and its stage together fit in a core's share of the
+         * stretch (synth_share). A little less must fit to begin it than to keep it, so it doesn't go to and fro */
+        for (i = 0; i < NTRK; i++) {
+            const float st = s->t[i].stage_m, b = (float)cost[i] * COST_TICKS_UNIT + st;
+            if (cnt[i] >= 2 && st > COST_TICKS_UNIT && (whole < 0 || st > s->t[whole].stage_m) &&
+                b <= (was_split >> i & 1u ? s->share * 0.85f + st * 0.5f : s->share * 0.95f))
+                whole = i;
+        }
+#endif
+        (void)was_split;
         for (k = 0; k < NSPLIT; k++) {
             int best = -1;
             for (i = 0; i < NTRK; i++)
-                if (cnt[i] >= 2 && s->split[i] < 0 && !(s->drum_trk >> i & 1u) && (best < 0 || cost[i] > cost[best]))
+                if (cnt[i] >= 2 && i != whole && s->split[i] < 0 && !(s->drum_trk >> i & 1u) && (best < 0 || cost[i] > cost[best]))
                     best = i;
             if (best < 0)
                 break;
@@ -6203,6 +6227,9 @@ static void bus_out(synth_t *s, int core, int trk, float *bl, float *br, float *
     float g = t->bus_g, dg;
     const float k1 = t->bus_s1, k2 = t->bus_s2;
     uint32_t j;
+#ifndef PLAT_HOST
+    const uint32_t t0 = synth_clock ? synth_clock() : 0u;
+#endif
     slot_run(s, t, &t->sl[0], 0, bl, br, n);
     slot_run(s, t, &t->sl[1], 0, bl, br, n);
     dg = (t->bus_gn - g) / (float)n;             /* (the gain glides across the block) */
@@ -6234,6 +6261,10 @@ static void bus_out(synth_t *s, int core, int trk, float *bl, float *br, float *
         t->wetq = (uint8_t)q1;
     }
     t->bus_g = t->bus_gn;
+#ifndef PLAT_HOST
+    if (n >= 32u && synth_clock)
+        t->stage_m += ((float)(synth_clock() - t0) / (float)n - t->stage_m) * 0.25f;
+#endif
     if (synth_tap[core != 0].p) {                /* the track's share of the USB audio input (tap_voice's, the pair's
                                                   * sum over the centre's gains) */
         const synth_tap_t *tp = &synth_tap[core != 0];
@@ -6300,11 +6331,20 @@ void synth_render(synth_t *s, int v0, int v1, float *l, float *r, float *s1, flo
 {
     synth_render_on(s, v0 == 0 && v1 < NVOICE, v0, v1, l, r, s1, s2, n);   /* (the second core's: [0, k), k < 16) */
 }
-void synth_bus_join(synth_t *s, float *l, float *r, float *s1, float *s2, uint32_t n)
+void synth_share(synth_t *s, float ticks) { s->share += (ticks - s->share) * 0.25f; }
+int synth_bus_joins(const synth_t *s, uint32_t n)
 {
+    int c = 0;
+    for (int trk = 0; n <= BUS_N && trk < NTRK; trk++)
+        c += s->split[trk] >= 0;
+    return c;
+}
+void synth_bus_join(synth_t *s, int part, float *l, float *r, float *s1, float *s2, uint32_t n)
+{
+    int c = 0;
     for (int trk = 0; trk < NTRK; trk++) {
         int k = s->split[trk];
-        if (k < 0 || n > BUS_N)
+        if (k < 0 || n > BUS_N || (part >= 0 && (c++ & 1) != part))
             continue;
         float *bl = bus_sp[0][k][0], *br = bus_sp[0][k][1];
         const float *cl = bus_sp[1][k][0], *cr = bus_sp[1][k][1];
@@ -6519,8 +6559,8 @@ static const tp_info_t ACID_X_P[4] = {{"drive", 0, 127, 0, PK_PCT, 0}, {"type", 
                                       {"shaper", 0, 127, 27, PK_PCT, 0}, {"-", 0, 0, 0, PK_NUM, 0}};
 static const char *const ACIDF_N[4] = {"cutoff", "reso", "env mod", "low cut"};
 static const char *const ACIDE_N[4] = {"attack", "decay", "acc dec", "length"};
-static const tp_info_t LFO_PARAM_ACID = {"control", 0, 3, 0, PK_NAMES, ACIDF_N};
-static const tp_info_t LFO_PARAM_ACIDE = {"control", 0, 3, 0, PK_NAMES, ACIDE_N};
+static const tp_info_t LFO_PARAM_ACID = {"target", 0, 3, 0, PK_NAMES, ACIDF_N};
+static const tp_info_t LFO_PARAM_ACIDE = {"target", 0, 3, 0, PK_NAMES, ACIDE_N};
 /* its mode and filter type: one each, named (the pages read a type's name by its value, whatever it is) */
 static const char *const ACIDVM_N[3] = {"legato", "legato", "legato"};
 static const char *const ACIDFT_N[NFT] = {"303", "303", "303", "303", "303", "303"};
@@ -6647,9 +6687,9 @@ static const tp_info_t LFO_X_TREM = {"envelope", 0, 127, 64, PK_FADE, 0};
 static const tp_info_t LFO_X_DUCK = {"release", 0, 127, 76, PK_MS, 0};
 static const tp_info_t LFO_X2_TREM = {"shape", 0, 4, 0, PK_NAMES, TSHAPE_N};
 static const tp_info_t LFO_X2_RAND = {"envelope", 0, 127, 64, PK_FADE, 0};
-static const tp_info_t LFO_PARAM_ENV = {"control", 0, 3, 0, PK_NAMES, ENVP_N};
-static const tp_info_t LFO_PARAM_FLT = {"control", 0, 4, 0, PK_NAMES, FLTP_N};   /* (4: lfo_ext's low cut) */
-static const tp_info_t LFO_PARAM_AMP = {"control", 0, 3, 0, PK_NAMES, AMPP_N};
+static const tp_info_t LFO_PARAM_ENV = {"target", 0, 3, 0, PK_NAMES, ENVP_N};
+static const tp_info_t LFO_PARAM_FLT = {"target", 0, 4, 0, PK_NAMES, FLTP_N};   /* (4: lfo_ext's low cut) */
+static const tp_info_t LFO_PARAM_AMP = {"target", 0, 3, 0, PK_NAMES, AMPP_N};
 /* the knobs' tables, built when first asked (eknob_init) and read by the UI and synth_prepare (the first core): in NOINIT's
  * spare room (fm1-base plat.h PLAT_SPARE: zeroed at start, outside the SRAM budget), beside the kits' units */
 #ifdef PLAT_HOST
@@ -6746,10 +6786,10 @@ static void eknob_init(void)
     }
     eknob_ready = 1;
 }
-/* the voice controls (LD_AMP): volume, pitch, pan, then the inserts' knobs by their effects' names ("ins1 time"; #61),
+/* the voice controls (LD_AMP): volume, pitch, pan, then the inserts' knobs with their effects' names ("delay time"; #61),
  * at fixed places (insert 1's three, insert 2's three) whatever the effects are (in .bss: the card build's .spare
  * is full) */
-static char amp_nm[6][14];
+static char amp_nm[6][16];                       /* ("chorus feedback") */
 static const char *amp_names[9];
 static tp_info_t amp_p;
 static const tp_info_t *lparam_amp(const uint8_t *par, int e)
@@ -6760,11 +6800,16 @@ static const tp_info_t *lparam_amp(const uint8_t *par, int e)
         amp_names[i] = AMPP_N[i];
     for (int j = 0; j < 6; j++) {
         const int ef = par[j < 3 ? TP_S1TYPE : TP_ITYPE] % NEF;
-        const char *kn = ef ? efx_knob_name(ef, j % 3) : "-";
+        const char *kn = ef ? efx_knob_name(ef, j % 3) : "-", *en = EFX[ef].name;
         char *o = amp_nm[j];
         int n = 0;
-        o[n++] = 'i', o[n++] = 'n', o[n++] = 's', o[n++] = (char)('1' + j / 3), o[n++] = ' ';
-        for (int c = 0; kn && kn[c] && n < 13; c++)
+        if (!kn || kn[0] == '-')                 /* (no effect, or no such knob: "-") */
+            kn = "-", en = "";
+        while (*en && n < 14)
+            o[n++] = *en++;
+        if (n)
+            o[n++] = ' ';
+        for (int c = 0; kn[c] && n < 15; c++)
             o[n++] = kn[c];
         o[n] = 0;
         amp_names[3 + j] = o;
@@ -6775,7 +6820,10 @@ static const tp_info_t *lparam_amp(const uint8_t *par, int e)
     return &amp_p;
 }
 /* a MIDI track's LFO control (TP_LX): its eight knobs by their CCs ("cc 74"), then the pitch bend */
-static const tp_info_t MIDI_RUN = {"run", 0, 1, 0, PK_NAMES, MRUN_N};
+static const tp_info_t MIDI_RUN = {"start", 0, 1, 0, PK_NAMES, MRUN_N};
+/* a synth's: TP_LDEST read for its LD_FREE alone (its module is the target's: lfo_target_at) */
+static const char *const LSTART_N[NLD] = {"per note", "per note", "per note", "per note", "free", "free", "free", "free"};
+static const tp_info_t LFO_START = {"start", 0, NLD - 1, LD_FILTER, PK_NAMES, LSTART_N};
 static const char *mid_names[9];
 static tp_info_t mid_p;
 static const tp_info_t *lparam_midi(const uint8_t *par)
@@ -6968,6 +7016,44 @@ int tp_auto_hi(int p, int engine)
     return p == TP_E2 && engine == EG_SLICE ? SL_CUSTOM - 1 : tp_info(p, engine)->hi;
 }
 
+/* the LFO's controls in module mod (LD_*): names[0..hi] */
+static const tp_info_t *lparam_mod(const uint8_t *par, int engine, int mod)
+{
+    switch (mod) {
+    case LD_SYNTH: return lparam_of(engine < NENGINE ? engine : EG_KNIT);
+    case LD_ENV: return engine == EG_ACID ? &LFO_PARAM_ACIDE : &LFO_PARAM_ENV;
+    case LD_FILTER: return engine == EG_ACID ? &LFO_PARAM_ACID : &LFO_PARAM_FLT;
+    default: return lparam_amp(par, engine);
+    }
+}
+/* the wave's and the drift's target as one list (LFO's KNOB 4, its SEL list): pitch, volume and pan, the engine's knobs,
+ * the filter's, the envelope's, the inserts'; a MIDI track's its knobs and the bend */
+const char *lfo_target_at(const uint8_t *par, int i, int *mod, int *lx)
+{
+    static const uint8_t R[6][3] = {{LD_AMP, 1, 1}, {LD_AMP, 0, 1}, {LD_AMP, 2, 1}, {LD_SYNTH, 0, 4 + LX_EXT},
+                                    {LD_FILTER, 0, 5}, {LD_ENV, 0, 4}};
+    const int engine = par[TP_ENGINE];
+    const tp_info_t *in;
+    const char *nm;
+    int r = 0;
+    if (!eknob_ready)
+        eknob_init();
+    if (engine == EG_MIDI) {
+        *mod = 0, *lx = i;
+        return i < 9 ? lparam_midi(par)->names[i] : 0;
+    }
+    while (r < 6 && i >= R[r][2])
+        i -= R[r++][2];
+    *mod = r < 6 ? R[r][0] : LD_AMP;                 /* (past them: the inserts') */
+    *lx = (r < 6 ? R[r][1] : 3) + i;
+    in = lparam_mod(par, engine, *mod);
+    if (*lx > in->hi)
+        return 0;
+    nm = in->names[*lx];
+    return nm[0] == '-' ? 0 : nm;                /* ("-": no such knob, or no effect in the insert) */
+}
+_Static_assert(3 + 4 + LX_EXT + 5 + 4 + 6 == NLFO_TARGET, "lfo_target_at's places");
+
 const tp_info_t *tp_info_par(int p, const uint8_t *par)
 {
     int engine = par[TP_ENGINE], player = par[TP_PLAYER], lt = par[TP_LTYPE];
@@ -7018,19 +7104,13 @@ const tp_info_t *tp_info_par(int p, const uint8_t *par)
     case TP_LDEST:
         if (engine == EG_MIDI && (lt == LT_WAVE || lt == LT_DRIFT))
             return &MIDI_RUN;
-        return lt == LT_WAVE || lt == LT_DRIFT ? &FIXED[p] : lt == LT_WOBBLE ? &LFO_DEST_TREM
+        return lt == LT_WAVE || lt == LT_DRIFT ? &LFO_START : lt == LT_WOBBLE ? &LFO_DEST_TREM
                : lt == LT_PUMP ? &LFO_DEST_DUCK : &NONE_P;
     case TP_LX:
         if (engine == EG_MIDI && (lt == LT_WAVE || lt == LT_DRIFT))
             return lparam_midi(par);
-        if (lt == LT_WAVE || lt == LT_DRIFT) {
-            switch (par[TP_LDEST] & 3) {
-            case LD_SYNTH: return lparam_of(engine < NENGINE ? engine : EG_KNIT);
-            case LD_ENV: return engine == EG_ACID ? &LFO_PARAM_ACIDE : &LFO_PARAM_ENV;
-            case LD_FILTER: return engine == EG_ACID ? &LFO_PARAM_ACID : &LFO_PARAM_FLT;
-            default: return lparam_amp(par, engine);
-            }
-        }
+        if (lt == LT_WAVE || lt == LT_DRIFT)
+            return lparam_mod(par, engine, par[TP_LDEST] & 3);
         return lt == LT_WOBBLE ? &LFO_X_TREM : lt == LT_PUMP ? &LFO_X_DUCK : &NONE_P;
     case TP_LX2:
         return lt == LT_WAVE ? &FIXED[p] : lt == LT_WOBBLE ? &LFO_X2_TREM : lt == LT_DRIFT ? &LFO_X2_RAND : &NONE_P;

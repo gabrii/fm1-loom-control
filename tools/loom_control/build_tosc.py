@@ -37,7 +37,7 @@ BW_INK = [
     rgb255(244, 200, 60),   # T3 yellow
     rgb255(104, 152, 255),  # T4 blue
     rgb255(255, 136, 64),   # T5 orange
-    rgb255(110, 216, 110),  # T6 green
+    rgb255(40, 175, 80),    # T6 green
     rgb255(178, 136, 255),  # T7 violet
     rgb255(214, 176, 136),  # T8 tan
 ]

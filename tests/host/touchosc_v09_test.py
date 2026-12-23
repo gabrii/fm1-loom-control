@@ -574,8 +574,8 @@ def test_r10_piano_keys_edit_jump_fm1_leds_and_snap_siblings(tosc: TouchOSCSandb
     tosc.key_note(60, 0)
     sess.sync(wait_ms=60, forward_midi=True)
 
-    # Switch FM-1 to Engine (Edit) -> playing C4 (60) lights FM-1 C4 LED!
-    sess.sync(["tap EDIT"], wait_ms=80, post_host_cmds=["expect page Engine"])
+    # Switch FM-1 to Engine (Edit: tap twice since EDIT remembers Osc 2 from test_r13_r14) -> playing C4 lights LED!
+    sess.sync(["tap EDIT", "wait 40", "tap EDIT"], wait_ms=80, post_host_cmds=["expect page Engine"])
     tosc.key_note(60, 100)
     _, out1 = sess.sync(wait_ms=120, post_host_cmds=["expect page Engine", "leds"], forward_midi=True)
     # Release C4

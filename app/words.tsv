@@ -48,6 +48,7 @@ keytrack	key tracking
 Master EQ	master equalizer
 HP	high pass
 LP	low pass
+filt	filter
 BP	band pass
 LFO	L F O
 LFO 2	L F O page 2
@@ -147,7 +148,7 @@ lp12	low pass 12
 hp12	high pass 12
 bp12	band pass 12
 bounce+	bounce plus
-top ped	top pedal
+hi pedal	high pedal
 moire	mwah ray
 chenille	shuh neel
 voile	voyl

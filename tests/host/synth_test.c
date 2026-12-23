@@ -1840,14 +1840,14 @@ static void char_tests(void)
     tp_text_par(TP_LX, 3, p, num, unit);
     {
         char want[24];
-        snprintf(want, sizeof want, "ins1 %s", efx_knob_name(EF_TILT, 0));
+        snprintf(want, sizeof want, "tilt %s", efx_knob_name(EF_TILT, 0));
         check("the LFO's voice module, knob 4: Insert 1's first knob, by its name", !strcmp(num, want));
     }
     p[TP_ITYPE] = EF_DELAY;
     tp_text_par(TP_LX, 8, p, num, unit);
     {
         char want[24];
-        snprintf(want, sizeof want, "ins2 %s", efx_knob_name(EF_DELAY, 2));
+        snprintf(want, sizeof want, "delay %s", efx_knob_name(EF_DELAY, 2));
         check("the LFO's voice module, its ninth: Insert 2's third knob (#61)", !strcmp(num, want));
     }
     p[TP_ITYPE] = EF_OFF;
@@ -2504,7 +2504,7 @@ static void bus_split_tests(void)
             for (int i = 0; i < N; i++)
                 quiet &= la[i] == 0.0f && ra[i] == 0.0f;
             synth_render(S, 2, NVOICE, L, R, S1, S2, N);
-            synth_bus_join(S, L, R, S1, S2, N);
+            synth_bus_join(S, -1, L, R, S1, S2, N);
             for (int i = 0; i < N; i++) {
                 float d = fabs_f(L[i] - a[b * N + i]);
                 err = d > err ? d : err;

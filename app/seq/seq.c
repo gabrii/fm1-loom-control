@@ -2051,6 +2051,14 @@ static void scene_read(seq_t *s, int k, uint8_t *next, int harmony)
 
 static int song_plays(const seq_t *s) { return s->song_on && s->P->song.len > 0; }
 
+/* a scene cued to every 2 or 4 bars (cue_end): the sixteenths from the bar line at sixteenth AT (counted from the start)
+ * to the one it lands on; 0: that one, as for the next bar */
+static uint32_t cue_more(const seq_t *s, uint32_t at)
+{
+    const uint32_t n = s->cue_end > 1 ? s->cue_end : 1u, bar = bar_now(s), past = at / bar % n;
+    return past ? (n - past) * bar : 0u;
+}
+
 /* sixteenths to the next scene change, the one starting now counted (0: none known). The song's: the end of the
  * slots playing this scene (a slot with the same scene after it carries on; the song's end, unlooped, is one); a
  * scene cued: its bar line, or track 1's span's end */
@@ -2076,7 +2084,7 @@ static uint32_t to_change(const seq_t *s)
         return 0;
     }
     if (s->cue < NSCENE && s->cue != s->scene)
-        return !s->cue_end ? in_bar : s->bar_len > s->bar_six ? s->bar_len - s->bar_six : 1u;
+        return s->cue_end != 1 ? in_bar + cue_more(s, s->step_tick + in_bar) : s->bar_len > s->bar_six ? s->bar_len - s->bar_six : 1u;
     return 0;
 }
 
@@ -3660,9 +3668,26 @@ static void phys_set(uint32_t *phys, uint8_t *nphys, int note, int on)
 }
 
 /* ----------------------------------------------------------- recording --- */
+/* Keep the write destination until release, even across a scene or pattern change.
+ * A pattern's page can move, so keep its index rather than a step pointer. */
+_Static_assert(NSEQT * NPATT <= 256, "a recording destination must fit in one byte");
+static void rec_hold(seq_t *s, int t, int note, int step)
+{
+    for (int i = 0; i < 8; i++)
+        if (!s->rec_note[i]) {
+            s->rec_note[i] = (uint8_t)note;
+            s->rec_dest[i] = (uint8_t)(t * NPATT + s->ppat[t]);
+            s->rec_step[i] = (uint8_t)step;
+            s->rec_age[i] = 0;
+            break;
+        }
+}
+
 /* live recording: the key into the track's pattern at the quantised step */
 static void rec_key_on(seq_t *s, int t, int note, int vel)
 {
+    if (trk_off(s, t))
+        return;
     tpat_t *tp = tpat(s, t);
     if (t == s->rec_target)
         s->ext_noted = 1;              /* (the take has a note: from here a pattern may grow, extend and auto) */
@@ -3728,26 +3753,23 @@ static void rec_key_on(seq_t *s, int t, int note, int vel)
                     break;
                 }
     }
-    for (i = 0; i < 8; i++)
-        if (!s->rec_note[i]) {
-            s->rec_note[i] = (uint8_t)note;
-            s->rec_trk[i] = (uint8_t)t;
-            s->rec_step[i] = (uint8_t)p;
-            s->rec_age[i] = 0;
-            break;
-        }
+    rec_hold(s, t, note, p);
 }
 
 static void rec_key_off(seq_t *s, int t, int note)
 {
     int i, j;
     for (i = 0; i < 8; i++) {
-        if (s->rec_note[i] != note || s->rec_trk[i] != t)
+        if (s->rec_note[i] != note || s->rec_dest[i] / NPATT != t)
             continue;
+        s->rec_note[i] = 0;
         {                                         /* (rec_step: a step 0..255, always one) */
-            tpat_t *tp = tpat(s, t);
+            int pat = s->rec_dest[i] % NPATT;
+            tpat_t *tp = &s->P->pat[t][pat];
+            if (!pat_has(tp, s->rec_step[i]))
+                return;                          /* a cleared page must stay free */
             step_t *st = pat_stw(s->P, tp, s->rec_step[i]);
-            uint32_t L = s->t[t].step_q8 ? s->t[t].step_q8 : seq_step_q8(s, t);
+            uint32_t L = s->ppat[t] == pat && s->t[t].step_q8 ? s->t[t].step_q8 : six_q8(s) / 2u * ts_halves(tp);
             int len = (int)((s->rec_age[i] + L / 8u) / (L / 4u)), most = pat_len(tp) * 4;   /* quarter steps, rounded */
             len = step_len_code(len > most ? most : len);   /* (as long as the pattern at most) */
             if (is_drum(s, t)) {
@@ -3758,7 +3780,6 @@ static void rec_key_off(seq_t *s, int t, int note)
                     if (st->note[j] == note)
                         st->len = (uint8_t)len;
         }
-        s->rec_note[i] = 0;
         return;
     }
 }
@@ -3807,14 +3828,7 @@ static void rec_step1(seq_t *s, int t, int note, int vel, int nudge)   /* the no
                     break;
                 }
     }
-    for (i = 0; i < 8; i++)
-        if (!s->rec_note[i]) {
-            s->rec_note[i] = (uint8_t)note;
-            s->rec_trk[i] = (uint8_t)t;
-            s->rec_step[i] = 0;
-            s->rec_age[i] = 0;
-            break;
-        }
+    rec_hold(s, t, note, 0);
     skip_add(&s->t[t], 0, note, is_drum(s, t));
 }
 
@@ -3833,7 +3847,8 @@ static void rec_go(seq_t *s, int t, int note, int vel, const seq_sink_t *o)
     s->step_tick = 0;
     origins_zero(s);
     pll_start(s);
-    rec_step1(s, t, note, vel, 0);
+    if (!trk_off(s, t))
+        rec_step1(s, t, note, vel, 0);
     if (!s->ext && s->clock == SEQ_CLK_SEND)
         midi(o, 0xFA, 0, 0);
 }
@@ -3845,7 +3860,7 @@ static void rec_count_in(seq_t *s, int t, int note, int vel)
     tpat_t *tp = tpat(s, t);
     uint32_t L = seq_step_q8(s, t), six = six_q8(s), left, q = tp->quant > 100 ? 100u : tp->quant;
     int32_t ticks;
-    if (s->count_in != 1 || s->countin_six > bar_now(s) || TICKS(s))
+    if (s->count_in != 1 || s->countin_six > bar_now(s) || TICKS(s) || trk_off(s, t))
         return;
     left = (s->six_to_next < SEQ_DUE ? 0u : s->six_to_next) + (bar_now(s) - s->countin_six) * six;
     if (left > L / 2u)
@@ -4478,14 +4493,15 @@ static void six_tick(seq_t *s, const seq_sink_t *o)
         s->bar_six = 0;
     {
         int top = s->bar_six == 0 && !s->bar_fresh;           /* track 1's span came round */
-        int wait = s->cue < NSCENE && !s->cue_end && !line;   /* a scene cued to the next bar: not before it */
+        int grid = s->cue < NSCENE && s->cue_end != 1, due = grid && line && !cue_more(s, s->step_tick);
+        int wait = grid && !due;                              /* a scene cued to a bar line: not before it */
         uint32_t ch = 0;
         int end = 0;
         if (song_plays(s) ? line && !s->bar_fresh : top && !wait)   /* the bar: cues, the song (its slots
                                                                * count bars, whatever track 1's length) */
             ch = bar_end(s, 0, o, &end);
-        else if (line && s->cue < NSCENE && !s->cue_end)   /* a bar line inside a longer pattern: a scene cued
-                                                            * to the bar starts here */
+        else if (due)                 /* a bar line inside a longer pattern: a scene cued
+                                       * to the bar starts here */
             ch = bar_end(s, 0, o, &end);
         else if (line)                /* the patterns cued per track switch here, not later */
             for (int t = 0; t < NSEQT; t++)
@@ -5027,12 +5043,12 @@ void seq_ext_clock(seq_t *s)
     s->ext_pending++;
 }
 
-void seq_cue_scene(seq_t *s, int scene, int at_end)
+void seq_cue_scene(seq_t *s, int scene, int at)
 {
     if (scene < 0 || scene >= NSCENE)
         return;
     if (s->playing) {
-        s->cue_end = (uint8_t)(at_end != 0 && !song_plays(s));   /* (the song counts bars: a cue over it, the bar) */
+        s->cue_end = (uint8_t)(song_plays(s) ? 0 : at);   /* (the song counts bars: a cue over it, the bar) */
         s->cue = scene == s->scene ? 0xFF : (uint8_t)scene;   /* the scene playing: no cue */
     } else
         s->req_scene = (uint8_t)scene;
@@ -5042,8 +5058,10 @@ int seq_cue_left(const seq_t *s)
 {
     if (!s->playing || s->cue >= NSCENE || s->cue == s->scene)
         return -1;
-    if (!s->cue_end)                                  /* the sixteenths fired before the next bar line's */
-        return (int)((bar_now(s) - s->in_bar) % bar_now(s));
+    if (s->cue_end != 1) {                            /* the sixteenths fired before the bar line's */
+        const uint32_t left = (bar_now(s) - s->in_bar) % bar_now(s);
+        return (int)(left + cue_more(s, s->step_tick + left));
+    }
     return s->bar_six >= s->bar_len ? 0 : (int)(s->bar_len - s->bar_six);
 }
 
@@ -5135,7 +5153,7 @@ int seq_rec_pos(const seq_t *s, int trk)
 void seq_rec_knob(seq_t *s, int trk, int param, int val)
 {
     int k;
-    if (trk < 0 || trk >= NSEQT)
+    if (trk < 0 || trk >= NSEQT || trk_off(s, trk))   /* ("-" in this scene: no lane into the P1 behind it) */
         return;
     int p = seq_rec_pos(s, trk);
     k = lane_alloc(s->P->lane, trk, s->ppat[trk], param, p);

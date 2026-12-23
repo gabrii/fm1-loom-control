@@ -146,6 +146,8 @@ Each button opens a group of pages, and you turn **SELECT** to go through them. 
 | **HOME** | Arrange, where your scenes are. Press it again for Song |
 | **GLO** | The mixer, the send effects and the master |
 
+Each button opens the page you last used under it. Press it again for its first page. **HOME** always opens Arrange.
+
 **KNOB 1** to **KNOB 4** change the four values along the bottom of the screen. **PRESETS** steps through whatever the page is about, such as sounds, effects or patterns. **OCT−** and **OCT+** move the keys an octave, except on Steps, where they show the next bar.
 
 Hold **HOME** and turn a knob to put it back to its default. This works for sounds, effects and the mix. On a **SEL** list, hold **HOME** and turn **ALGORITHM** to do the same for the row you're on.
@@ -156,7 +158,7 @@ Hold **HOME** and turn a knob to put it back to its default. This works for soun
 
 The top line names the track and the page, then the scene and the tempo. It says "unsaved" when you have changes to save. The line above the knobs tells you where you are, such as "T3 knit › P2 › S1". The two lines at the bottom always say what the controls do on this page.
 
-Every track has its own color. What's playing right now is bright, and white outlines show what you're touching. Red means recording, or a value that's locked to a step.
+Every track has its own color, and pages for the whole project share one more. What's playing right now is bright, and white outlines show what you're touching. Red means recording, or a value that's locked to a step.
 
 Messages cover the top line for a moment. If a message ends in a question, press **SEL** for yes or **HOME** for no.
 
@@ -403,9 +405,9 @@ While you record, the knobs you turn on a sound page are recorded too, as locks 
 
 ### Step by step
 
-With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or a chord to write it, and the cursor moves on.
+With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
 
-Press **OCT+** to skip a step and **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish.
+With no key held, press **OCT+** to skip a step or **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish.
 
 ### The record settings
 
@@ -479,7 +481,9 @@ Press **LFO** and turn **KNOB 1** to choose a type. Its last knobs are on the se
 | drift | Slow, random movement |
 | pump | Ducks the track each time another one plays |
 
-Turn the rate to the left for speeds in time with the song, and to the right for a speed in Hz. Choose what moves with TARGET on the first page and CONTROL on the second. A target marked "free" keeps going instead of starting again on each note.
+Turn the rate to the left for speeds in time with the song, and to the right for a speed in Hz. Choose what moves with TARGET. It turns through every knob the LFO can reach: pitch, volume and pan, then the engine, the filter, the envelope and the two inserts. To see them all in a list, press **SEL**, go to TARGET and press **SEL** again.
+
+Turn START on the second page to choose whether the LFO starts again on each note or runs free.
 
 To duck a bass under the kick, set the type to pump and SOURCE to kicks. It then listens only to the kick drum. If you choose a whole track as the source, every sound on it counts.
 
@@ -592,7 +596,7 @@ Choose the midi engine to play another instrument with a track. It makes no soun
 
 Its eight knobs, on two pages, each send a MIDI CC. They start as cutoff, resonance, attack, release, mod wheel, decay, reverb and chorus. You can change each CC number on the **SEL** list, and you can lock and record the knobs like any others.
 
-The LFO works too. Wave and drift move a CC or the pitch bend, wobble sends vibrato, and pump turns the volume down. Set BEND on the Notes page to the same range as the other instrument.
+The LFO works too. Wave and drift move a CC or the pitch bend, which you choose with TARGET. Wobble sends vibrato, and pump turns the volume down. Set BEND on the Notes page to the same range as the other instrument.
 
 A MIDI track has no envelope, filter or effects. To mute it, use Arrange, because the mixer only mutes sound.
 
@@ -883,12 +887,12 @@ Converge works from the outside in and diverge from the middle out, which shows 
 On the third page, GATE sets how short the notes are, and STYLE changes the order within the pattern:
 
 ```steps
-#       1 2 3 4 5 6 7 8 9 10 11 12
-off     C E G C E G C E G C E G
-pedal   C E C G C E C G C E C G
-double  C C E E G G C C E E G G
-thirds  C G E C G E C G E C G E
-top ped G C G E G C G E G C G E
+#         1 2 3 4 5 6 7 8 9 10 11 12
+off       C E G C E G C E G C E G
+pedal     C E C G C E C G C E C G
+double    C C E E G G C C E E G G
+thirds    C G E C G E C G E C G E
+hi pedal  G C G E G C G E G C G E
 ```
 
 On the fourth page, hold keeps the arp going when you let go. Set KEYS to "chords" there, and one key arpeggiates a whole chord.
@@ -1035,7 +1039,7 @@ If some of a track's steps don't play, look at the line above the knobs. It says
 
 A throw is an effect you hold for a moment, such as a stutter or a drum build. When you let go, the beat comes back where it would have been.
 
-Press **FX** on any track and turn **SELECT** to Throws. The lower octave works on the drums and the upper one on the melodic tracks. These are the keys of each octave:
+Press **FX** on any track and turn **SELECT** to Throws. The next time you press **FX**, it opens Throws again. The lower octave works on the drums and the upper one on the melodic tracks. These are the keys of each octave:
 
 ```keys
 white   mute | stutter | repeat | echo | build | floor | jumble
@@ -1057,9 +1061,11 @@ black   warble | pan | octave | chop | ring
 | chop | Short notes |
 | ring | Long notes |
 
-Turn **KNOB 1** (LATCH) on, and one press starts a throw and the next stops it.
+The top key, white key 16, makes every throw work on the drums and the melodic tracks together. Hold it while you throw, or tap it to keep it on until you tap it again. While it's on, BOTH lights up on the screen, and the key blinks if you tapped it.
 
-To make throws part of the song, hold **REC** while you play them. They're written on the THROW track, which has patterns and steps like any other.
+Turn **KNOB 1** (LATCH) on, and one press starts a throw and the next stops it. The other three knobs are the [master filters](#the-master), so you can sweep them while you throw: **KNOB 2** for the drums, **KNOB 3** for the melodic tracks and **KNOB 4** for the whole mix.
+
+To make throws part of the song, hold **REC** while you play them. They're written on the THROW track, which has patterns and steps like any other. On that track, **EDIT** opens this same page.
 
 You can move a track between the two groups with GROUP on its Output page. Slice tracks start with the drums.
 
@@ -1078,7 +1084,16 @@ Press black keys 1 to 8 to mute tracks in this scene. Keys 9, 10 and 11 mute the
 
 **KNOB 4** sets the pattern of the track you've chosen. Below 1 it shows "-", and the track doesn't play in this scene.
 
-Scenes change at the next bar. To wait until T1's pattern ends, press **SEL** and set SWITCH SCENES AT to "T1 end". It listens only to T1, so put your longest pattern there.
+Scenes change at the next bar. To make them wait longer, press **SEL** and set SWITCH SCENES AT:
+
+| Setting | The scene changes |
+|---|---|
+| **next bar** | At the next bar |
+| 2 bars | At the start of every second bar, counted from when you pressed PLAY |
+| 4 bars | At the start of every fourth bar. Press a scene's key in bar 3, and it starts at bar 5 |
+| T1 end | When T1's pattern ends. It listens only to T1, so put your longest pattern there |
+
+While a song plays, a scene you press always starts at the next bar.
 
 ### Tempo and groove
 
@@ -1338,9 +1353,23 @@ Put the card or the drive in your computer, open [the card samples page](https:/
 
 You can also copy WAV files to the card's `samples` folder yourself. Files at 88.2 or 96 kHz won't load. A long one shows "preparing" the first time, while LOOM-8 packs it.
 
+When you open a project that slices long samples, the top of the screen shows PREPARING SAMPLES for a few seconds. You can press **PLAY** right away, but the first slices may start late until the message clears.
+
 To choose a sample, press **SEL**, choose the sample row and press **SEL** again for the card's folders. LOOM-8 plays each file as you stop on it, and loads it when you press **SEL**. To change when you hear them, set AUDITION in [the settings](#settings), under PLAYING.
 
 Loops from the card play at their own speed. They don't follow the tempo.
+
+### Record a sample
+
+The Sampler records what a computer or a phone plays over USB, and LOOM-8 loads the recording into the sound you came from. It runs from the m-card, not from a USB drive. The installer puts it there. If LOOM-8 says NO SAMPLER, open [the card samples page](https://charlesvestal.github.io/fm1-loom/samples/card/) and press Add the Sampler.
+
+1. Choose a track with the sample or slice engine, or a kit sound that plays a sample. Press **SEL** and choose RECORD SAMPLE. The screen goes dark for a moment and the Sampler opens.
+2. Connect the computer or phone by USB and choose FM-1 Sampler as its sound output.
+3. Press **REC** to start and again to stop.
+4. Set the start and end with the knobs. Press **SEL** to normalize a quiet recording.
+5. Press **SAVE**, type a name on the piano keys or keep the one it suggests, and press **SAVE** again.
+
+You're back in LOOM-8 with the new sample loaded. To leave without a sample, press **HOME** in the Sampler. Either way the project is as you left it: if it had unsaved changes, they're still there and still unsaved.
 
 ### Play a multisampled instrument
 
@@ -1442,6 +1471,7 @@ Turn **SELECT** to go from one page to the next, in this order.
 | **EDIT**, COND | Engine | key, scale, hear, snap |
 | | Routing | black keys choose which tracks follow |
 | | Follow | the track the chords come from |
+| **EDIT**, THROW | Throws | latch, drum filter, melodic filter, mix filter |
 | **ENV** | Amp env | attack, decay, sustain, release |
 | | Filter | cutoff, resonance, envelope, key tracking |
 | | Filter env | attack, decay, sustain, release |
@@ -1456,7 +1486,7 @@ Turn **SELECT** to go from one page to the next, in this order.
 | **LFO** | LFO, LFO 2 | type, then the type's own |
 | **FX** | Insert 1, Insert 2 | the effect's three, mix |
 | | Sends | to FX I, to FX II, pan, level |
-| | Throws | latch |
+| | Throws | latch, drum filter, melodic filter, mix filter |
 | **ARP** | Players | player, then its own |
 | | Weave | from, pattern, keep, plays |
 | | Players 2 and up | the rest of the player's knobs |

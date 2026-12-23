@@ -405,7 +405,14 @@ void app_ui_init(void)                              /* boot; again after an upda
 #elif LOOM_CARD
     card_up();
 #endif
+#if FM1B_MAPPS
+    const int was = project_return();               /* (back from an m-app: the project as it was left) */
     ui_init();
+    if (was >= 0)
+        ui.dirty = (uint8_t)was;
+#else
+    ui_init();
+#endif
 }
 #if LOOM_CARD
 /* every pass of the main loop: the voices' streams filled from the card, the most urgent first (card.c), a few reads
@@ -775,8 +782,8 @@ void app_splash(void)
     const theme_t *t = &THEMES[THEME_BW];
     res_load();
     lcd_fill(0, 0, 240, 240, t->bg);
-    cv_begin(240, 44, t->bg);
-    {
+    for (int32_t r0 = 0; r0 < 104; r0 += CV_ROWS) {   /* (taller than the canvas: in strips) */
+        strip_begin(104, r0, t->bg);
 #if LOOM_CARD
         const char *nm = "LOOM-8 SD";                /* (the card build's name: LOOM-8 SD) */
 #else
@@ -784,17 +791,13 @@ void app_splash(void)
 #endif
         int32_t w = text_w(&FONT_L, nm);
         cv_text((240 - w) / 2, 0, &FONT_L, nm, t->text);
-    }
-    cv_blit(0, 68);
-    cv_begin(240, 60, t->bg);
-    {
         for (int i = 0; i < 8; i++)                  /* the warp: eight threads, each over and under the weft */
             for (int j = 0; j < 12; j++)
-                cv_rect(56 + i * 16, j * 3, 8, (i + j) & 1 ? 3 : 2, (i + j) & 1 ? t->ink[i] : t->panel2);
-        int32_t w = text_w(&FONT_B, "C O N T R O L");
-        cv_text((240 - w) / 2, 44, &FONT_B, "C O N T R O L", t->dim);
+                cv_rect(56 + i * 16, 44 + j * 3, 8, (i + j) & 1 ? 3 : 2, (i + j) & 1 ? t->ink[i] : t->panel2);
+        w = text_w(&FONT_B, "C O N T R O L");
+        cv_text((240 - w) / 2, 88, &FONT_B, "C O N T R O L", t->dim);
+        cv_blit(0, (uint32_t)(68 + r0));
     }
-    cv_blit(0, 112);
 }
 
 #if LOOM_CARD
@@ -811,15 +814,15 @@ void app_card_scanning(uint32_t files, int sorting)
     if (!last || now - last > 2000u)                /* (a scan begun: the screen cleared once) */
         lcd_fill(0, 0, 240, 240, t->bg);
     last = now;
-    cv_begin(240, 64, t->bg);
-    {
+    for (int32_t r0 = 0; r0 < 64; r0 += CV_ROWS) {   /* (taller than the canvas: in strips) */
         int32_t w;
+        strip_begin(64, r0, t->bg);
         text_c_b(120, 4, &FONT_B, S_READING_THE_CARD, t->text);
         s_cat(num_s(files, bpe_cat(b, sorting ? S_SORTING : S_EMPTY_5)), files == 1 ? " file" : " files");
         w = text_w(&FONT_S, b);
         cv_text((240 - w) / 2, 34, &FONT_S, b, t->dim);
+        cv_blit(0, (uint32_t)(88 + r0));
     }
-    cv_blit(0, 88);
     ui_redraw();                                    /* (the page whole again once the scan ends) */
 }
 #endif
