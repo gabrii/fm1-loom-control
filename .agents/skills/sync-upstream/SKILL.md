@@ -9,7 +9,20 @@ description: >-
 
 # Sync `loom-control` with Upstream LOOM-8
 
-Follow this workflow to pull new commits or releases from `upstream/main` (`charlesvestal/fm1-loom`) into `loom-control` without breaking LCP v1, Android compatibility, or Standard/SD Card memory budgets.
+Follow this workflow to pull new commits or releases from `upstream/main` (`charlesvestal/fm1-loom`) — and its `base/` submodule (`charlesvestal/fm1-base` via our fork `gabrii/fm1-base`) — into `loom-control` without breaking LCP v1, Android compatibility, CI submodule clones, or Standard/SD Card memory budgets.
+
+## Repository & Submodule Topology
+
+- **Outer repo (`gabrii/fm1-loom-control`):**
+  - `main`: untouched mirror of `charlesvestal/fm1-loom:main` (`.gitmodules` still points to `charlesvestal/fm1-base`).
+  - `loom-control`: default fork branch (`.gitmodules` points `base` to `https://github.com/gabrii/fm1-base`).
+- **Submodule (`base/` -> `gabrii/fm1-base`):**
+  - `main`: untouched mirror of `charlesvestal/fm1-base:main`.
+  - `loom-control` *(only when carrying fork-only `fm1-base` commits not yet merged upstream)*: fork branch for `fm1-base` customizations.
+  - Local remotes inside `base/`: `origin` = `https://github.com/gabrii/fm1-base` (SSH push URL `git@github.com:gabrii/fm1-base.git`), `upstream` = `https://github.com/charlesvestal/fm1-base`.
+  - Nested submodule `base/bsp/` tracks `https://github.com/hugelton/felucca-bsp` directly.
+
+> **Critical submodule invariant:** Because `.gitmodules` on `loom-control` points to `https://github.com/gabrii/fm1-base`, **any commit that `loom-control`'s `base` gitlink points to MUST already exist on `gabrii/fm1-base`** before pushing `loom-control`. Otherwise fresh clones (`git clone --recursive`) and GitHub Actions CI (`git submodule update --init --recursive`) will fail with an unadvertised ref error.
 
 ## Environment Defaults
 
@@ -20,12 +33,31 @@ export AC79_SDK=/Users/gab/side/fm1-loom-controller/base/.toolchain/ac79-sdk
 export UPKR="$HOME/.cargo/bin/upkr"
 ```
 
+## 0. Sync the `base` Submodule Fork (`gabrii/fm1-base`) First
+
+Always bring `gabrii/fm1-base:main` up to date with `charlesvestal/fm1-base:main` **before** merging `upstream/main` into `loom-control`:
+
+```sh
+cd /Users/gab/side/fm1-loom-controller
+
+# Ensure local base remotes exist (one-time per clone)
+git submodule sync -- base
+git -C base remote add upstream https://github.com/charlesvestal/fm1-base 2>/dev/null || true
+git -C base remote set-url --push origin git@github.com:gabrii/fm1-base.git
+
+# Fast-forward gabrii/fm1-base:main to charlesvestal/fm1-base:main
+gh repo sync gabrii/fm1-base -b main
+# (Equivalent via git: git -C base fetch upstream && git -C base push origin upstream/main:refs/heads/main)
+git -C base fetch --multiple origin upstream
+```
+
 ## 1. Fetch & Audit Upstream Changes
 
 ```sh
 cd /Users/gab/side/fm1-loom-controller
 git fetch upstream --tags
 git log --oneline origin/main..upstream/main
+git diff --submodule=log origin/main..upstream/main -- base
 ```
 
 Before merging, scan the upstream commit log for changes that **auto-merge without git conflicts** yet require adapting `app/controller.c` or `clients/android/`:
@@ -42,11 +74,23 @@ Open a PR branch rather than pushing directly to `loom-control`:
 ```sh
 git checkout -b sync-upstream-<ver> origin/loom-control
 git merge --no-ff upstream/main
+git submodule sync -- base
 git submodule update --init --recursive
 ```
 
+### Updating the `base` Gitlink (Two Cases)
+
+Check whether `gabrii/fm1-base` currently carries fork-only commits (a `loom-control` branch ahead of `main`):
+
+- **Case A — No fork-only `fm1-base` commits (default):** Step 0 already mirrored `charlesvestal/fm1-base:main` into `gabrii/fm1-base:main`, so `git submodule update --init --recursive` checks out the exact upstream `base` commit directly from `gabrii/fm1-base`. Verify that commit is pushed on `origin` (`git -C base branch -r --contains HEAD | grep origin/`).
+- **Case B — Fork-only `fm1-base` commits live on `gabrii/fm1-base:loom-control`:**
+  1. Note the new upstream `base` SHA pinned by `upstream/main`: `UP_BASE=$(git rev-parse upstream/main:base)`.
+  2. In `base/` (or a clean `fm1-base` worktree), open a PR in `gabrii/fm1-base` merging `$UP_BASE` into `loom-control`, verify `sh base/tests/run_tests.sh`, and merge the PR in `gabrii/fm1-base` first.
+  3. Point the outer repo's `base` gitlink to that merged `origin/loom-control` commit (`git -C base checkout origin/loom-control && git -C base submodule update --init --recursive && git add base`) so fork `fm1-base` commits are preserved.
+
 ### Expected Conflict Resolution Rules
 
+- **`.gitmodules`:** Keep the fork submodule URL (`git checkout --ours .gitmodules && git add .gitmodules` — `base` stays on `https://github.com/gabrii/fm1-base`).
 - **`README.md`:** Keep the fork README (`git checkout --ours README.md && git add README.md` — upstream credits are referenced via `LICENSING.md`).
 - **`app/app.c`:** Keep upstream changes alongside `#include "controller.h"`, `#include "controller.c"`, `ctl_sysex(p, n) || smp_frame(p, n)`, and the 2-strip `C O N T R O L` `app_splash()`.
 - **`app/ui.c`:** Keep all upstream UI/LED/audition improvements while preserving `act_kit_trk()`, `ctl_init()`, `ctl_frame()`, `ctl_ext_keys_mask()`, and conductor-snap sibling LED mirroring in `leds()`.
@@ -100,7 +144,7 @@ HW_PY=/Users/gab/g22/base/.venv/bin/python
 
 ### Memory Budget Gotchas to Check in Step 5
 
-- **`.spare` (`NOINIT`)**, **`.cache_ram` (2-way `8192 B`)**, and **SRAM `pool_spare` (`1520 B` Standard / `600 B` SD Card):** Upstream regularly grows `.spare`, `.cache_ram`, and `.bss`. Keep `ctl` and `ctl_ble_q` in regular SRAM `.bss` (tightly alignment-packed, `CTL_RX_MAX = 16u`, 16-bit delta hashes) rather than `.cache_ram`/`.spare` unless SRAM `pool_spare` runs tighter than `.cache_ram`.
+- **`.spare` (`NOINIT`)**, **`.cache_ram` (6-way `24,576 B`)**, and **SRAM `pool_spare` (`1520 B` Standard / `600 B` SD Card):** Upstream regularly grows `.spare`, `.cache_ram`, and `.bss`. Keep `ctl` and `ctl_ble_q` in regular SRAM `.bss` (tightly alignment-packed, `CTL_RX_MAX = 16u`, 16-bit delta hashes) rather than `.cache_ram`/`.spare` unless SRAM `pool_spare` runs tighter than `.cache_ram`.
 - **Standard flash slot (`597,948 B`):** `unity_opt = "z"` already builds `unity.o` at `-Oz`. If an upstream release pushes Standard over the slot, first check `tools/size_fns.py` for newly added non-per-sample functions in `o2/*.c` (`COLD` for leaf/setup/clock helpers — never a wrapper that exclusively calls a hot loop, since `cold_helpers()` propagates `COLD` downward; `OPTSIZE` (`-Os + nooutline`) for secondary non-dominant effects) and tighten `app/controller.c`.
 - Check that both **Standard** and **SD Card** pass all linker, `.ram_text`, `.cache_ram`, SRAM `pool_spare`, and UPKR `boot_pack_test.sh` checks.
 
@@ -112,7 +156,8 @@ gh pr create -R gabrii/fm1-loom-control --base loom-control --head sync-upstream
   --title "Sync loom-control with upstream <ver> (<short_sha>)" \
   --body "<summary of upstream commits, any LCP adaptations, Flash/SRAM sizes, and test results>"
 
-# Optional: keep fork's untouched upstream mirror branch (origin/main) current
+# Optional: keep fork's untouched upstream mirror branches current
+gh repo sync gabrii/fm1-base -b main
 git checkout main && git merge --ff-only upstream/main && git push origin main
-git checkout sync-upstream-<ver> && git submodule update --init --recursive
+git checkout sync-upstream-<ver> && git submodule sync -- base && git submodule update --init --recursive
 ```
