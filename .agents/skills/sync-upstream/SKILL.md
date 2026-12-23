@@ -11,7 +11,7 @@ description: >-
 
 Follow this workflow to pull new commits or releases from `upstream/main` (`charlesvestal/fm1-loom`) — and its `base/` submodule (`charlesvestal/fm1-base` via our fork `gabrii/fm1-base`) — into `loom-control` without breaking LCP v1, Android compatibility, CI submodule clones, or Standard/SD Card memory budgets.
 
-> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs). For real-FM-1 verification, run `verify_hw.py backup-user` once at campaign start and `restore-user` once at campaign end, and use `--tier deep` (or same-flash `--tier quick` -> `--no-flash --resume --tier deep`).
 
 ## Repository & Submodule Topology
 

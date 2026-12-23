@@ -16,3 +16,11 @@ trigger: always_on
 - Always use `build/hw_qa/loom-restorer.fwsc` (built from this fork with `-DFM1B_AUTO_RESTORE=1`, auto-built/cached by `tools/perf/verify_hw.py`) exclusively for loading factory packs and restoring user backups over USB without human intervention.
 - Keep tested stock, candidate, and release firmwares **100% unmodified** (never set `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
 - Never pass `--no-auto-restorer` unless the user explicitly asks for manual `SEL` confirmation.
+
+## 3. Session-Scoped Backup & Single-Flash Tier Escalation
+
+- Run `tools/perf/verify_hw.py backup-user` **once** at campaign start (it refuses to overwrite an existing backup unless `--force` is passed so real user projects can never be clobbered mid-campaign); pass `--no-backup` on all intermediate runs; run `tools/perf/verify_hw.py restore-user` **once** at campaign end (zero `SEL`, restores user memory only unless `--reflash PKG` is passed).
+- Default to `--tier deep` for pre-PR and release sign-off.
+- When changes are risky or uncertain, escalate **on the same flash** before switching firmware:
+  `flash stock -> --tier quick -> --no-flash --resume --tier deep`, then `flash candidate -> --tier quick -> --no-flash --resume --tier deep`, then offline `compare`.
+- Never ping-pong `stock quick -> cand quick -> stock deep -> cand deep`.
