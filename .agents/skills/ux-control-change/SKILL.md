@@ -12,6 +12,8 @@ description: >-
 
 Use this workflow whenever a UX change spans **both** the FM-1 firmware (`app/`) and the Android companion app (`clients/android/`), so firmware, protocol, Android engine, Visual Guide, docs, and tests stay strictly in sync in a single PR branch.
 
+> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+
 ## Environment Defaults
 
 ```sh

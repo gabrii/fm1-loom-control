@@ -11,6 +11,8 @@ description: >-
 
 Follow this workflow to pull new commits or releases from `upstream/main` (`charlesvestal/fm1-loom`) — and its `base/` submodule (`charlesvestal/fm1-base` via our fork `gabrii/fm1-base`) — into `loom-control` without breaking LCP v1, Android compatibility, CI submodule clones, or Standard/SD Card memory budgets.
 
+> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+
 ## Repository & Submodule Topology
 
 - **Outer repo (`gabrii/fm1-loom-control`):**
@@ -83,7 +85,7 @@ git submodule update --init --recursive
 Check whether `gabrii/fm1-base` currently carries fork-only commits (a `loom-control` branch ahead of `main`):
 
 - **Case A — No fork-only `fm1-base` commits (default):** Step 0 already mirrored `charlesvestal/fm1-base:main` into `gabrii/fm1-base:main`, so `git submodule update --init --recursive` checks out the exact upstream `base` commit directly from `gabrii/fm1-base`. Verify that commit is pushed on `origin` (`git -C base branch -r --contains HEAD | grep origin/`).
-- **Case B — Fork-only `fm1-base` commits live on `gabrii/fm1-base:loom-control`:**
+- **Case B — Fork-only `fm1-base` commits live on `gabrii/fm1-base:loom-control`** (for example `FM1B_AUTO_RESTORE`, which lives on `gabrii/fm1-base`'s `loom-control` branch):
   1. Note the new upstream `base` SHA pinned by `upstream/main`: `UP_BASE=$(git rev-parse upstream/main:base)`.
   2. In `base/` (or a clean `fm1-base` worktree), open a PR in `gabrii/fm1-base` merging `$UP_BASE` into `loom-control`, verify `sh base/tests/run_tests.sh`, and merge the PR in `gabrii/fm1-base` first.
   3. Point the outer repo's `base` gitlink to that merged `origin/loom-control` commit (`git -C base checkout origin/loom-control && git -C base submodule update --init --recursive && git add base`) so fork `fm1-base` commits are preserved.

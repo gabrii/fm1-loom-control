@@ -11,6 +11,8 @@ description: >-
 
 Use this skill whenever opening a feature, UX tweak, bug fix, or optimization PR against `charlesvestal/fm1-loom:main`.
 
+> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+
 ## Core Principles
 
 1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `clients/`, `.agents/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).

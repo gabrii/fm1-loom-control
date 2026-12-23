@@ -11,6 +11,8 @@ description: >-
 
 Follow this runbook to publish a complete **LOOM-8 Control** release (firmware + Android APK + GitHub Release + Web Installers).
 
+> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+
 ## Naming & Tag Convention
 
 - **Version string:** `<upstream_ver>` (e.g. `0.38`) or `<upstream_ver>-rc<N>` for pre-releases (e.g. `0.38-rc1`).
