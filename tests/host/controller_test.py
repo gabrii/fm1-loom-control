@@ -992,7 +992,7 @@ def test_step_move_engine_step_and_seq_snap_leds():
         assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
     assert acks[20]["status"] == 2, f"expected ERR_UNSUP for engine step on COND: {acks[20]}"
 
-    # Verify Sequencer snap sibling LEDs (while holding C#4 on P_STEPS, BOTH C4 white[4/11] & C#4 black[3/8] light!)
+    # Verify held key LED on P_STEPS (holding C#4 lights black[3], clears on release; sibling snap loop removed in favor of PR #136 Players live LED mirror)
     led_lines = [ln for ln in out.splitlines() if "leds:" in ln and "white " in ln]
     assert len(led_lines) >= 2, f"expected 2 leds outputs, got: {led_lines}"
     m_down = re.search(r"white\s+(\S+)\s+black\s+(\S+)", led_lines[0])
@@ -1000,7 +1000,7 @@ def test_step_move_engine_step_and_seq_snap_leds():
     assert m_down and m_up, f"unexpected leds format: {led_lines}"
     w_down = [i for i, ch in enumerate(m_down.group(1)) if ch not in (".", "d")]
     b_down = [i for i, ch in enumerate(m_down.group(2)) if ch not in (".", "d")]
-    assert len(w_down) == 1 and len(b_down) == 1, f"expected C4 white + C#4 black snap siblings on P_STEPS, got {led_lines[0]}"
+    assert len(w_down) == 0 and len(b_down) == 1, f"expected C#4 black key lit on P_STEPS, got {led_lines[0]}"
     assert all(ch == "." for ch in m_up.group(2)), f"expected black LEDs cleared after release on P_STEPS, got {led_lines[1]}"
 
     # Verify cross-page step move + clean release (no stuck held pad!) + hardware OCT+ release
@@ -1012,7 +1012,7 @@ def test_step_move_engine_step_and_seq_snap_leds():
     # Verify engine stepped knit(0) -> rayon(1) -> knit(0)
     t2_engs = [m["eng"] for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == 1]
     assert 1 in t2_engs and t2_engs[-1] == 0, f"expected knit->rayon->knit engine step: {t2_engs}"
-    print("  ok   P_STEPS snap LEDs, step move (UI_NAV 10/11 + OCT+ stuck-pad fix + auto-page), engine step (12/13)")
+    print("  ok   P_STEPS held key LED, step move (UI_NAV 10/11 + OCT+ stuck-pad fix + auto-page), engine step (12/13)")
 
 
 def test_drum_sound_preset_step():

@@ -20,7 +20,6 @@ A fork of [LOOM-8](https://github.com/charlesvestal/fm1-loom) for the **M-VAVE F
 ### 2. Firmware UX Enhancements (Non-LCP)
 Personal tweaks added directly to the base LOOM-8 firmware on this fork (not specific to external controllers and not targeted for upstreaming):
 
-- **Conductor-snap sibling key LEDs (`app/ui.c`, `app/seq/seq.c`)**: When a synth track follows the Conductor with scale snapping active (`seq_brain_note()`), holding any key (built-in or external MIDI) lights *all* keys on the FM-1 keyboard that resolve to the same snapped pitch — making it immediately clear which neighboring keys collapse to the same note and where the next distinct scale degree sits.
 - **Switch-style list-knob indicators (`app/pages.c`, mirrored in Android `KnobValueBar`)**: Discrete choice/list knobs render as a pill sliding inside a same-sized `6 px` rounded track with a `1.5 px` sub-pixel feathered outline (`K_LINE` border, `col_mix(K_LINE, K_PANEL, 8u)` inset, transparent `K_PANEL` interior) — proportional with shared end-circle overlap for `<= 5` options (so 2-option toggles look like hardware switches) and a minimum `2:1` pill (`12 × 6 px`) for `> 5` options.
 - **LOOM-8 Control boot splash (`app/app.c`)**: Two-strip boot splash displaying `C O N T R O L` beneath the woven tracks so fork builds are visually distinct at power-on.
 

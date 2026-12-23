@@ -112,7 +112,7 @@ static void mark_dirty(void)
     ui.dirty = 1;
     ui.act_t = plat_ms();
 }
-#if FM1B_USB_DRIVE
+#if FM1B_USB_HOST
 static int save_project(int slot);
 /* USB PORT, CARD changed: saved at once, stopped (the port changes now, and the FM-1 is often turned off or its cable
  * swapped next: the autosave's 3 s after the list closes lost it, 2026-12-12). AUTOSAVE off: with the user's own SAVE */
@@ -5037,22 +5037,20 @@ static void list_change_do(int32_t e)
         ui.pick_bt = (uint8_t)(n ? (ui.pick_bt + d + n) % n : 0);
         break;
     }
-#if FM1B_USB_DRIVE
+#if FM1B_USB_HOST
     case A_USB_HOST:                             /* USB PORT: the FM-1's setting, saved (every start the computer's
                                                   * first all the same: app.c drive_poll); standard: CARD the m-card */
         proj.rsv[9] = (uint8_t)(d > 0 ? proj.rsv[9] | USB_HOST_ON : proj.rsv[9] & ~(USB_HOST_ON | DRIVE_USB));
         port_saved();
         app_usb_port();
         break;
+#endif
+#if FM1B_USB_DRIVE
     case A_CARD:                                 /* CARD, with USB PORT host: the m-card (MIDI devices on the port) or
                                                   * a USB drive */
         proj.rsv[9] = (uint8_t)(d > 0 ? proj.rsv[9] | DRIVE_USB | USB_HOST_ON : proj.rsv[9] & ~DRIVE_USB);
         port_saved();
         app_usb_port();
-        break;
-#elif FM1B_USB_HOST
-    case A_USB_HOST:                             /* (not saved: every start is the computer's, as the update needs) */
-        plat_usb_host(d > 0);
         break;
 #endif
     case A_COUNT_IN:
@@ -7227,18 +7225,18 @@ static void leds(void)
         } else if (mkh >= 0) {                   /* a kit's black key held on Mix: its keys heard */
             k |= kit_held_keys(mix_keys(ui.knote[mkh] & 0x7F)) | 1u << mkh;
         } else {
-            uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
-            k |= held_k;
-            if (held_k && trk < NTRK && !is_drum(trk)) {
+            const uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
+            if (!mixk && ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3 && trk < NTRK && !is_drum(trk)) {
+                const int base = KEY_BASE + ui.oct * 12;   /* Players: held pitches full, keys down the glow */
                 for (i = 0; i < 27; i++) {
-                    if (!(held_k >> i & 1u))
-                        continue;
-                    int tgt = seq_brain_note(&seq, trk, key_note((int)i));
-                    for (uint32_t j = 0; j < 27; j++)
-                        if (seq_brain_note(&seq, trk, key_note((int)j)) == tgt)
-                            k |= 1u << j;
+                    const int n = base + (int)i;
+                    if (n < 128 && (play_m[n >> 5] >> (n & 31) & 1u))
+                        k |= 1u << i;
+                    else if (held_k >> i & 1u)
+                        dim |= 1u << i;
                 }
-            }
+            } else
+                k |= held_k;
             if (!mixk && trk == AUX_BRAIN) {     /* the conductor: degree root full, other octaves mid */
                 int r = seq_brain_root(&seq);
                 for (i = 0; i < 27; i++) {
@@ -7546,6 +7544,30 @@ static void sp_page(void)
             sp_cat(any++ ? ", " : ": ");
             sp_knob(&k[i]);
         }
+    if (sel_trk() == AUX_BRAIN && (ui.page == P_ENGINE || ui.page == P_PLAY || ui.page == P_SUB)) {
+                                                     /* (as draw_brain: a named chord, else the key and scale, then the tones) */
+        uint8_t nt[SN];
+        int n = 0, root = 0, sh, i, key = seq.brain_key % 12, sc = seq.brain_scale % NBS;
+        uint32_t chord = seq.brain_chord;
+        for (i = 0; i < SN; i++)
+            if (chord >> (8 * i) & 0xFFu)
+                nt[n++] = (uint8_t)(chord >> (8 * i));
+        sh = brain_headline_shape(nt, n, &root);
+        sp_cat(". ");
+        if (sh) {
+            char nm[16];
+            s_cat(s_cat(nm, NOTE_NAME[root]), CH_SUF[sh - 1]);
+            sp_cat(nm);
+            sp_cat(" in ");
+        }
+        sp_cat(NOTE_NAME[key]);
+        sp_cat(" ");
+        sp_cat(BS_NAME[sc]);
+        for (i = 0; i < n; i++) {
+            sp_cat(i ? " " : ", ");
+            sp_cat(NOTE_NAME[nt[i] % 12]);
+        }
+    }
 }
 static void sp_state(void)
 {
@@ -7629,6 +7651,18 @@ static void sp_main(void)
         for (int t = 0; t <= MOD_BIT; t++)
             if (seq.mute >> t & 1u)
                 sp_item(&n, t == MOD_BIT ? "MOD" : TRACK_NAME[t]);
+        if (!n)
+            sp_cat("none");
+    } else if (ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3 && sel_trk() < NTRK && !is_drum(sel_trk())) {
+        int n = 0;                               /* on request: the pitches held now, not every arp tick */
+        if (is_midi(sel_trk()))
+            sp_cat("sent ");
+        for (int i = 0; i < 128; i++)
+            if (play_m[i >> 5] >> (i & 31) & 1u) {
+                char b[8];
+                note_name(i, b);
+                sp_item(&n, b);
+            }
         if (!n)
             sp_cat("none");
     } else if (sl_page()) {
@@ -8243,6 +8277,7 @@ void ui_frame(void)
     }
     autosave();
     mod_take();                                  /* (MOD VIEW: the engine's values for this frame's pictures) */
+    play_notes_take();                           /* selected track's held pitches, once a frame, for the screen */
     draw_header();
     draw_page();
     if (!(lst.open && !ui.card) && !(ui.card && LARGE)) {   /* (large type: a card over them too) */
