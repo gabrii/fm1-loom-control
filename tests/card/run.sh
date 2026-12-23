@@ -63,6 +63,23 @@ FM1B_HOST_SD_BLOCK_US=500 FM1B_HOST_SD_LEND=1 app/build/host/loom-card_host test
     || { cat build/card/bg.txt; exit 1; }
 if grep -q FAIL build/card/bg.txt; then grep FAIL build/card/bg.txt; exit 1; fi
 grep -c "  ok" build/card/bg.txt | sed "s/^/bg.xy: /; s/$/ checks ok/"
+# PLAY before the slice starts are written: the ones the notes hit written while they play (tests/card/early.xy)
+"$PY" tests/card/make_image.py build/gen/card.img
+"$PY" -c "import sys; sys.path[:0] = ['tests/card']; import make_image
+make_image.wav('build/card/long10.wav', 44100, 2, 16, 441000, (220.0, 330.0))"
+mcopy -o -i build/gen/card.img build/card/long10.wav ::/samples/long10.wav
+FM1B_HOST_LOOP_MS=25 FM1B_HOST_SD_CMD_US=1000 FM1B_HOST_SD_SECTOR_US=500 FM1B_HOST_ERASE_US=40000 FM1B_HOST_SD_OPEN_US=3000 \
+FM1B_HOST_SD_BLOCK_US=500 FM1B_HOST_SD_LEND=1 app/build/host/loom-card_host tests/card/early.xy build/card > build/card/early.txt 2>&1 \
+    || { cat build/card/early.txt; exit 1; }
+if grep -q FAIL build/card/early.txt; then grep FAIL build/card/early.txt; exit 1; fi
+grep -c "  ok" build/card/early.txt | sed "s/^/early.xy: /; s/$/ checks ok/"
+# a project opened with its slice starts to be written: PREPARING SAMPLES until they are (tests/card/prep.xy)
+"$PY" tests/card/make_image.py build/gen/card.img
+FM1B_HOST_LOOP_MS=25 FM1B_HOST_SD_CMD_US=1000 FM1B_HOST_SD_SECTOR_US=500 FM1B_HOST_ERASE_US=40000 FM1B_HOST_SD_OPEN_US=3000 \
+FM1B_HOST_SD_BLOCK_US=500 FM1B_HOST_SD_LEND=1 app/build/host/loom-card_host tests/card/prep.xy build/card > build/card/prep.txt 2>&1 \
+    || { cat build/card/prep.txt; exit 1; }
+if grep -q FAIL build/card/prep.txt; then grep FAIL build/card/prep.txt; exit 1; fi
+grep -c "  ok" build/card/prep.txt | sed "s/^/prep.xy: /; s/$/ checks ok/"
 # a fresh install: a blank card, files over USB played without a restart (tests/card/fresh.xy, docs/card/FRESH.md)
 rm -f build/gen/blank.img && mkdir -p build/card/fresh && truncate -s 64m build/gen/blank.img && mformat -i build/gen/blank.img -F -v BLANK ::
 "$PY" -c "import sys; sys.path[:0] = ['tools', 'tests/card']; import factory_files, make_image
@@ -101,6 +118,21 @@ make_image.wav('build/card/longname.wav', 22050, 1, 16, 4000, (200.0,))"
 app/build/host/loom-card_host tests/card/browse.xy build/card > build/card/browse.txt 2>&1 || { cat build/card/browse.txt; exit 1; }
 if grep -q FAIL build/card/browse.txt; then grep FAIL build/card/browse.txt; exit 1; fi
 grep -c "  ok" build/card/browse.txt | sed "s/^/browse.xy: /; s/$/ checks ok/"
+# RECORD SAMPLE: the sampler m-app and back, the simulator answering for it (tests/card/sampler.xy, sampler_kit.xy)
+"$PY" tests/card/make_image.py build/gen/card.img
+FM1B_SD_IMAGE=build/gen/card.img FM1B_HOST_MAPP="saved /samples/hit.wav" app/build/host/loom-card_host tests/card/sampler.xy build/card \
+    > build/card/sampler.txt 2>&1 || { cat build/card/sampler.txt; exit 1; }
+for end in "hit:saved /samples/hit.wav" "Kick_000:nothing" "Kick_000:"; do
+    "$PY" tests/card/make_image.py build/gen/card.img
+    { cat tests/card/sampler_kit.xy; echo "expect cardval 1 d11.k1 ${end%%:*}"; } > build/card/sampler_kit.xy
+    FM1B_SD_IMAGE=build/gen/card.img FM1B_HOST_MAPP="${end#*:}" app/build/host/loom-card_host build/card/sampler_kit.xy build/card \
+        >> build/card/sampler.txt 2>&1 || { cat build/card/sampler.txt; exit 1; }
+done
+"$PY" tests/card/make_image.py build/gen/card.img
+FM1B_SD_IMAGE=build/gen/card.img FM1B_HOST_MAPP="nothing" app/build/host/loom-card_host tests/card/sampler_keep.xy build/card \
+    >> build/card/sampler.txt 2>&1 || { cat build/card/sampler.txt; exit 1; }
+if grep -q FAIL build/card/sampler.txt; then grep FAIL build/card/sampler.txt; exit 1; fi
+grep -c "  ok" build/card/sampler.txt | sed "s/^/sampler.xy: /; s/$/ checks ok/"
 # AUDITION: the file a turn stops on heard from the card (tests/card/audition.xy)
 "$PY" tests/card/make_image.py build/gen/card.img
 app/build/host/loom-card_host tests/card/audition.xy build/card > build/card/audition.txt 2>&1 || { cat build/card/audition.txt; exit 1; }

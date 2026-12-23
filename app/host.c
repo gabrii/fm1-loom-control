@@ -110,9 +110,21 @@ static uint64_t host_instr(void)                          /* instructions so far
     return host_instr_raw() - work_ov * ++work_calls - work_skip;
 }
 static int work_enabled(void);
+static uint8_t wire_on[16][128];                         /* the notes on at MIDI out's wire (expect wireon) */
+static uint32_t wire_ons;                                /* note-ons sent so far (expect wireons) */
+static void wire_note(uint32_t pkt)
+{
+    const uint8_t st = (uint8_t)(pkt >> 8), d1 = (uint8_t)(pkt >> 16) & 127, d2 = (uint8_t)(pkt >> 24);
+    if ((st & 0xF0) == 0x90 && d2) {
+        wire_ons++;
+        wire_on[st & 15][d1] = 1;
+    } else if ((st & 0xF0) == 0x80 || (st & 0xF0) == 0x90)
+        wire_on[st & 15][d1] = 0;                        /* (one off ends the note, however often it was struck) */
+}
 static void host_midi_out(uint32_t pkt)                   /* MIDI out from the render: the FM-1 queues it, the simulator
                                                            * also writes it to its log, which is not the FM-1's work */
 {
+    wire_note(pkt);
     if (work_enabled()) {
         uint64_t a = host_instr_raw();
         plat_midi_out(pkt);
@@ -375,6 +387,9 @@ int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max)
 }
 
 /* the second core, simulated: a job runs at once, in order (the split path, the same sums) */
+#ifndef PLAT_WEB
+#include "../tests/host/c2_probe.h"
+#endif
 static int cpu2_on = 1;
 int plat_cpu2_set(int on) { cpu2_on = on; return 0; }
 int plat_cpu2_on(void) { return cpu2_on; }
@@ -383,15 +398,29 @@ int plat_cpu2_run(void (*fn)(uint32_t), uint32_t arg)
     uint64_t a;
     if (!cpu2_on)
         return 0;
+#ifndef PLAT_WEB
+    if (hc_mode && hc_run(fn))
+        return 1;
+#endif
     a = work_enabled() ? host_instr() : 0;
     fn(arg);
     if (work_on > 0)
         work_c2 += host_instr() - a;
     return 1;
 }
+#ifndef PLAT_WEB                         /* (c2probe: the job taken late, missed or failed; tests/host/c2_probe.h) */
+int plat_cpu2_wait(void) { return hc_mode ? hc_wait() : 0; }
+void plat_cpu2_sync(void)
+{
+    if (hc_mode == HC_EARLY && hc_pending && c2_chain)
+        hc_pickup();
+}
+int plat_cpu2_busy(void) { return hc_mode ? hc_busy() : 0; }
+#else
 int plat_cpu2_wait(void) { return 0; }
 void plat_cpu2_sync(void) {}
 int plat_cpu2_busy(void) { return 0; }   /* (a job ran at once) */
+#endif
 int plat_cpu2_gave_up(void) { return 0; }
 uint32_t plat_cpu2_bad(void) { return 0; }
 int plat_cpu2_barred(void) { return 0; }
@@ -490,6 +519,17 @@ static int keys_held(void)
 int app_expect(const char *what, int *got)
 {
     sl_t slv;
+    if (!strcmp(what, "wireon")) {                   /* notes left on at MIDI out's wire, all channels */
+        *got = 0;
+        for (int c = 0; c < 16; c++)
+            for (int n = 0; n < 128; n++)
+                *got += wire_on[c][n];
+        return 1;
+    }
+    if (!strcmp(what, "wireons")) {                  /* note-ons sent at MIDI out so far */
+        *got = (int)wire_ons;
+        return 1;
+    }
     if (!strcmp(what, "keysheld")) {
         *got = keys_held();
         return 1;
@@ -798,7 +838,11 @@ static void cuts_sweep(void)
 {
     static const uint8_t NOT[] = {A_SL_ADD, A_SL_REMOVE, A_SL_START, A_SL_SAMPLE, A_PASTE_SOUND, A_SAVE_PRESET, A_NEW_PROJ, A_USB_AUDIO, A_SAVE_TO, A_AUTOSAVE, A_SAVE_KIT,
                                   A_USB_HOST, A_BT_MIDI, A_BT_AUDIO, A_BT_ADEV, A_BT_DEVICE, A_BT_DEV, A_BT_LOOK,
-                                  A_BT_FORGET, A_BT_DISCONNECT, A_LARGE_TYPE, A_THEME, A_CPU};
+                                  A_BT_FORGET, A_BT_DISCONNECT, A_LARGE_TYPE, A_THEME, A_CPU,
+#if FM1B_MAPPS
+                                  A_REC_SAMPLE,
+#endif
+    };
     cuts_t c[NTRK];
     int done = 0, locks = 0;
     for (int t = 0; t < NTRK; t++) {
@@ -1159,6 +1203,16 @@ static int expect_more(const char *what, const char *a, const char *b, const cha
             bad = p[i] != (a[i] == '_' ? ' ' : a[i]);
         printf("%s page \"%s\"%s%s\n", bad ? "FAIL" : "  ok", p, bad ? ", expected " : "", bad ? a : "");
         host_fails += bad;
+    } else if (!strcmp(what, "foot")) {             /* expect foot TEXT: the hints at the foot hold it ('_' for a space) */
+        char t[80], w[48];
+        unsigned i;
+        for (i = 0; a[i] && i < sizeof w - 1; i++)
+            w[i] = a[i] == '_' ? ' ' : a[i];
+        w[i] = 0;
+        page_footer(t);
+        int bad = !strstr(t, w);
+        printf("%s foot \"%s\"%s%s\n", bad ? "FAIL" : "  ok", t, bad ? ", expected " : "", bad ? w : "");
+        host_fails += bad;
     } else if (!strcmp(what, "lockpage")) {         /* expect lockpage NAME: the lock editor's page (a step held) */
         const char *p = ui.lockpg ? page_name_of(ui.lockpg - 1, sel_trk()) : "-";
         int bad = 0, i;
@@ -1466,6 +1520,7 @@ static int expect_more(const char *what, const char *a, const char *b, const cha
  *   play T NOTE on|off [VEL]     a key on track T (through its player and the conductor), at any octave
  *   throw NAME on|off perc|mel [T]   a throw (mute stutter repeat echo build floor jumble warble pan octave chop
  *                                ring) held or let go, on the percussive or melodic group, or on track T only
+ *   forget                       every button but GLO opens its first page again (ui.pg_last)
  *   bars N                       run N bars at the tempo (in sixteenths: 0.25 a beat), counted from the start on the
  *                                sequencer's own sixteenths while it plays (the waits never drift)
  *   stats [reset]                the peaks since the last reset: synth and drum voices, guard trips, and the load
@@ -1604,6 +1659,11 @@ static int value_of(int t, int p, const char *s)   /* a number, a name of the va
         for (int k = in->lo; k <= in->hi; k++)
             if (in->names[k] && (ieq(s, in->names[k]) ||   /* (a reverb's SPU mode: "hall" or "PSX hall") */
                                  (!strncmp(in->names[k], "PSX ", 4) && ieq(s, in->names[k] + 4))))
+                return k;
+    if (in && p == TP_LDEST)                        /* (the LFO's module: "filter", "filter free", as the presets say it;
+                                                     * the page shows its start alone) */
+        for (int k = 0; k < NLD; k++)
+            if (ieq(s, tp_info(TP_LDEST, 0)->names[k]))
                 return k;
     if (s[0] == 'u' && isnum(s + 1))
         return smp_factory() + atoi(s + 1) - 1;
@@ -1979,7 +2039,7 @@ static int song_cmd(const char *cmd)
         fprintf(f, "},\n \"lists\": {");
         for (k = 0, t = 0; k < (int)(sizeof NM / sizeof NM[0]); k++) {
             const int p = param_of(NM[k]);
-            const tp_info_t *in = p == TP_ENGINE ? 0 : tp_info_par(p, proj.trk[1].par);
+            const tp_info_t *in = p == TP_ENGINE ? 0 : p == TP_LDEST ? tp_info(p, 0) : tp_info_par(p, proj.trk[1].par);
             if (p == TP_ENGINE) {                /* (the engines by name) */
                 fprintf(f, "%s\"%s\": [", t++ ? ", " : "", NM[k]);
                 for (int e = 0; e < NENGINE; e++)
@@ -2489,6 +2549,8 @@ static int song_cmd(const char *cmd)
         fx = k + (!strcmp(w[3], "mel") ? PX_MEL : 0);
         engine_punch(fx, !strcmp(w[2], "on"), n > 4 ? atoi(w[4]) - 1 : -1);
         run_ms(1);
+    } else if (!strcmp(cmd, "forget")) {            /* the page each button but GLO remembers */
+        memset(ui.pg_last, 0, G_GLO);
     } else if (!strcmp(cmd, "bars")) {              /* on the sequencer's sixteenths while it plays: no drift */
         static uint32_t mark, base, last;           /* (base: the sixteenths before a loop's jumps back, which start
                                                      * step_tick again: the count goes on across them) */
@@ -3057,6 +3119,10 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         for (int i = 0; i < 47 && (m1[i] = b[i] == '_' ? ' ' : b[i]) != 0; i++) {}
         say(m0, *b ? m1 : 0);
     }
+#ifndef PLAT_WEB
+    else if (!strcmp(cmd, "c2probe"))
+        hc_set(atoi(a));
+#endif
     else if (!strcmp(cmd, "cores"))
         plat_cpu2_set(atoi(a));
     else
