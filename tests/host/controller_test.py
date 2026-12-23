@@ -205,7 +205,7 @@ def test_t01_handshake_and_reconnect():
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
     h = hellos[0]
-    assert h["ver"] == 1 and h["fw"] == (0, 40) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    assert h["ver"] == 1 and h["fw"] == (0, 42) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
     bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
     assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
     trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
@@ -519,7 +519,7 @@ def test_usb_unplug_stall_and_ble_failover():
     h1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 1]
     h2 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 2]
     assert h1 and h2 and h1[0] < h2[0], f"missing unplug/replug HELLO_REPLY: {h1} {h2}"
-    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 40) for m in msgs1)
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 42) for m in msgs1)
     # Between end of snapshot 1 and HELLO 2, tap PLAY must NOT have produced any TRANSPORT_STATE (TO_USB dropped!)
     e1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 1][0]
     between = [m for m in msgs1[e1 + 1 : h2[0]] if m.get("msg") == MSG_TRANSPORT]
@@ -905,8 +905,9 @@ def test_aux_tracks_and_brain_keys():
     assert acks[16]["status"] == 1 and acks[17]["status"] == 1, f"expected ERR_RANGE: {acks[16]}, {acks[17]}"
     sels = [(m["ui_trk"], m["page"]) for m in msgs if m.get("msg") == MSG_TRACK_SEL]
     assert (8, 4) in sels, f"COND should land on P_ENGINE(4): {sels}"
+    assert (9, 21) in sels, f"THROW should land on P_THROWS(21): {sels}"
     assert (13, 37) in sels, f"MOD should land on P_MOD(37): {sels}"
-    assert any(u == 9 for u, _ in sels) and any(u == 12 for u, _ in sels), f"missing THROW/WEAVE in {sels}"
+    assert any(u == 12 for u, _ in sels), f"missing WEAVE in {sels}"
     pnames = {m["name"] for m in msgs if m.get("msg") == MSG_PARAM_DESC}
     for expected in ("key", "scale", "hear", "snap"):
         assert expected in pnames, f"missing COND mirrored knob {expected!r} in {sorted(pnames)}"
@@ -1081,6 +1082,13 @@ def test_param_list_flag():
         "wait 120",
         sx(CMD_PARAM_DELTA, 4, 1, 8, s7(1)),
         "wait 180",
+        # Step Shift Row 1 PID 11 (unified LFO target TP_LX) forward across modules & check COND -> FX opens P_NOFX(41) not P_EUC(38)
+        sx(CMD_PARAM_DELTA, 5, 1, 11, s7(2)),
+        "wait 120",
+        sx(CMD_SELECT_TRACK, 6, 8),
+        "wait 80",
+        "tap FX",
+        "wait 100",
     ])
     PF_LIST = 0x20
     # Snapshot on T2 Steps
@@ -1090,12 +1098,19 @@ def test_param_list_flag():
         assert nm in by_name and (by_name[nm] & PF_LIST), f"expected PF_LIST on {nm}: {by_name}"
     for nm in ("PAT LEN", "attack", "decay", "sustain", "release", "fx I", "level"):
         assert nm in by_name and not (by_name[nm] & PF_LIST), f"unexpected PF_LIST on amount {nm}: {by_name}"
-    # Shift Row 1 LFO (now active): pid=8 (shape) & pid=11 (dest) are lists; pid=9 (speed) is an amount
+    # Shift Row 1 LFO (now active): pid=8 (shape) & pid=11 (unified target) are lists; pid=9 (speed) is an amount
     p8 = [m["flags"] for m in t2_descs if m["pid"] == 8][-1]
     p9 = [m["flags"] for m in t2_descs if m["pid"] == 9][-1]
-    p11 = [m["flags"] for m in t2_descs if m["pid"] == 11][-1]
+    p11_descs = [m for m in t2_descs if m["pid"] == 11]
+    p11 = p11_descs[-1]["flags"]
     assert (p8 & PF_LIST) and (p11 & PF_LIST) and (p9 & 0x01) and not (p9 & PF_LIST), f"LFO PF_LIST mismatch: p8={p8:#x} p9={p9:#x} p11={p11:#x}"
-    print("  ok   Parameter PF_LIST flag (0x20) distinguishes choice lists from scalar amounts")
+    assert p11_descs[-1]["hi"] >= 10, f"expected unified LFO target list (hi >= 10), got {p11_descs[-1]}"
+    p11_states = [m["val"] for m in msgs if m.get("msg") in (MSG_PARAM_DESC, MSG_PARAM_STATE) and m["trk"] == 1 and m["pid"] == 11]
+    assert len(p11_states) >= 2 and p11_states[-1] > p11_states[-2], f"expected PID 11 unified target step: {p11_states}"
+    # Verify COND -> FX maps P_NOFX to wire page 41 (not 38 = P_EUC) and falls back to non-mirrored ENV on Row 2
+    cond_pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m["ui_trk"] == 8]
+    assert 38 not in cond_pages, f"P_NOFX collided with P_EUC(38): {cond_pages}"
+    print("  ok   Parameter PF_LIST flag (0x20), unified LFO target (PID 11), and P_NOFX wire guard")
 
 
 def main():

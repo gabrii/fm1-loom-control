@@ -168,10 +168,9 @@ COLD_OPT = {
 # (PL, pfl, glide_to, v_sounding) inlined and loops fast while avoiding -O2 code bloat and XIP pressure.
 OPTSIZE = {
     "dsp/synth.c": ["voice_chunk"],
-    "dsp/drumline.c": ["x_render", "sophie_render"],
     "dsp/digisophie.c": ["ds_voice_render"],
     "dsp/efx.c": ["spu_tick_m", "dl_full", "efx_jet", "efx_phaser", "do_lofi", "big_run",
-                  "do_spu", "efx_chorus", "efx_char_stage", "ins_one", "do_reverb", "wow_run"],
+                  "do_spu", "efx_chorus", "efx_char_stage", "ins_one", "wow_run"],
     "dsp/d909.c": ["d909_render", "d9_shape_other", "d9_shape_post"],
     "dsp/bass303.c": ["bass303_render", "drive_soft", "drive_rat", "run_decim"],
 }

@@ -89,12 +89,12 @@ Wire protocol implemented by the LOOM-8 Control firmware (`app/controller.h`, `a
 | `0x40` | `HELLO_REPLY` | `req, ver, fw_maj, fw_min, caps_lo, caps_hi, ntrk(8), nscene(32), kit_note0, proj_gen, proj_slot, rev` (`kit_note0` = active/primary kit's `kit_note0()`, default `36`) |
 | `0x41` | `ACK` | `req, cmd, status, rev` (`status`: `0` OK, `1` RANGE, `2` UNSUP, `3` STATE, `4` EMPTY, `5` FORMAT) |
 | `0x42` | `STATE_BOUNDARY` | `kind(0=BEGIN,1=END), req, proj_gen, proj_slot, rev` |
-| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..40)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit) |
+| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..41)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit, `41` Effects/`P_NOFX`) |
 | `0x44` | `TRACK_INFO` | `rev, trk, ch(0..15), midi_out, eng, kit_slot(0..3|0x7F), r7, g7, b7, pkind, pid_lo, pid_hi, name_str` |
 | `0x45` | `PARAM_DESC` | `rev, trk, pid, pflags, lo_lo, lo_hi, hi_lo, hi_hi, val_lo, val_hi, name_str, txt_str` (`pflags`: bit0 `AVAIL`, bit1 `REL_ONLY`, bit2 `BIPOLAR`, bit3 `LIVE`, bit4 `INACTIVE`, bit5 `LIST`) |
 | `0x46` | `PARAM_STATE` | `rev, trk, pid, pflags, val_lo, val_hi, live_lo, live_hi, txt_str` (`live=0x3FFF` when no lock/modulation active) |
 | `0x47` | `SCENE_MASK` | `rev, m0, m1, m2, m3, m4` (32-bit existence mask in 5 × 7-bit groups, LSB first) |
-| `0x48` | `SCENE_STATE` | `rev, active(0..31), cued(0..31|0x7F), policy(0=bar,1=T1_end), page(0|1), theme_ix(0..2)` |
+| `0x48` | `SCENE_STATE` | `rev, active(0..31), cued(0..31|0x7F), policy(0=bar,1=T1_end,2=2_bars,3=4_bars), page(0|1), theme_ix(0..2)` |
 | `0x49` | `TRANSPORT_STATE` | `rev, play(0=stop,1=play,2=wait_clk), rec(0=off,1=step,2=countin/wait,3=live,4=latched), rmode(0..3), cin, clk, song_on, bpm_lo, bpm_hi` |
 | `0x4A` | `MUTE_STATE` | `rev, note_lo, note_hi, solo_lo, solo_hi, mix0, mix1, mix2, km_lo, km_hi, kx_lo, kx_hi` |
 | `0x4B` | `TRACK_METERS` | `seq7, p0..p7` (`0` = silent `<= -48 dB`, `1..127` = logarithmic `-48..+6 dB`, delta-only) |

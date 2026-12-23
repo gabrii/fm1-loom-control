@@ -183,7 +183,7 @@ object LcpConstants {
         2, 3, 37, 38, 40 -> "SEQ"
         in 4..9 -> "EDIT"
         in 10..15 -> "ENV"
-        16, 17, 18, 21 -> "FX"
+        16, 17, 18, 21, 41 -> "FX"
         22, 23 -> "LFO"
         in 24..27 -> "ARP"
         19, 20, in 28..36 -> "GLO"
@@ -201,7 +201,7 @@ object LcpConstants {
         27 to "Weave", 28 to "Mix", 29 to "Master EQ", 30 to "Master FX",
         31 to "Master filter", 32 to "Master out", 33 to "LFO",
         34 to "Setup", 35 to "Voices", 36 to "Debug", 37 to "Lanes", 38 to "Euclid",
-        39 to "Record Settings", 40 to "Step Edit",
+        39 to "Record Settings", 40 to "Step Edit", 41 to "Effects",
     )
 
     val DRUM_COLORS: IntArray = intArrayOf(5, 9, 13, 12, 56, 37, 41, 48, 52, 21, 28)
@@ -280,7 +280,7 @@ object LcpConstants {
             dim = Rgb8(190, 170, 140),
             text = Rgb8(244, 230, 200),
             rec = Rgb8(230, 70, 40),
-            aux = Rgb8(240, 220, 180),
+            aux = Rgb8(150, 250, 40),
             ink = listOf(
                 Rgb8(230, 180, 50), Rgb8(214, 96, 48), Rgb8(160, 170, 70), Rgb8(70, 170, 160),
                 Rgb8(110, 150, 200), Rgb8(180, 110, 150), Rgb8(210, 170, 120), Rgb8(150, 190, 150),
@@ -299,7 +299,7 @@ object LcpConstants {
             dim = Rgb8(170, 195, 235),
             text = Rgb8(240, 246, 255),
             rec = Rgb8(255, 110, 90),
-            aux = Rgb8(255, 255, 255),
+            aux = Rgb8(240, 110, 255),
             ink = listOf(
                 Rgb8(255, 150, 190), Rgb8(120, 240, 230), Rgb8(255, 200, 80), Rgb8(180, 240, 120),
                 Rgb8(255, 170, 110), Rgb8(210, 180, 255), Rgb8(240, 120, 120), Rgb8(200, 230, 200),
@@ -318,14 +318,14 @@ object LcpConstants {
             dim = Rgb8(150, 150, 156),
             text = Rgb8(235, 235, 238),
             rec = Rgb8(232, 44, 38),
-            aux = Rgb8(215, 215, 220),
+            aux = Rgb8(150, 250, 40),
             ink = listOf(
                 Rgb8(255, 92, 170),   // T1 pink
                 Rgb8(40, 204, 192),   // T2 teal
                 Rgb8(244, 200, 60),   // T3 yellow
                 Rgb8(104, 152, 255),  // T4 blue
                 Rgb8(255, 136, 64),   // T5 orange
-                Rgb8(110, 216, 110),  // T6 green
+                Rgb8(40, 175, 80),    // T6 green
                 Rgb8(178, 136, 255),  // T7 violet
                 Rgb8(214, 176, 136),  // T8 tan
             ),

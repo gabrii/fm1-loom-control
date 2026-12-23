@@ -233,7 +233,7 @@ static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 40u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+    uint8_t rep[12] = {req, LCP_VER, 0u, 42u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
@@ -291,15 +291,16 @@ static int ctl_r2_mirror(void)
         return 0;
     if (ui.lockpg || ui.trickpg || (steps_page(p) && ui.held))
         return 1;
-    if (p >= P_SETUP && p <= P_STATUS)
+    if (p == P_NOFX || (p >= P_SETUP && p <= P_STATUS))
         return 0;
     return p >= 32u || !((CTL_NO_MIRROR_LO >> p) & 1u);
 }
 
-/* Map internal PAGE_NAME enum to stable LCP v1 wire page IDs (P_EUC=38, Record Settings=39, Held Step=40) */
+/* Map internal PAGE_NAME enum to stable LCP v1 wire page IDs
+ * (P_EUC=38, Record Settings=39, Held Step=40, P_NOFX=41) */
 static uint8_t ctl_wire_page(uint8_t p)
 {
-    return p < P_EUC ? p : p == P_EUC ? 38u : (uint8_t)(p - 1u);
+    return p < P_EUC ? p : p == P_EUC ? 38u : p == P_NOFX ? 41u : (uint8_t)(p - 1u);
 }
 
 static uint8_t ctl_r2_page(int trk)
@@ -327,6 +328,17 @@ typedef struct {
     const char *name;
     char txt[24];
 } ctl_pdesc_t;
+
+static void ctl_lfo_set(int t, int nth)
+{
+    const uint8_t *par = proj.trk[t].par;
+    int m = par[TP_LDEST], x = par[TP_LX], n = 0;
+    for (int i = 0; i < NLFO_TARGET; i++)
+        if (lfo_target_at(par, i, &m, &x) && n++ == nth) {
+            lfo_put(t, is_midi(t) ? par[TP_LDEST] : m | (par[TP_LDEST] & LD_FREE), x);
+            return;
+        }
+}
 
 static void ctl_param_resolve(int trk, int pid, ctl_pdesc_t *o)
 {
@@ -364,13 +376,14 @@ static void ctl_param_resolve(int trk, int pid, ctl_pdesc_t *o)
     if (eng == EG_MIDI) {
         if (pid >= 12)
             return;
-        o->tp = pid < 4 ? TP_E1 + pid : pid < 8 ? TP_X1 + pid - 4 : CTL_SYN_TP[pid];
+        o->tp = pid < 4 ? TP_E1 + pid : pid < 8 ? TP_X1 + pid - 4
+              : (pid == 11 && lfo_aims(par)) ? TP_LX : CTL_SYN_TP[pid];
     } else if (eng == EG_DRUMLINE && pid < 2) {
         o->tp = TP_DRUM(ui.dsound % DL_NSOUND, DP_SEND1 + pid);
     } else if (eng == EG_DRUMLINE && pid >= 4 && pid < 8) {
         o->tp = TP_DRUM(ui.dsound % DL_NSOUND, DP_ATTACK + pid - 4);
     } else {
-        o->tp = CTL_SYN_TP[pid];
+        o->tp = (pid == 11 && lfo_aims(par)) ? TP_LX : CTL_SYN_TP[pid];
     }
 
     const tp_info_t *in = tp_info_par(o->tp, par);
@@ -380,14 +393,25 @@ static void ctl_param_resolve(int trk, int pid, ctl_pdesc_t *o)
         o->flags |= LCP_PF_BIPOLAR;
     if (tp_is_list(o->tp, in))
         o->flags |= LCP_PF_LIST;
-    o->lo = in->lo; o->hi = in->hi; o->val = par[o->tp];
-    o->live = (int16_t)engine_live(trk, o->tp);
-    if (o->live >= 0) o->flags |= LCP_PF_LIVE;
     o->name = in->name;
     char num[16] = {0}, unit[8] = {0};
-    tp_text_par(o->tp, (int)o->val, par, num, unit);
+    tp_text_par(o->tp, (int)par[o->tp], par, num, unit);
     char *e = s_cat(o->txt, num);
     if (unit[0]) s_cat(s_cat(e, " "), unit);
+    if (o->tp == TP_LX && lfo_aims(par)) {
+        int m, x, n = 0;
+        for (int i = 0; i < NLFO_TARGET; i++)
+            if (lfo_target_at(par, i, &m, &x)) {
+                if (x == par[TP_LX] && (eng == EG_MIDI || m == (par[TP_LDEST] & 3)))
+                    o->val = (uint16_t)n;
+                n++;
+            }
+        o->hi = (uint16_t)(n > 0 ? n - 1 : 0);
+    } else {
+        o->lo = in->lo; o->hi = in->hi; o->val = par[o->tp];
+        o->live = (int16_t)engine_live(trk, o->tp);
+        if (o->live >= 0) o->flags |= LCP_PF_LIVE;
+    }
 }
 
 static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
@@ -467,8 +491,10 @@ static void ctl_sync_scenes(uint32_t to, int force)
     for (int i = 0; i < 5; i++)
         mb[i] = (uint8_t)((m >> (7 * i)) & 0x7Fu);
     ctl_diff_emit(to, LCP_MSG_SCENE_MASK, mb, ctl.c_smask, 5u, force);
+    int sw = scene_when();
+    uint8_t pol = sw == SCENE_END ? 1u : sw == SCENE_BARS2 ? 2u : sw == SCENE_BARS4 ? 3u : 0u;
     uint8_t cur[5] = {(uint8_t)cur_scene(), seq.cue < NSCENE ? seq.cue : LCP_NONE_7,
-                      (proj.rsv[2] & SCENES_AT_END) ? 1u : 0u, ui.scene_pg & 1u, (uint8_t)theme_ix()};
+                      pol, ui.scene_pg & 1u, (uint8_t)theme_ix()};
     ctl_diff_emit(to, LCP_MSG_SCENE_STATE, cur, ctl.c_scene, 5u, force);
 }
 
@@ -772,10 +798,14 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             track_select(a[0]);
             if (a[0] == AUX_MOD) {
                 if (ui.page != P_MOD) { ui.mod_from = ui.page; ui.page = P_MOD; ui.touched = -1; }
-            } else if (a[0] == AUX_BRAIN || a[0] == AUX_PUNCH || a[0] == AUX_WEAVE) {
+            } else if (a[0] == AUX_PUNCH) {
+                if (ui.page != P_THROWS && !(steps_page(ui.page) && ctl.tw_trk > 0)) {
+                    ui.page = P_THROWS;
+                    ui.touched = -1;
+                }
+            } else if (a[0] == AUX_BRAIN || a[0] == AUX_WEAVE) {
                 int ok = ui.page == P_ENGINE ||
                          (a[0] == AUX_BRAIN && (ui.page == P_PLAY || ui.page == P_SUB)) ||
-                         (a[0] == AUX_PUNCH && ui.page == P_THROWS) ||
                          (steps_page(ui.page) && ctl.tw_trk > 0);
                 if (!ok) { ui.page = P_ENGINE; ui.touched = -1; }
             }
@@ -817,7 +847,14 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             if (is_set) {
                 int tp = tp_page_param(ui.page, k4, t);
                 if (tp < 0) { rc = LCP_ERR_UNSUP; break; }
-                set_tp(t, tp, (int)ctl_u14(a + 2));
+                if (tp == TP_LX && lfo_aims(proj.trk[t].par))
+                    ctl_lfo_set(t, (int)ctl_u14(a + 2));
+                else if (tp == TP_LDEST && lfo_aims(proj.trk[t].par))
+                    lfo_put(t, is_midi(t) ? (ctl_u14(a + 2) != 0)
+                                          : ((proj.trk[t].par[TP_LDEST] & 3) | (ctl_u14(a + 2) ? LD_FREE : 0)),
+                            proj.trk[t].par[TP_LX]);
+                else
+                    set_tp(t, tp, (int)ctl_u14(a + 2));
             } else if (dv) {
                 ui.enc_t[EN_K1 + k4] = plat_ms() - 1000u;
                 knob_do(k4, dv);
@@ -830,8 +867,22 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                         : (is_drum(t) ? P_KITF : P_FILTER);
                 touch(k4);
             }
-            set_tp(t, d.tp, is_set ? (int)ctl_u14(a + 2) : (int)proj.trk[t].par[d.tp] + dv);
-            if (seq.rec && playing()) seq_rec_knob(&seq, t, d.tp, proj.trk[t].par[d.tp]);
+            if (d.tp == TP_LX && lfo_aims(proj.trk[t].par)) {
+                if (is_set)
+                    ctl_lfo_set(t, (int)ctl_u14(a + 2));
+                else if (dv) {
+                    int m = proj.trk[t].par[TP_LDEST], x = proj.trk[t].par[TP_LX];
+                    lfo_turn(proj.trk[t].par, TP_LX, dv, &m, &x);
+                    lfo_put(t, m, x);
+                }
+                if (seq.rec && playing()) {
+                    seq_rec_knob(&seq, t, TP_LDEST, proj.trk[t].par[TP_LDEST]);
+                    seq_rec_knob(&seq, t, TP_LX, proj.trk[t].par[TP_LX]);
+                }
+            } else {
+                set_tp(t, d.tp, is_set ? (int)ctl_u14(a + 2) : (int)proj.trk[t].par[d.tp] + dv);
+                if (seq.rec && playing()) seq_rec_knob(&seq, t, d.tp, proj.trk[t].par[d.tp]);
+            }
             if (d.tp != TP_LEVEL && d.tp != TP_PAN) ctl.edited |= (uint8_t)(1u << t);
         }
         ctl_send_ack(src, req, cmd, LCP_ERR_OK);
