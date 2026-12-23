@@ -13,43 +13,73 @@ Subcommands:
       stress_new, stress_lace; pack_songs.loom8: techno, ambient, weave_demo)
       using app/build/host/loom_host.
 
+  backup-user [file] [--repo DIR] [--force]
+      Snapshot the attached FM-1's current user projects/presets once at the
+      start of a QA campaign (default: build/hw_qa/session_user_backup.loom8).
+      Refuses to overwrite an existing backup unless --force is passed.
+      Verifies size > 1024 B and `fm1_backup.py info <file>`, and writes
+      <file>.meta.json.
+
+  restore-user [file] [--repo DIR] [--restorer PATH] [--no-auto-restorer]
+               [--reflash PKG] [--no-clear-crashes]
+      Restore user projects/presets once at the end of a QA campaign (default:
+      build/hw_qa/session_user_backup.loom8) using the cached zero-SEL
+      FM1B_AUTO_RESTORE restorer. Leaves firmware on the restorer unless
+      --reflash PKG is passed; clears flash crash history unless
+      --no-clear-crashes is passed.
+
   save OUT.json [--pkg PKG | --no-flash] [--out DIR] [--packs DIR]
+                [--tier {quick,standard,deep}]
                 [--only stress,songs,extra,sweep,ui,stacks] [--no-record]
                 [--no-mirror] [--no-backup] [--leave-stress] [--resume]
-      Run the full hardware profiling battery on a DEV build (./build.sh or
+      Run the hardware profiling battery on a DEV build (./build.sh or
       ./build.sh --dev, LOOM_DIAG=1):
+        - Tiers (used when --only is omitted):
+            quick    : stress, stacks (preset_steps=1)
+            standard : stress, sweep, ui, stacks (preset_steps=2, default)
+            deep     : stress, songs, extra, sweep, ui, stacks (preset_steps=4)
+        - Escalate on the same flash with `--no-flash --resume --tier deep` to
+          keep already-recorded stress songs without re-flashing or re-restoring
+          pack_stress.loom8.
         - Safely backs up user projects/presets before touching slots and
           restores them on completion or error (unless --no-backup).
-        - Plays 5 dense factory songs (stress, stress_new, stress_lace, techno,
-          ambient) while recording 24 MHz cycle-accurate perf_read.py stages,
-          worst-block peaks, per-engine costs, guard/dropout/steal counts, and
-          optional 10-channel USB audio via sox + glitch_scan.py.
-        - Runs a 10-engine rapid polyphonic note-on + chord hold sweep.
+        - Plays dense factory songs (stress, stress_new, stress_lace, techno,
+          ambient, weave_demo, weave_live, dense_v035) while recording 24 MHz
+          cycle-accurate perf_read.py stages, worst-block peaks, per-engine
+          costs, guard/dropout/steal counts, and optional 10-channel USB audio
+          via sox + glitch_scan.py.
+        - Runs a rapid polyphonic note-on + chord hold sweep across engines.
         - Exercises all UI modes, GLO > SEL > PROJECTS/SETTINGS/Screen submenus,
           8 Help cards, all 14 engines & presets, 5 factory kits, Large Type,
           Themes, and (when --dev mirror is built in) live 240x240 LCD captures.
         - Reads hardware stack watermarks (perf_read.py --stacks) and asserts
           zero crashes throughout.
       Zero-SEL unattended restore:
-      By default, `save` and `compare` build/cache a local restorer package
-      (`build/hw_qa/loom-restorer.fwsc`, compiled from the fork with
-      `-DFM1B_AUTO_RESTORE=1`) and use it only to load factory packs and
-      restore user backups without requiring physical `SEL` presses on the
+      By default, `save`, `compare`, and `restore-user` build/cache a local
+      restorer package (`build/hw_qa/loom-restorer.fwsc`, compiled from the
+      fork with `-DFM1B_AUTO_RESTORE=1`) and use it only to load factory packs
+      and restore user backups without requiring physical `SEL` presses on the
       FM-1. Tested stock/candidate/release firmwares stay 100% unmodified.
       Pass `--no-auto-restorer` to fall back to manual `SEL` confirmation.
 
   compare BASE.json [CAND.json] [--pkg PKG | --no-flash] [--out DIR]
-          [--max-cpu-reg PCT] [--max-sweep-reg PCT] [--max-stack-drop BYTES]
+          [--tier {quick,standard,deep}] [--max-cpu-reg PCT]
+          [--max-sweep-reg PCT] [--max-stack-drop BYTES]
+          [--max-rms-diff DB] [--min-env-corr R]
       Compare two hardware JSON snapshots offline, or collect a fresh candidate
-      snapshot on the attached FM-1 and compare against BASE.json. Exits
-      non-zero on any crash, USB audio glitch, CPU regression, or stack drop.
+      snapshot on the attached FM-1 and compare against BASE.json. Also checks
+      silicon-to-silicon USB WAV RMS and lag-tolerant envelope correlation when
+      both WAV files exist on disk. Exits non-zero on any crash, USB audio
+      glitch, audio A/B parity failure, CPU regression, or stack drop.
 
-  release-qa [--pkg RELEASE.fwsc | --no-flash] [--out DIR] [--no-songs]
-             [--no-record]
+  release-qa [--pkg RELEASE.fwsc | --no-flash] [--out DIR]
+             [--tier {quick,standard,deep}] [--no-songs] [--no-record]
       Validate an unmodified release package (BLE stack active, LOOM_DIAG=0):
       fast-install OTA flash, dense pre-loaded stress song playback with
-      glitch_scan.py, full UI/submenu/Help-card/preset/kit/Large-Type/Theme
-      walkthrough via fm1_remote.py, BLE advertising log check, and zero crashes.
+      glitch_scan.py, tier-scaled UI/submenu/Help-card/preset/kit/Large-Type/
+      Theme walkthrough via fm1_remote.py (quick skips UI, standard uses
+      preset_steps=2, deep uses preset_steps=4), BLE advertising log check,
+      and zero crashes.
 
 Requirements:
   - Python with mido + python-rtmidi (and numpy + Pillow for audio/mirror checks)
@@ -71,6 +101,12 @@ from pathlib import Path
 HARNESS_DIR = Path(__file__).resolve().parent
 FORK_ROOT = HARNESS_DIR.parents[1]
 DEFAULT_RESTORER = FORK_ROOT / "build" / "hw_qa" / "loom-restorer.fwsc"
+DEFAULT_USER_BACKUP = FORK_ROOT / "build" / "hw_qa" / "session_user_backup.loom8"
+TIERS = {
+    "quick": {"only": {"stress", "stacks"}, "preset_steps": 1},
+    "standard": {"only": {"stress", "sweep", "ui", "stacks"}, "preset_steps": 2},
+    "deep": {"only": {"stress", "songs", "extra", "sweep", "ui", "stacks"}, "preset_steps": 4},
+}
 ROOT = FORK_ROOT
 BASE_TOOLS = ROOT / "base" / "tools"
 TOOLS = ROOT / "tools"
@@ -966,7 +1002,7 @@ def read_stacks() -> dict:
     }
 
 
-def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
+def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True, preset_steps: int = 2) -> dict:
     print("  [ui] exercising pages, SEL submenus, 8 Help cards, 14 engines/presets, 5 kits, Large Type & Themes...", flush=True)
     new_project()
     run("master", 0, "wait", 150)
@@ -1032,14 +1068,14 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
     for eng in EG_STD:
         select_engine(eng)
         if eng not in ("kit", "midi"):
-            run("turn", "PRESET", 1, "wait", 240)
-            s1 = where()
-            run("turn", "PRESET", 1, "wait", 240)
-            s2 = where()
+            steps = []
+            for _ in range(preset_steps):
+                run("turn", "PRESET", 1, "wait", 240)
+                steps.append(where()[:90])
             chord([WHITE_K[3], WHITE_K[5]], 1)
             time.sleep(0.10)
             chord([WHITE_K[3], WHITE_K[5]], 0)
-            preset_ok[eng] = [s1[:90], s2[:90]]
+            preset_ok[eng] = steps
         else:
             preset_ok[eng] = [where()[:90]]
     screens["presets"] = preset_ok
@@ -1118,19 +1154,166 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True) -> dict:
     return {"mirror_sha256": shots, "screens": screens}
 
 
+def audio_env_compare(base_wav: Path, cand_wav: Path) -> dict | None:
+    """Compare two stereo USB-audio WAV captures via RMS delta and lag-tolerant envelope correlation."""
+    base_wav = Path(base_wav)
+    cand_wav = Path(cand_wav)
+    if not base_wav.exists() or not cand_wav.exists():
+        return None
+    gs = _gs
+    if gs is None:
+        if str(DEMOS) not in sys.path:
+            sys.path.insert(0, str(DEMOS))
+        try:
+            import glitch_scan as gs  # noqa: E402
+        except ImportError:
+            return None
+    import numpy as np
+
+    xb, fsb = gs.read(str(base_wav))
+    xc, fsc = gs.read(str(cand_wav))
+    if fsb != fsc or len(xb) == 0 or len(xc) == 0:
+        return None
+    fs = int(fsb)
+    sb = xb[:, :2].astype(np.float64) / 32768.0
+    sc = xc[:, :2].astype(np.float64) / 32768.0
+    rms_b = float(np.sqrt(np.mean(sb ** 2)))
+    rms_c = float(np.sqrt(np.mean(sc ** 2)))
+    rms_diff_db = float(abs(20.0 * np.log10(max(rms_c, 1e-12) / max(rms_b, 1e-12))))
+
+    frame = max(1, fs // 100)
+    nb = len(sb) // frame
+    nc = len(sc) // frame
+    if nb < 4 or nc < 4:
+        return {
+            "rms_b_db": round(float(20.0 * np.log10(max(rms_b, 1e-12))), 2),
+            "rms_c_db": round(float(20.0 * np.log10(max(rms_c, 1e-12))), 2),
+            "rms_diff_db": round(rms_diff_db, 2),
+            "env_corr": 0.0 if (rms_b < 1e-12 or rms_c < 1e-12) else 1.0,
+            "lag_ms": 0,
+        }
+    eb = np.sqrt(np.mean(sb[:nb * frame].reshape(nb, frame, -1) ** 2, axis=(1, 2)))
+    ec = np.sqrt(np.mean(sc[:nc * frame].reshape(nc, frame, -1) ** 2, axis=(1, 2)))
+
+    min_ov = max(4, min(nb, nc) // 2)
+    max_lag = min(int(round(2.0 * fs / frame)), max(0, min(nb, nc) - min_ov))
+    best_corr = -1.0
+    best_lag_ms = 0
+    for lag in range(-max_lag, max_lag + 1):
+        if lag >= 0:
+            n_ov = min(nb, nc - lag)
+            if n_ov < min_ov:
+                continue
+            a = eb[:n_ov]
+            b = ec[lag:lag + n_ov]
+        else:
+            s = -lag
+            n_ov = min(nb - s, nc)
+            if n_ov < min_ov:
+                continue
+            a = eb[s:s + n_ov]
+            b = ec[:n_ov]
+        if max(float(np.std(a)), float(np.std(b))) < 1e-6:
+            na = float(np.linalg.norm(a))
+            nb_ = float(np.linalg.norm(b))
+            corr = 0.0 if (na < 1e-12 or nb_ < 1e-12) else float(np.dot(a, b) / (na * nb_))
+        else:
+            ac = a - np.mean(a)
+            bc = b - np.mean(b)
+            na = float(np.linalg.norm(ac))
+            nb_ = float(np.linalg.norm(bc))
+            corr = 0.0 if (na < 1e-12 or nb_ < 1e-12) else float(np.dot(ac, bc) / (na * nb_))
+        if corr > best_corr:
+            best_corr = corr
+            best_lag_ms = int(lag * 10)
+
+    return {
+        "rms_b_db": round(float(20.0 * np.log10(max(rms_b, 1e-12))), 2),
+        "rms_c_db": round(float(20.0 * np.log10(max(rms_c, 1e-12))), 2),
+        "rms_diff_db": round(rms_diff_db, 2),
+        "env_corr": round(max(0.0, best_corr) if best_corr > 0 else float(best_corr), 4),
+        "lag_ms": best_lag_ms,
+    }
+
+
 # --------------------------------------------------------------- Commands ---
+
+def _verify_backup_file(path: Path) -> str:
+    if not path.exists():
+        raise SystemExit(f"verify_hw: backup file not found: {path}")
+    size = path.stat().st_size
+    if size <= 1024:
+        raise SystemExit(f"verify_hw: backup file too small ({size} B <= 1024 B): {path}")
+    r = subprocess.run([PY, str(BASE_TOOLS / "fm1_backup.py"), "info", str(path)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(
+            f"verify_hw: fm1_backup.py info failed for {path} (rc={r.returncode}):\n"
+            f"{r.stdout.strip()}\n{r.stderr.strip()}"
+        )
+    return r.stdout.strip()
+
+
+def cmd_backup_user(args) -> int:
+    path = Path(args.file)
+    if path.exists() and not args.force:
+        print(
+            f"verify_hw: refusing to overwrite existing user backup: {path}\n"
+            "  (Pass --force only if you are sure this is NOT an earlier real user backup.)",
+            file=sys.stderr,
+        )
+        return 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connect()
+    try:
+        stop()
+        ident = device_info()
+        backup_device(path)
+    finally:
+        disconnect()
+    info = _verify_backup_file(path)
+    meta = {
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "identity": ident,
+        "bytes": path.stat().st_size,
+        "info": info,
+    }
+    meta_path = Path(str(path) + ".meta.json")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    print(f"==> Verified user backup: {path} ({meta['bytes']} B) | meta: {meta_path}", flush=True)
+    return 0
+
+
+def cmd_restore_user(args) -> int:
+    path = Path(args.file)
+    _verify_backup_file(path)
+    restorer = None if args.no_auto_restorer else ensure_restorer(args.restorer)
+    connect()
+    try:
+        stop()
+        restore_backup(path, restorer=restorer, reflash_pkg=args.reflash)
+        if not args.no_clear_crashes:
+            clear_crashes()
+    finally:
+        disconnect()
+    print(f"==> Restored user memory from {path}", flush=True)
+    return 0
+
 
 def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
                     packs_dir: Path, only_str: str | None, record: bool,
                     do_mirror: bool, do_backup: bool, leave_stress: bool,
                     resume: bool, no_restore: bool = False,
                     restorer_arg: str | None = None, no_auto_restorer: bool = False,
-                    do_clear_crashes: bool = False) -> dict:
+                    do_clear_crashes: bool = False, tier: str = "standard") -> dict:
     packs = _ensure_packs(packs_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if record and not _sox_available():
         print("  note: sox or numpy not found; skipping USB audio recording (pass --no-record to silence)", flush=True)
         record = False
+
+    tier_cfg = TIERS[tier]
+    only = set(only_str.split(",")) if only_str else set(tier_cfg["only"])
+    preset_steps = tier_cfg["preset_steps"]
 
     restorer = None
     needs_restore = (not no_restore) or leave_stress or do_backup
@@ -1148,14 +1331,19 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
     if do_backup and not user_bak.exists():
         backup_device(user_bak)
 
-    only = set(only_str.split(",")) if only_str else {"stress", "songs", "extra", "sweep", "ui", "stacks"}
     if resume and out_json.exists():
         results = json.loads(out_json.read_text())
+        results.setdefault("songs", {})
+        results.setdefault("sweep", {})
+        results.setdefault("ui", {})
+        results.setdefault("stacks", {})
         if ident:
             results["identity"] = ident
+        results["tier"] = tier
     else:
         results = {
             "label": label, "pkg": str(pkg or ""), "identity": ident,
+            "tier": tier,
             "songs": {}, "sweep": {}, "ui": {}, "stacks": {},
         }
 
@@ -1206,7 +1394,7 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
             save_now()
 
         if "ui" in only and not results["ui"]:
-            results["ui"] = ui_and_mirror_checks(out_dir, do_mirror=do_mirror)
+            results["ui"] = ui_and_mirror_checks(out_dir, do_mirror=do_mirror, preset_steps=preset_steps)
             assert_no_crash("ui_and_mirror", base_crashes)
             save_now()
 
@@ -1241,7 +1429,8 @@ def collect_profile(out_json: Path, label: str, pkg: str | None, out_dir: Path,
 def compare_snapshots(base_path: Path, cand_path: Path,
                       max_cpu_reg: float = 1.0, max_sweep_reg: float = 2.5,
                       max_worst_reg: float = 3.0, max_stack_drop: int = 512,
-                      allow_ui_diff: bool = False) -> int:
+                      allow_ui_diff: bool = False,
+                      max_rms_diff: float = 3.0, min_env_corr: float = 0.80) -> int:
     b = json.loads(base_path.read_text())
     o = json.loads(cand_path.read_text())
     fails = []
@@ -1281,6 +1470,32 @@ def compare_snapshots(base_path: Path, cand_path: Path,
                 fails.append(f"song {name}: USB audio glitch detected ({og})")
             if os_.get("drops", 0) > bs.get("drops", 0):
                 fails.append(f"song {name}: audio dropouts increased ({bs.get('drops')} -> {os_.get('drops')})")
+
+        wav_rows = []
+        for name in common_songs:
+            ba_aud, oa_aud = b["songs"][name].get("audio"), o["songs"][name].get("audio")
+            if ba_aud and oa_aud and ba_aud.get("wav") and oa_aud.get("wav"):
+                cmp_res = audio_env_compare(Path(ba_aud["wav"]), Path(oa_aud["wav"]))
+                if cmp_res is not None:
+                    wav_rows.append((name, cmp_res))
+        if wav_rows:
+            print("\n--- 1b. Silicon Audio A/B Parity (USB WAV RMS & Envelope Correlation) ---")
+            print(f"{'Song':<12} {'Base dB':>8} {'Cand dB':>8} {'|Diff| dB':>9} | {'Env Corr':>8} {'Lag ms':>7}")
+            for name, cr in wav_rows:
+                bad = (cr["rms_diff_db"] > max_rms_diff) or (cr["env_corr"] < min_env_corr)
+                flag = "  FAIL" if bad else ""
+                print(
+                    f"{name:<12} {cr['rms_b_db']:7.2f}  {cr['rms_c_db']:7.2f}  "
+                    f"{cr['rms_diff_db']:8.2f}  | {cr['env_corr']:8.4f} {cr['lag_ms']:+6d}ms{flag}"
+                )
+                if cr["rms_diff_db"] > max_rms_diff:
+                    fails.append(
+                        f"song {name}: audio RMS diff {cr['rms_diff_db']:.2f} dB exceeds limit {max_rms_diff:.2f} dB"
+                    )
+                if cr["env_corr"] < min_env_corr:
+                    fails.append(
+                        f"song {name}: audio envelope corr {cr['env_corr']:.4f} below limit {min_env_corr:.4f}"
+                    )
 
         print("\n--- 2. Stage Breakdown on Worst Stress ---")
         for name in ("stress", "stress_new"):
@@ -1365,6 +1580,9 @@ def cmd_release_qa(args) -> int:
     if record and not _sox_available():
         print("  note: sox or numpy not found; skipping USB audio recording", flush=True)
         record = False
+    tier = args.tier
+    preset_steps = TIERS[tier]["preset_steps"]
+    run_ui = tier != "quick"
 
     ident = flash_pkg(args.pkg) if args.pkg else device_info()
     release_all()
@@ -1373,7 +1591,7 @@ def cmd_release_qa(args) -> int:
     if record:
         set_usb_full()
 
-    results = {"pkg": str(args.pkg or ""), "identity": ident, "songs": {}, "ui": {}, "log_tail": []}
+    results = {"pkg": str(args.pkg or ""), "identity": ident, "tier": tier, "songs": {}, "ui": {}, "log_tail": []}
     fails = []
     try:
         if not args.no_songs:
@@ -1385,19 +1603,22 @@ def cmd_release_qa(args) -> int:
                 if aud and any(aud[k] > 0 for k in ("repeat", "zeros", "hold")):
                     fails.append(f"release song {name}: USB audio glitch ({aud['scan']})")
 
-        results["ui"] = ui_and_mirror_checks(out_dir, do_mirror=False)
-        assert_no_crash("release_ui", base_crashes)
+        if run_ui:
+            results["ui"] = ui_and_mirror_checks(out_dir, do_mirror=False, preset_steps=preset_steps)
+            assert_no_crash("release_ui", base_crashes)
 
-        ui_s = results["ui"]["screens"]
-        for btn in ("EDIT", "ENV", "LFO", "FX", "SEQ", "ARP", "GLO", "SAVE"):
-            if f"{btn} button." not in ui_s["help"].get(btn, ""):
-                fails.append(f"help card {btn} did not read back cleanly: {ui_s['help'].get(btn, '')!r}")
-        if len(ui_s.get("presets", {})) != len(EG_STD):
-            fails.append(f"expected {len(EG_STD)} engines tested, got {len(ui_s.get('presets', {}))}")
-        if len(ui_s.get("kits", [])) < 4:
-            fails.append(f"expected >=4 factory kits loaded, got {len(ui_s.get('kits', []))}")
-        if len(ui_s.get("setup_toggles", [])) != 2:
-            fails.append(f"expected LARGE TYPE + THEME toggles, got {ui_s.get('setup_toggles')}")
+            ui_s = results["ui"]["screens"]
+            for btn in ("EDIT", "ENV", "LFO", "FX", "SEQ", "ARP", "GLO", "SAVE"):
+                if f"{btn} button." not in ui_s["help"].get(btn, ""):
+                    fails.append(f"help card {btn} did not read back cleanly: {ui_s['help'].get(btn, '')!r}")
+            if len(ui_s.get("presets", {})) != len(EG_STD):
+                fails.append(f"expected {len(EG_STD)} engines tested, got {len(ui_s.get('presets', {}))}")
+            if len(ui_s.get("kits", [])) < 4:
+                fails.append(f"expected >=4 factory kits loaded, got {len(ui_s.get('kits', []))}")
+            if len(ui_s.get("setup_toggles", [])) != 2:
+                fails.append(f"expected LARGE TYPE + THEME toggles, got {ui_s.get('setup_toggles')}")
+        else:
+            print("  [ui] skipped (--tier quick)", flush=True)
 
         log = crash_log()
         results["log_tail"] = log
@@ -1440,6 +1661,21 @@ def main() -> int:
     p_pack.add_argument("--host", type=Path, default=None)
     p_pack.add_argument("--no-verify", action="store_true")
 
+    p_bu = sub.add_parser("backup-user", help="Snapshot user projects/presets once per QA session")
+    p_bu.add_argument("file", nargs="?", type=Path, default=DEFAULT_USER_BACKUP,
+                      help=f"Output backup path (default: {DEFAULT_USER_BACKUP})")
+    p_bu.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
+    p_bu.add_argument("--force", action="store_true", help="Allow overwriting an existing backup file")
+
+    p_ru = sub.add_parser("restore-user", help="Restore user projects/presets once at end of QA session")
+    p_ru.add_argument("file", nargs="?", type=Path, default=DEFAULT_USER_BACKUP,
+                      help=f"Backup path to restore (default: {DEFAULT_USER_BACKUP})")
+    p_ru.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
+    p_ru.add_argument("--restorer", default=None, help="Path to FM1B_AUTO_RESTORE .fwsc")
+    p_ru.add_argument("--no-auto-restorer", action="store_true", help="Use manual SEL confirmation instead of auto-restorer")
+    p_ru.add_argument("--reflash", default=None, help="Optional .fwsc package to flash after restoring user memory")
+    p_ru.add_argument("--no-clear-crashes", action="store_true", help="Do not clear saved crash history after restore")
+
     p_save = sub.add_parser("save", help="Profile a DEV firmware on the real FM-1 and save a JSON snapshot")
     p_save.add_argument("out_json", type=Path)
     p_save.add_argument("--repo", default=os.environ.get("LOOM_REPO"), help="target fm1-loom checkout/worktree")
@@ -1448,6 +1684,8 @@ def main() -> int:
     p_save.add_argument("--no-flash", action="store_true")
     p_save.add_argument("--out", type=Path, default=None, help="Directory for WAV/LCD artifacts")
     p_save.add_argument("--packs", type=Path, default=None)
+    p_save.add_argument("--tier", choices=sorted(TIERS), default="standard",
+                        help="QA tier when --only is omitted (default: standard)")
     p_save.add_argument("--only", help="Comma subset: stress,songs,extra,sweep,ui,stacks")
     p_save.add_argument("--no-record", action="store_true")
     p_save.add_argument("--no-mirror", action="store_true")
@@ -1468,6 +1706,8 @@ def main() -> int:
     p_cmp.add_argument("--no-flash", action="store_true")
     p_cmp.add_argument("--out", type=Path, default=None)
     p_cmp.add_argument("--packs", type=Path, default=None)
+    p_cmp.add_argument("--tier", choices=sorted(TIERS), default="standard",
+                       help="QA tier when --only is omitted (default: standard)")
     p_cmp.add_argument("--only", help="Comma subset: stress,songs,extra,sweep,ui,stacks")
     p_cmp.add_argument("--no-record", action="store_true")
     p_cmp.add_argument("--no-mirror", action="store_true")
@@ -1476,6 +1716,10 @@ def main() -> int:
     p_cmp.add_argument("--max-sweep-reg", type=float, default=2.5)
     p_cmp.add_argument("--max-worst-reg", type=float, default=3.0)
     p_cmp.add_argument("--max-stack-drop", type=int, default=512)
+    p_cmp.add_argument("--max-rms-diff", type=float, default=3.0,
+                       help="Max allowed USB WAV RMS delta in dB (default: 3.0)")
+    p_cmp.add_argument("--min-env-corr", type=float, default=0.80,
+                       help="Min allowed USB WAV envelope correlation (default: 0.80)")
     p_cmp.add_argument("--allow-ui-diff", action="store_true")
     p_cmp.add_argument("--no-restore", action="store_true")
     p_cmp.add_argument("--restorer", default=None, help="Path to FM1B_AUTO_RESTORE .fwsc (default: auto-build/cache build/hw_qa/loom-restorer.fwsc)")
@@ -1487,6 +1731,8 @@ def main() -> int:
     p_rel.add_argument("--pkg", default=None)
     p_rel.add_argument("--no-flash", action="store_true")
     p_rel.add_argument("--out", type=Path, default=None)
+    p_rel.add_argument("--tier", choices=sorted(TIERS), default="standard",
+                       help="QA tier (quick skips UI, standard uses 2 preset steps, deep uses 4)")
     p_rel.add_argument("--no-songs", action="store_true")
     p_rel.add_argument("--no-record", action="store_true")
 
@@ -1498,6 +1744,10 @@ def main() -> int:
     if args.cmd == "pack":
         build_factory_packs(args.out or DEFAULT_PACKS, host_bin=args.host, verify=not args.no_verify)
         return 0
+    if args.cmd == "backup-user":
+        return cmd_backup_user(args)
+    if args.cmd == "restore-user":
+        return cmd_restore_user(args)
     if args.cmd == "save":
         if not args.pkg and not args.no_flash:
             ap.error("save requires --pkg PKG or --no-flash")
@@ -1511,6 +1761,7 @@ def main() -> int:
             restorer_arg=args.restorer,
             no_auto_restorer=args.no_auto_restorer,
             do_clear_crashes=args.clear_crashes,
+            tier=args.tier,
         )
         return 0
     if args.cmd == "compare":
@@ -1528,6 +1779,7 @@ def main() -> int:
                 restorer_arg=args.restorer,
                 no_auto_restorer=args.no_auto_restorer,
                 do_clear_crashes=args.clear_crashes,
+                tier=args.tier,
             )
         else:
             cand_json = cand_path
@@ -1538,6 +1790,8 @@ def main() -> int:
             max_worst_reg=args.max_worst_reg,
             max_stack_drop=args.max_stack_drop,
             allow_ui_diff=args.allow_ui_diff,
+            max_rms_diff=args.max_rms_diff,
+            min_env_corr=args.min_env_corr,
         )
     if args.cmd == "release-qa":
         if not args.pkg and not args.no_flash:

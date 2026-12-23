@@ -56,15 +56,24 @@ cd /Users/gab/side/fm1-loom-controller
 If an FM-1 is attached over USB and you plan to validate on real silicon, also capture the stock hardware baseline on a DEV build (`LOOM_DIAG=1`):
 
 ```sh
+# 0. Snapshot real user projects/presets ONCE at campaign start (refuses to overwrite):
+"$HW_PY" tools/perf/verify_hw.py backup-user
+
+# 1. Build stock DEV firmware & factory packs:
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
 "$HW_PY" tools/perf/verify_hw.py pack --repo /Users/gab/side/fm1-opt-<topic> --out /tmp/hw_packs
+
+# 2. Flash stock ONCE -> quick gate -> escalate on the SAME flash to deep:
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
   --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
-  --packs /tmp/hw_packs --only stress,sweep,ui,stacks --no-backup
+  --packs /tmp/hw_packs --tier quick --no-backup
+"$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --no-flash --resume --packs /tmp/hw_packs --tier deep --no-backup
 ```
 
-*(Unattended zero-`SEL` restore: `verify_hw.py` automatically builds and caches `build/hw_qa/loom-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork and flashes it only to load factory packs and restore user backups — so the stock/candidate/release firmwares you profile remain 100% unmodified and zero physical `SEL` presses are required. Pass `--no-restore` on follow-up runs when slots already hold `pack_stress.loom8` to skip redundant flashes, or `--no-auto-restorer` if you explicitly want manual `SEL` confirmation. Pass `--clear-crashes` to clear any stale flash crash record before starting.)*
+*(Unattended zero-`SEL` session backup/restore: run `backup-user` **once** at campaign start and `restore-user` **once** at campaign end, passing `--no-backup` on all intermediate runs. `verify_hw.py` automatically builds and caches `build/hw_qa/loom-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Pass `--no-restore` on follow-up runs when slots already hold the needed pack, `--no-auto-restorer` only if explicitly asked for manual `SEL` confirmation, or `--clear-crashes` to clear a stale crash record before starting. Never ping-pong `stock quick -> cand quick -> stock deep -> cand deep`.)*
 
 ### 3. Implement Optimizations (1 Commit per Optimization)
 
@@ -94,18 +103,26 @@ cd /Users/gab/side/fm1-loom-controller
 Bundle multiple virtually-verified commits before flashing the FM-1 to minimize flash wear:
 
 ```sh
-# A. Cycle-accurate 24 MHz DEV A/B comparison (CPU load, worst block, USB audio glitches, stacks):
+# A. Cycle-accurate 24 MHz DEV A/B comparison (flash candidate ONCE -> quick -> resume deep -> offline compare):
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
-"$HW_PY" tools/perf/verify_hw.py compare /tmp/hw_base.json \
+"$HW_PY" tools/perf/verify_hw.py save /tmp/hw_cand.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
   --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
-  --packs /tmp/hw_packs --only stress,sweep,ui,stacks --no-backup --no-restore
+  --packs /tmp/hw_packs --tier quick --no-backup
+"$HW_PY" tools/perf/verify_hw.py save /tmp/hw_cand.json \
+  --repo /Users/gab/side/fm1-opt-<topic> \
+  --no-flash --resume --packs /tmp/hw_packs --tier deep --no-backup
+"$HW_PY" tools/perf/verify_hw.py compare /tmp/hw_base.json /tmp/hw_cand.json
 
-# B. Unmodified Release QA (BLE stack active, LOOM_DIAG=0, real OTA flash + stress + UI walk):
+# B. Unmodified Release QA (BLE stack active, LOOM_DIAG=0, real OTA flash + stress + expanded UI walk):
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --release <ver>)
 "$HW_PY" tools/perf/verify_hw.py release-qa \
   --repo /Users/gab/side/fm1-opt-<topic> \
-  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-<ver>.fwsc
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-<ver>.fwsc \
+  --tier deep
+
+# C. Restore real user projects/presets ONCE at campaign end (zero-SEL; add --reflash PKG if needed):
+"$HW_PY" tools/perf/verify_hw.py restore-user
 ```
 
 Reject or refine any commit that increases real-silicon CPU load or drops stack headroom beyond tolerance.
