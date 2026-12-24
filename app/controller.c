@@ -233,7 +233,7 @@ static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 42u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+    uint8_t rep[12] = {req, LCP_VER, 0u, 43u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
@@ -452,13 +452,14 @@ static void ctl_sync_track(uint32_t to, int t, int force)
     uint16_t ink = trk_ink(t);
     int ks = kit_slot(t);
     uint32_t r5 = ink >> 11, g6 = (ink >> 5) & 63u, b5 = ink & 31u;
-    uint8_t b[30] = {
+    uint8_t b[31] = {
         (uint8_t)t, (uint8_t)tp_midi_ch(par, t), par[TP_CHAN] & 1u, par[TP_ENGINE],
         ks >= 0 ? (uint8_t)ks : LCP_NONE_7,
         (uint8_t)((r5 << 2) | (r5 >> 3)), (uint8_t)((g6 << 1) | (g6 >> 5)), (uint8_t)((b5 << 2) | (b5 >> 3)),
         (ctl.edited >> t & 1u) ? LCP_PK_EDITED : 0u, 0x7Fu, 0x7Fu
     };
     uint32_t n = 11u + ctl_put_str(b + 11, proj.trk[t].name, NAME_LEN);
+    b[n++] = is_drum(t) ? (uint8_t)(kit_note0(par) & 0x7Fu) : LCP_NONE_7;
     ctl_h16_emit(to, LCP_MSG_TRACK_INFO, b, n, &ctl.c_trk_h[t], force);
 }
 

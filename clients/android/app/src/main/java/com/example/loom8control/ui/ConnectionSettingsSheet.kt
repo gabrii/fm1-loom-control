@@ -540,7 +540,7 @@ private fun Fm1DeviceCard(
                 if (!connection.usbFm1Connected && fm1UsbCandidates.isEmpty()) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Plug FM-1 into your phone or powered USB-C hub to link automatically. (Card builds: set Setup → USB PORT to Device.)",
+                        text = "Plug FM-1 into your phone or powered USB-C hub to link automatically. (Set Setup → USB PORT to Device.)",
                         color = palette.dim,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -1243,7 +1243,7 @@ private fun SettingsTabContent(
             }
 
             Text(
-                text = "LOOM-8 Control v0.9.1  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
+                text = "LOOM-8 Control v0.9.2  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
                 color = palette.faint,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -1425,7 +1425,7 @@ fun DevicesTabPreview() {
             dashboard = LoomDashboardState(
                 themeIx = 2,
                 linkStatus = LinkStatus.LINKED,
-                fwVersion = "v0.42.1",
+                fwVersion = "v0.43",
                 linkDotRgb = LcpConstants.STATUS_OK,
             ),
             connection = ConnectionState(
@@ -1525,7 +1525,7 @@ fun DevicesStoppedPreview() {
 fun SettingsTabPreview() {
     LOOM8ControlTheme {
         ConnectionSettingsOverlay(
-            dashboard = LoomDashboardState(themeIx = 2, linkStatus = LinkStatus.LINKED, fwVersion = "v0.42.1"),
+            dashboard = LoomDashboardState(themeIx = 2, linkStatus = LinkStatus.LINKED, fwVersion = "v0.43"),
             connection = ConnectionState(serviceRunningInBackground = true),
             config = LoomConfig(),
             hasBluetoothPermissions = true,

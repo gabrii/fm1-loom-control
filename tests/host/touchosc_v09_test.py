@@ -641,8 +641,7 @@ def test_r10_piano_keys_edit_jump_fm1_leds_and_snap_siblings(tosc: TouchOSCSandb
     assert tosc.drain_loom_midi() == [[0x81, 67, 0]]
     tosc.drain_loom_sysex()
 
-    # COND + Scale Snap: holding C#4 (61) lights the held black key cleanly and clears on release
-    # (sibling snap loop removed in favor of PR #136 Players live LED mirror)
+    # COND + Scale Snap: holding C#4 (61) dims held black key (+) and lights snapped white key (#), clears on release
     tosc.key_note(61, 100)
     _, out_snap = sess.sync(
         ["param 2 brain 1", "param 9 x1 1"],
@@ -653,8 +652,8 @@ def test_r10_piano_keys_edit_jump_fm1_leds_and_snap_siblings(tosc: TouchOSCSandb
     tosc.key_note(61, 0)
     _, out_snap_rel = sess.sync(wait_ms=100, post_host_cmds=["leds"], forward_midi=True)
     ws, bs, wns, bns, lns = parse_lit_keys(out_snap)
-    assert wns == 0 and bns == 1, (
-        f"Expected C#4 (black) lit under COND+snap, got {lns}"
+    assert wns == 1 and bns == 1 and ws[4] == "#" and bs[3] == "+", (
+        f"Expected snapped C4(#) white[4] + pressed C#4(+) black[3] under COND+snap, got {lns}"
     )
     _, _, wnr, bnr, lnr = parse_lit_keys(out_snap_rel)
     assert wnr == 0 and bnr == 0, f"Expected 0 keys lit after C#4 release, got {lnr}"
