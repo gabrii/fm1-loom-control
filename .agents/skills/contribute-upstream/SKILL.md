@@ -11,7 +11,12 @@ description: >-
 
 Use this skill whenever opening a feature, UX tweak, bug fix, or optimization PR against `charlesvestal/fm1-loom:main`.
 
-> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs). For real-FM-1 verification, run `verify_hw.py backup-user` once at campaign start and `restore-user` once at campaign end, and use `--tier deep` (or same-flash `--tier quick` -> `--no-flash --resume --tier deep`).
+> **Execution, Review & PR Ownership:**
+> - **Subagents (`Model="flash"`):** Execute implementation, builds, test sweeps, screenshot/size generation, APK compiles, flashing, and local git commits using fresh single-use workers.
+> - **Mandatory Main-Agent Review & Sign-Off:** The main/stronger agent MUST personally inspect and sign off on every subagent's exact `git diff`, verification outputs, memory deltas, and screenshots before anything is pushed or published.
+> - **Main-Agent PR Ownership:** All PR authoring and opening (writing PR titles/bodies, deciding framing/claims, and opening/editing PRs — especially upstream PRs) MUST be performed by the main/stronger agent itself, never delegated to a cheaper `flash` subagent.
+>
+> Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs). For real-FM-1 verification, run `verify_hw.py backup-user` once at campaign start and `restore-user` once at campaign end, and use `--tier deep` (or same-flash `--tier quick` -> `--no-flash --resume --tier deep`).
 
 ## Core Principles
 

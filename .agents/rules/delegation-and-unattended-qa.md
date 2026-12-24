@@ -6,9 +6,11 @@ trigger: always_on
 
 ## 1. Always Coordinate & Delegate Execution to Fresh `flash` Subagents
 
-- The main agent strictly **plans, diagnoses, reviews, and coordinates**.
-- Delegate all builds, test suites, `verify_opt.py` / `verify_hw.py` runs, flashing/restoring, Android APK builds, routine edits, and git/PR mechanics to **fresh single-use `flash` subagents** (`define_subagent` + `invoke_subagent` with `Model="flash"`) rather than executing long command loops in the main thread or reusing stale long-lived workers.
-- Reserve stronger models strictly for complex design, root-cause diagnosis, or C/IR optimization authoring.
+- The main agent strictly **plans, diagnoses, reviews, signs off, and owns PR authoring**.
+- Delegate execution work — implementation, builds, test suites, `verify_opt.py` / `verify_hw.py` runs, screenshot/size generation, flashing/restoring, Android APK builds, routine edits, and local git commits — to **fresh single-use `flash` subagents** (`define_subagent` + `invoke_subagent` with `Model="flash"`) rather than executing long command loops in the main thread or reusing stale long-lived workers.
+- **Mandatory Main-Agent Review & Sign-Off:** Before anything is pushed or published, the main/stronger agent MUST personally inspect and sign off on every subagent's exact `git diff`, verification outputs, memory deltas, and screenshots.
+- **Main-Agent PR Ownership:** All PR authoring and opening — writing PR titles/bodies, deciding framing and claims, and opening or editing PRs (especially upstream PRs) — MUST be performed by the main/stronger agent itself, never delegated to a cheaper `flash` subagent.
+- Reserve stronger models strictly for complex design, root-cause diagnosis, C/IR optimization authoring, final review/sign-off, and PR authoring/publishing.
 
 ## 2. Zero-`SEL` Unattended FM-1 Backup & Restore
 
