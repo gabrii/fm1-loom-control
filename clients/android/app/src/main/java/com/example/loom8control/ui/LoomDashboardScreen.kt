@@ -644,18 +644,17 @@ private fun KnobArea(
     onFooterClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val titleColor = if (state.shiftActive) palette.text else palette.dim
-
     Column(modifier = modifier) {
         KnobRowSection(
             title = state.row1Title,
             crumb = state.row1Crumb,
-            titleColor = titleColor,
+            titleColor = palette.dim,
             knobs = state.row1Knobs,
             palette = palette,
+            compact = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(0.50f),
         )
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -663,9 +662,10 @@ private fun KnobArea(
         KnobRowSection(
             title = state.row2Title,
             crumb = state.row2Crumb,
-            titleColor = titleColor,
+            titleColor = palette.dim,
             knobs = state.row2Knobs,
             palette = palette,
+            compact = false,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -728,6 +728,7 @@ private fun KnobRowSection(
     titleColor: Color,
     knobs: List<KnobCellUi>,
     palette: LoomUiPalette,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -741,7 +742,7 @@ private fun KnobRowSection(
             Text(
                 text = title,
                 color = titleColor,
-                fontSize = 14.sp,
+                fontSize = if (compact) 12.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -749,13 +750,13 @@ private fun KnobRowSection(
             Text(
                 text = crumb,
                 color = palette.faint,
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
 
         Row(
             modifier = Modifier
@@ -763,7 +764,7 @@ private fun KnobRowSection(
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
-                .padding(vertical = 10.dp),
+                .padding(vertical = if (compact) 5.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             knobs.forEachIndexed { idx, knob ->
@@ -771,13 +772,14 @@ private fun KnobRowSection(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .fillMaxHeight(0.84f)
+                            .fillMaxHeight(if (compact) 0.76f else 0.84f)
                             .background(palette.line),
                     )
                 }
                 KnobCell(
                     knob = knob,
                     palette = palette,
+                    compact = compact,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -791,6 +793,7 @@ private fun KnobRowSection(
 private fun KnobCell(
     knob: KnobCellUi,
     palette: LoomUiPalette,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val nameColor = when {
@@ -804,26 +807,38 @@ private fun KnobCell(
         knob.isLiveLocked -> palette.rec
         else -> palette.text
     }
-    val valFontSize = when {
-        knob.valueText.length >= 9 -> 22.sp
-        knob.valueText.length >= 7 -> 26.sp
-        else -> 31.sp
+    val valFontSize = if (compact) {
+        when {
+            knob.valueText.length >= 10 -> 15.sp
+            knob.valueText.length >= 7 -> 18.sp
+            else -> 21.sp
+        }
+    } else {
+        when {
+            knob.valueText.length >= 9 -> 22.sp
+            knob.valueText.length >= 7 -> 26.sp
+            else -> 31.sp
+        }
     }
 
     Column(
-        modifier = modifier.padding(horizontal = 12.dp),
+        modifier = modifier.padding(horizontal = if (compact) 8.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween,
     ) {
         Text(
             text = knob.name,
             color = nameColor,
-            fontSize = 16.sp,
+            fontSize = if (compact) 13.sp else 16.sp,
             fontWeight = if (knob.isTouched) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+
+        if (compact) {
+            Spacer(modifier = Modifier.height(2.dp))
+        }
 
         Text(
             text = knob.valueText,
@@ -835,13 +850,15 @@ private fun KnobCell(
             textAlign = TextAlign.Center,
         )
 
-        KnobValueBar(
-            knob = knob,
-            palette = palette,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(18.dp),
-        )
+        if (!compact) {
+            KnobValueBar(
+                knob = knob,
+                palette = palette,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp),
+            )
+        }
     }
 }
 
@@ -974,17 +991,17 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
             TrackRowUi(7, false, "P3", "break", th.ink[6], false, 0f, "", TrackStatusKind.NONE),
             TrackRowUi(8, false, "P1", "ext synth", th.ink[7], false, 0f, "", TrackStatusKind.NONE),
         ),
-        row1Title = "FX > Sends",
+        row1Title = "FM-1 > Top",
         row1Crumb = "K1–K4",
         row2Title = "ENV > Amp env",
         row2Crumb = "K5–K8",
         shiftActive = false,
         fixedVelocity = true,
         row1Knobs = listOf(
-            KnobCellUi(1, "fx I", "24%", true, true, false, false, true, 31f / 127f, null, t2),
-            KnobCellUi(2, "fx II", "12%", true, true, false, false, true, 15f / 127f, null, t2),
-            KnobCellUi(3, "pan", "+14", true, true, false, true, true, 78f / 127f, null, t2),
-            KnobCellUi(4, "level", "0 dB", true, true, false, false, true, 100f / 127f, null, t2),
+            KnobCellUi(1, "master", "100", true, true, false, false, false, 0f, null, th.text),
+            KnobCellUi(2, "select", "1/5", true, true, false, false, false, 0f, null, th.text),
+            KnobCellUi(3, "presets", "warm bass", true, true, false, false, false, 0f, null, th.text),
+            KnobCellUi(4, "algo", "T2", true, true, false, false, false, 0f, null, th.text),
         ),
         row2Knobs = listOf(
             KnobCellUi(5, "attack", "1 ms", true, true, false, false, true, 4f / 159f, null, t2),

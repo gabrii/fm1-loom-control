@@ -91,6 +91,7 @@ class LoomControlEngine(
         var live: Boolean = false,
         var inactive: Boolean = false,
         var isList: Boolean = false,
+        var isGlobal: Boolean = false,
         var lo: Int = 0,
         var hi: Int = 127,
         var valRaw: Int = 0,
@@ -103,6 +104,13 @@ class LoomControlEngine(
     private val pats = IntArray(8)
     private val patCued = arrayOfNulls<Int>(8)
     private val patUsed = IntArray(8)
+    // Aux patterns for [COND (8), THROW (9), WEAVE (12), MOD (13)]
+    private val auxPats = IntArray(4) { i -> if (i == 3) LcpConstants.NONE7 else 0 }
+    private val auxPatCued = arrayOfNulls<Int>(4)
+    private val auxPatUsed = IntArray(4)
+    // Dynamic Pad 8 alias: when Algorithm scrolls past T8 to COND/THROW/WEAVE/MOD, Pad 8 turns lime and aliases it
+    private var pad8AuxTrack0: Int? = null
+    private var pendingDirectTrackSelect0: Int = -1
     private val params = Array(16) { ParamModel() }
 
     // --- Scenes ---
@@ -160,12 +168,12 @@ class LoomControlEngine(
 
     private enum class ConfirmKind { CREATE_SCENE, DELETE_SCENE, CREATE_PAT, DELETE_PAT }
 
-    private data class ConfirmAction(val kind: ConfirmKind, val idx: Int, val trk: Int = 0)
+    private data class ConfirmAction(val kind: ConfirmKind, val idx: Int, val trk0: Int = 0)
     private data class LongHold(
         val pad: Int,
         val isScene: Boolean,
         val idx: Int,
-        val trk: Int,
+        val trk0: Int,
         val downMs: Long,
         var armed: Boolean = false,
         val canDelete: Boolean = true,
@@ -296,6 +304,7 @@ class LoomControlEngine(
         if (trackNumber1 !in 1..8) return
         if (!sink.isFm1TransportReady()) return
         disarmConfirm(silent = true)
+        pendingDirectTrackSelect0 = trackNumber1 - 1
         when (middleView) {
             MiddleView.DRUM_SEQ -> {
                 middleView = MiddleView.METERS
@@ -339,9 +348,13 @@ class LoomControlEngine(
         disarmConfirm(silent = true)
         pendingParamDelta.fill(0)
         knobTouchedUntilMs.fill(0L)
+        pendingDirectTrackSelect0 = trackId0
+        if (middleView == MiddleView.DRUM_SEQ) {
+            middleView = MiddleView.METERS
+        }
         if (middleView == MiddleView.TRACK_SEQ) {
             releaseHeldStepPads()
-            if (trackId0 in 0..9) {
+            if (trackId0 in 0..7 || isAuxPad8Track(trackId0)) {
                 trackSeqPage = 0
                 trackFollowPlayhead = true
                 sendLcp(LcpConstants.CMD_SELECT_TRACK, trackId0)
@@ -449,7 +462,7 @@ class LoomControlEngine(
                 padsDirty = true
                 uiDirty = true
             } else if (lh.canDelete) {
-                confirmAction = ConfirmAction(ConfirmKind.DELETE_PAT, lh.idx, lh.trk)
+                confirmAction = ConfirmAction(ConfirmKind.DELETE_PAT, lh.idx, lh.trk0)
                 footer = "Tap P${lh.idx + 1} again to DELETE"
                 padsDirty = true
                 uiDirty = true
@@ -755,39 +768,83 @@ class LoomControlEngine(
             val i = padIndex(n)
             when {
                 i >= 32 -> {
-                    // Row 5: Track selector / Hold-SOLO / Hold-MUTE
+                    // Row 5: Track selector (or Lime Pad 8 aux alias) / Hold-SOLO / Hold-MUTE
                     disarmConfirm(silent = false)
                     val t = i - 31
-                    when {
-                        soloHeld -> {
-                            soloUsed = true
-                            actionSoloViaNoteMute(t, nowMs)
-                        }
+                    val aux8 = if (t == 8) pad8AuxTrack0 else null
+                    if (aux8 != null) {
+                        when {
+                            soloHeld -> {
+                                soloUsed = true
+                                footer = "Solo applies to T1–T8"
+                                uiDirty = true
+                            }
 
-                        muteHeld -> {
-                            actionToggleNoteMute(t, nowMs)
-                        }
+                            muteHeld -> actionToggleAuxMute(aux8, nowMs)
 
-                        else -> {
-                            when (middleView) {
-                                MiddleView.DRUM_SEQ -> {
-                                    middleView = MiddleView.METERS
-                                    padsDirty = true
-                                    uiDirty = true
-                                    actionSelectTrack(t)
+                            else -> {
+                                pendingParamDelta.fill(0)
+                                knobTouchedUntilMs.fill(0L)
+                                pendingDirectTrackSelect0 = aux8
+                                when (middleView) {
+                                    MiddleView.DRUM_SEQ -> {
+                                        middleView = MiddleView.METERS
+                                        sendLcp(LcpConstants.CMD_SELECT_TRACK, aux8)
+                                        padsDirty = true
+                                        uiDirty = true
+                                    }
+
+                                    MiddleView.TRACK_SEQ -> {
+                                        releaseHeldStepPads()
+                                        trackSeqPage = 0
+                                        trackFollowPlayhead = true
+                                        sendLcp(LcpConstants.CMD_SELECT_TRACK, aux8)
+                                        sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, aux8, 0)
+                                        padsDirty = true
+                                        uiDirty = true
+                                    }
+
+                                    else -> {
+                                        sendLcp(LcpConstants.CMD_SELECT_TRACK, aux8)
+                                        padsDirty = true
+                                        uiDirty = true
+                                    }
                                 }
+                            }
+                        }
+                    } else {
+                        when {
+                            soloHeld -> {
+                                soloUsed = true
+                                actionSoloViaNoteMute(t, nowMs)
+                            }
 
-                                MiddleView.TRACK_SEQ -> {
-                                    releaseHeldStepPads()
-                                    trackSeqPage = 0
-                                    trackFollowPlayhead = true
-                                    actionSelectTrack(t)
-                                    sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, t - 1, 0)
-                                    padsDirty = true
-                                    uiDirty = true
+                            muteHeld -> {
+                                actionToggleNoteMute(t, nowMs)
+                            }
+
+                            else -> {
+                                pendingDirectTrackSelect0 = t - 1
+                                when (middleView) {
+                                    MiddleView.DRUM_SEQ -> {
+                                        middleView = MiddleView.METERS
+                                        padsDirty = true
+                                        uiDirty = true
+                                        actionSelectTrack(t)
+                                    }
+
+                                    MiddleView.TRACK_SEQ -> {
+                                        releaseHeldStepPads()
+                                        trackSeqPage = 0
+                                        trackFollowPlayhead = true
+                                        actionSelectTrack(t)
+                                        sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, t - 1, 0)
+                                        padsDirty = true
+                                        uiDirty = true
+                                    }
+
+                                    else -> actionSelectTrack(t)
                                 }
-
-                                else -> actionSelectTrack(t)
                             }
                         }
                     }
@@ -907,30 +964,56 @@ class LoomControlEngine(
                 uiDirty = true
             }
 
-            // Bottom row PAN (69, under T6): jump FM-1 to Arp / Players view (B_ARP)
+            // Bottom row PAN (69, under T6): 1st -> ARP / Players (solid), 2nd -> LFO (blink)
             69 -> {
                 disarmConfirm(silent = false)
-                sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_ARP)
-                footer = "Arp"
+                if (isOnArpPage()) {
+                    if (uiTrack > 8) pendingDirectTrackSelect0 = instTrack - 1
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_LFO)
+                    footer = "LFO"
+                } else {
+                    if (uiTrack == LcpConstants.AUX_WEAVE + 1 || uiTrack == LcpConstants.AUX_MOD + 1) {
+                        pendingDirectTrackSelect0 = instTrack - 1
+                    }
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_ARP)
+                    footer = "Arp"
+                }
                 uiDirty = true
             }
 
-            // Bottom row SEND (70, under T7): jump FM-1 to Global view (B_GLO)
+            // Bottom row SEND (70, under T7): 1st -> [GLO] Mix (solid), 2nd -> [FX] Sends (blink)
             70 -> {
                 disarmConfirm(silent = false)
-                sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_GLOBAL)
-                footer = "Global"
+                if (isOnGloPage()) {
+                    if (uiTrack == LcpConstants.AUX_MOD + 1 ||
+                        uiTrack == LcpConstants.AUX_FX1 + 1 ||
+                        uiTrack == LcpConstants.AUX_FX2 + 1
+                    ) {
+                        pendingDirectTrackSelect0 = instTrack - 1
+                    }
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_FX_SENDS)
+                    footer = "FX > Sends"
+                } else {
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_GLO_MIX)
+                    footer = "GLO > Mix"
+                }
                 uiDirty = true
             }
 
-            // Bottom row DEVICE (71, under T8): jump FM-1 to Edit view (B_EDIT)
+            // Bottom row DEVICE (71, under T8): 1st -> EDIT (solid), 2nd -> ENV (blink)
             71 -> {
                 disarmConfirm(silent = false)
                 if (middleView == MiddleView.TRACK_SEQ) {
                     exitTrackSeq(MiddleView.METERS)
                 }
-                sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_EDIT)
-                footer = "Edit"
+                if (isOnEditPage()) {
+                    if (uiTrack > 8) pendingDirectTrackSelect0 = instTrack - 1
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_ENV)
+                    footer = "Env"
+                } else {
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_EDIT)
+                    footer = "Edit"
+                }
                 padsDirty = true
                 uiDirty = true
             }
@@ -1013,8 +1096,8 @@ class LoomControlEngine(
                 } else {
                     drumPage = 0
                     drumFollowPlayhead = true
-                    sendLcp(LcpConstants.CMD_PATTERN_SELECT, lh.trk - 1, lh.idx)
-                    footer = "T${lh.trk} · Pattern P${lh.idx + 1}"
+                    sendLcp(LcpConstants.CMD_PATTERN_SELECT, lh.trk0, lh.idx)
+                    footer = "${trackLabel(lh.trk0)} · Pattern P${lh.idx + 1}"
                 }
                 padsDirty = true
                 uiDirty = true
@@ -1245,11 +1328,32 @@ class LoomControlEngine(
                 val prevUi = uiTrack
                 val prevInst = instTrack
                 val prevR2 = r2Page
+                val prevUi0 = prevUi - 1
+                val prevPatTrk0 = if (prevUi0 in 0..7 || isAuxPad8Track(prevUi0)) prevUi0 else prevInst - 1
                 uiTrack = b(msg, 7) + 1
                 val ni = b(msg, 8) + 1
                 if (ni in 1..8) instTrack = ni
                 dsound = b(msg, 9) + 1
                 if (len >= 12) r2Page = b(msg, 10)
+                val newUi0 = uiTrack - 1
+                if (newUi0 != prevUi0) {
+                    val viaDirect = pendingDirectTrackSelect0 == newUi0
+                    pendingDirectTrackSelect0 = -1
+                    when {
+                        isAuxPad8Track(newUi0) -> pad8AuxTrack0 = newUi0
+                        newUi0 == 7 -> pad8AuxTrack0 = null
+                        !viaDirect && newUi0 == 0 && (
+                            prevUi0 == LcpConstants.AUX_MOD ||
+                                (prevUi0 == LcpConstants.AUX_WEAVE && (prevR2 == 19 || prevR2 == 20 || prevR2 in 28..36))
+                            ) -> pad8AuxTrack0 = null
+                    }
+                } else {
+                    if (pendingDirectTrackSelect0 == newUi0) pendingDirectTrackSelect0 = -1
+                    if (inSnap) {
+                        if (isAuxPad8Track(newUi0)) pad8AuxTrack0 = newUi0
+                        else if (newUi0 == 7) pad8AuxTrack0 = null
+                    }
+                }
                 if (uiTrack != prevUi || instTrack != prevInst || r2Page != prevR2) {
                     knobTouchedUntilMs.fill(0L)
                 }
@@ -1261,13 +1365,13 @@ class LoomControlEngine(
                     trackPlayStep = -1
                     trackFollowPlayhead = true
                     if (middleView == MiddleView.TRACK_SEQ) {
-                        if (uiTrack in 1..10) {
-                            sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, uiTrack - 1, 0)
+                        if (newUi0 in 0..7 || isAuxPad8Track(newUi0)) {
+                            sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, newUi0, 0)
                         } else {
                             exitTrackSeq(MiddleView.METERS)
                         }
                     }
-                    if (instTrack != prevInst) {
+                    if (activePatternTrack0() != prevPatTrk0) {
                         val ca = confirmAction
                         if (ca != null && (ca.kind == ConfirmKind.CREATE_PAT || ca.kind == ConfirmKind.DELETE_PAT)) {
                             confirmAction = null
@@ -1332,6 +1436,7 @@ class LoomControlEngine(
                     live = flagHas(fl, LcpConstants.PF_LIVE),
                     inactive = flagHas(fl, LcpConstants.PF_INACTIVE),
                     isList = flagHas(fl, LcpConstants.PF_LIST),
+                    isGlobal = flagHas(fl, LcpConstants.PF_GLOBAL),
                     lo = lo,
                     hi = hi,
                     valRaw = value,
@@ -1359,6 +1464,7 @@ class LoomControlEngine(
                 pr.live = flagHas(fl, LcpConstants.PF_LIVE)
                 pr.inactive = flagHas(fl, LcpConstants.PF_INACTIVE)
                 pr.isList = flagHas(fl, LcpConstants.PF_LIST)
+                pr.isGlobal = flagHas(fl, LcpConstants.PF_GLOBAL)
                 pr.valRaw = value
                 pr.liveVal = liveVal
                 pr.txt = txt
@@ -1497,11 +1603,40 @@ class LoomControlEngine(
                     drumFollowPlayhead = true
                     if (isDrumSeqVisible()) requestAllDrumSteps()
                 }
-                if (pats[instTrack - 1] != prevInstPat) {
+                if (pats[instTrack - 1] != prevInstPat && uiTrack in 1..8) {
                     trackSeqPage = 0
                     trackFollowPlayhead = true
                     if (middleView == MiddleView.TRACK_SEQ) {
                         sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, instTrack - 1, 0)
+                    }
+                }
+                padsDirty = true
+                if (!inSnap) uiDirty = true
+            }
+
+            LcpConstants.MSG_AUX_PATTERN_STATE -> {
+                if (len < 21) return
+                val seqT0 = activeSeqTrack0()
+                val prevSeqPat = patOf(seqT0)
+                for (i in 0 until 4) {
+                    auxPats[i] = b(msg, 7 + i)
+                    val c = b(msg, 11 + i)
+                    auxPatCued[i] = if (c < 8) c else null
+                }
+                for (i in 0 until 4) {
+                    var m = 0
+                    for (p in 0 until 8) {
+                        val bit = i * 8 + p
+                        val bVal = b(msg, 15 + bit / 7)
+                        if (bitTest(bVal, bit % 7)) m = m or (1 shl p)
+                    }
+                    auxPatUsed[i] = m
+                }
+                if (isAuxPad8Track(seqT0) && patOf(seqT0) != prevSeqPat) {
+                    trackSeqPage = 0
+                    trackFollowPlayhead = true
+                    if (middleView == MiddleView.TRACK_SEQ) {
+                        sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, seqT0, 0)
                     }
                 }
                 padsDirty = true
@@ -1569,7 +1704,6 @@ class LoomControlEngine(
         val tRgb = tr.rgb
         val engName = LcpConstants.ENG_NAMES[tr.eng] ?: ""
         val edited = if (flagHas(tr.pkind, LcpConstants.PK_EDITED)) " *" else ""
-        val shiftOn = shift && flagHas(caps, LcpConstants.CAP_SHIFT_PRM)
         val hd = activeHeldDrum()
 
         val isAuxUi = uiTrack > 8
@@ -1590,7 +1724,6 @@ class LoomControlEngine(
             r2Page == 39 -> "REC"
             r2Page == 40 -> "SEQ"
             hd != null || middleView == MiddleView.DRUM_SEQ || middleView == MiddleView.PATTERNS -> "SEQ"
-            shiftOn -> "ENV"
             else -> LcpConstants.sectionFor(r2Page, uiTrack)
         }
 
@@ -1600,7 +1733,6 @@ class LoomControlEngine(
             hd != null -> "Drum: ${LcpConstants.DRUM_NAMES.getOrElse(hd - 1) { "#$hd" }}"
             middleView == MiddleView.DRUM_SEQ -> "Drum Seq"
             middleView == MiddleView.PATTERNS -> "Patterns"
-            shiftOn -> if (tr.eng == LcpConstants.EG_KIT) "Kit Filter" else "Filter"
             else -> LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
         }
 
@@ -1693,38 +1825,26 @@ class LoomControlEngine(
             AuxTrackButtonUi(LcpConstants.AUX_MOD, "MOD", uiTrack == LcpConstants.AUX_MOD + 1),
         )
 
-        val r1Title: String
-        val r2Title: String
-        val r1Crumb: String
-        val r2Crumb: String
-        val auxInstPrefix = if (isAuxUi) "T$instTrack · " else ""
-        if (shiftOn) {
-            r1Title = auxInstPrefix + "LFO"
-            r2Title = auxInstPrefix + when {
-                tr.eng == LcpConstants.EG_MIDI -> "MIDI"
-                tr.eng == LcpConstants.EG_KIT -> "Kit Filter"
-                else -> "ENV > Filter"
-            }
-            r1Crumb = "SHIFT · K1–K4"
-            r2Crumb = "SHIFT · K5–K8"
-        } else {
-            r1Title = auxInstPrefix + (if (tr.eng == LcpConstants.EG_MIDI) "MIDI > CC 1–4" else "FX > Sends")
-            val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
-            r2Title = when {
-                r2Page == 39 -> "REC > Record Settings"
-                r2Page == 40 -> "SEQ > Step Edit"
-                isAuxUi -> "$hdrTrkTxt > $r2nm"
-                else -> "${LcpConstants.sectionFor(r2Page, uiTrack)} > $r2nm"
-            }
-            r1Crumb = "K1–K4"
-            r2Crumb = "K5–K8"
+        val r1Title = "FM-1 > Top"
+        val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
+        val r2Title = when {
+            r2Page == 39 -> "REC > Record Settings"
+            r2Page == 40 -> "SEQ > Step Edit"
+            isAuxUi -> "$hdrTrkTxt > $r2nm"
+            else -> "${LcpConstants.sectionFor(r2Page, uiTrack)} > $r2nm"
         }
+        val r1Crumb = "K1–K4"
+        val r2Crumb = "K5–K8"
 
         val linked = link == LinkStatus.LINKED
         fun buildKnob(k: Int): KnobCellUi {
-            val pid = if (shiftOn) k + 7 else k - 1
+            val pid = k - 1
             val pr = params[pid]
-            val accent = if (k >= 5 && !shiftOn && (isAuxUi || LcpConstants.isProjectWidePage(r2Page))) th.aux else tRgb
+            val accent = if (k >= 5 && (pr.isGlobal || isAuxUi || LcpConstants.isProjectWidePage(r2Page))) {
+                th.aux
+            } else {
+                tRgb
+            }
             if (!linked) {
                 val fallbackName = if (pr.avail) pr.name else if (k <= 4) LcpConstants.DEFAULT_R1_NAMES[k - 1] else LcpConstants.DEFAULT_R2_NAMES[k - 5]
                 return KnobCellUi(
@@ -1757,7 +1877,7 @@ class LoomControlEngine(
                 )
             }
             val span = pr.hi - pr.lo
-            val showBar = span > 0
+            val showBar = k >= 5 && span > 0
             val norm = if (showBar) ((pr.valRaw - pr.lo).toFloat() / span.toFloat()).coerceIn(0f, 1f) else 0f
             val liveNorm = if (pr.live && pr.liveVal < LcpConstants.NONE14 && showBar) {
                 ((pr.liveVal - pr.lo).toFloat() / span.toFloat()).coerceIn(0f, 1f)
@@ -1789,15 +1909,16 @@ class LoomControlEngine(
             confirmAction != null && footer.isNotEmpty() -> footer
             middleView == MiddleView.TRACK_SEQ -> {
                 val seqT0 = activeSeqTrack0()
+                val curP = patOf(seqT0)
                 if (!hasActiveSeqPattern() || trackPatLen <= 0) {
-                    "SEQ  ·  $hdrTrkTxt  ·  No pattern in scene"
+                    "SEQ  ·  ${trackLabel(seqT0)}  ·  No pattern in scene"
                 } else {
                     val s0 = trackSeqPage * 16 + 1
                     val s1 = min(trackPatLen, s0 + 15)
                     val mp = trackMaxPage() + 1
                     val pgHint = if (mp > 1) "  ·  ◀ ▶ page" else ""
-                    val tag = if (seqT0 < 8) "T${seqT0 + 1} P${pats[seqT0] + 1}" else hdrTrkTxt
-                    "SEQ  ·  $tag  ·  Steps $s0–$s1 (Pg ${trackSeqPage + 1}/$mp)$pgHint"
+                    val pTag = if (curP in 0..7) " P${curP + 1}" else ""
+                    "SEQ  ·  ${trackLabel(seqT0)}$pTag  ·  Steps $s0–$s1 (Pg ${trackSeqPage + 1}/$mp)$pgHint"
                 }
             }
 
@@ -1813,8 +1934,9 @@ class LoomControlEngine(
 
             footer.isNotEmpty() -> footer
             middleView == MiddleView.PATTERNS -> {
-                val pTag = pats[instTrack - 1].let { if (it in 0..7) "P${it + 1}" else "—" }
-                "PATTERNS  ·  T$instTrack $pTag  ·  Hold+tap empty clone  ·  Hold 3s delete"
+                val patT0 = activePatternTrack0()
+                val pTag = patOf(patT0).let { if (it in 0..7) "P${it + 1}" else "—" }
+                "PATTERNS  ·  ${trackLabel(patT0)} $pTag  ·  Hold+tap empty clone  ·  Hold 3s delete"
             }
 
             link == LinkStatus.LINKED -> {
@@ -1858,7 +1980,7 @@ class LoomControlEngine(
             row1Crumb = r1Crumb,
             row2Title = r2Title,
             row2Crumb = r2Crumb,
-            shiftActive = shiftOn,
+            shiftActive = false,
             fixedVelocity = fixedVelocity,
             row1Knobs = row1Knobs,
             row2Knobs = row2Knobs,
@@ -1912,6 +2034,20 @@ class LoomControlEngine(
 
     private fun drawTrackSelectorPad(t: Int) {
         val pLow = indexToPad(32 + t - 1)
+        val aux8 = if (t == 8) pad8AuxTrack0 else null
+        if (aux8 != null) {
+            val col = auxApcColor()
+            val isSel = uiTrack == aux8 + 1
+            val muted = isAuxMuted(aux8)
+            if (muted && (muteHeld || soloHeld)) {
+                setPadLed(pLow, LcpConstants.PAD_RED, if (isSel) 5 else 2)
+                return
+            }
+            val mode = if (isSel) (if (muted) 2 else 6) else (if (muted) 0 else 2)
+            setPadLed(pLow, col, mode)
+            return
+        }
+
         val col = tracks[t - 1].apc
         val isSel = uiTrack == t
         val muted = isEffectivelyMuted(t)
@@ -1943,24 +2079,24 @@ class LoomControlEngine(
         for (c in 0 until 8) {
             setPadLed(indexToPad(16 + c), 0, 0)
         }
-        val t = instTrack
-        val col = tracks[t - 1].apc
-        val curP = pats[t - 1]
-        val cuedP = patCued[t - 1]
+        val t0 = activePatternTrack0()
+        val col = if (t0 in 0..7) tracks[t0].apc else auxApcColor()
+        val curP = patOf(t0)
+        val cuedP = patCuedOf(t0)
         val ca = confirmAction
         for (p in 0 until 8) {
             val pad = indexToPad(24 + p)
             when {
                 link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> setPadLed(pad, 0, 0)
-                ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk == t && ca.idx == p ->
+                ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk0 == t0 && ca.idx == p ->
                     setPadLed(pad, LcpConstants.PAD_RED, 6)
 
-                ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk == t && ca.idx == p ->
+                ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk0 == t0 && ca.idx == p ->
                     setPadLed(pad, LcpConstants.PAD_GREEN, 6)
 
                 cuedP != null && cuedP == p && p != curP -> setPadLed(pad, col, 9)
                 p == curP -> setPadLed(pad, col, 6)
-                isPatUsed(t, p) -> setPadLed(pad, col, 1)
+                isPatUsed0(t0, p) -> setPadLed(pad, col, 1)
                 else -> setPadLed(pad, LcpConstants.PAD_WHITE, 0)
             }
         }
@@ -2058,17 +2194,66 @@ class LoomControlEngine(
         }
     }
 
-    private fun activeSeqTrack0(): Int = if (uiTrack in 1..10) uiTrack - 1 else instTrack - 1
+    private fun auxIndexFor(trk0: Int): Int = when (trk0) {
+        LcpConstants.AUX_BRAIN -> 0
+        LcpConstants.AUX_PUNCH -> 1
+        LcpConstants.AUX_WEAVE -> 2
+        LcpConstants.AUX_MOD -> 3
+        else -> -1
+    }
 
-    private fun hasActiveSeqPattern(): Boolean =
-        if (uiTrack in 1..8) pats[uiTrack - 1] in 0..7 else uiTrack in 9..10
+    private fun isAuxPad8Track(trk0: Int): Boolean = auxIndexFor(trk0) >= 0
+
+    private fun auxApcColor(): Int {
+        val aux = LcpConstants.themeAt(activeThemeIx()).aux
+        return LcpConstants.nearestApcColor(aux.r.toDouble(), aux.g.toDouble(), aux.b.toDouble())
+    }
+
+    private fun trackLabel(trk0: Int): String =
+        if (trk0 in 0..7) "T${trk0 + 1}" else (LcpConstants.AUX_NAMES[trk0] ?: "AUX")
+
+    private fun activeSeqTrack0(): Int {
+        val ui0 = uiTrack - 1
+        return if (ui0 in 0..7 || isAuxPad8Track(ui0)) ui0 else instTrack - 1
+    }
+
+    private fun activePatternTrack0(): Int = activeSeqTrack0()
+
+    private fun patOf(trk0: Int): Int {
+        val ai = auxIndexFor(trk0)
+        return when {
+            ai >= 0 -> auxPats[ai]
+            trk0 in 0..7 -> pats[trk0]
+            else -> LcpConstants.NONE7
+        }
+    }
+
+    private fun patCuedOf(trk0: Int): Int? {
+        val ai = auxIndexFor(trk0)
+        return when {
+            ai >= 0 -> auxPatCued[ai]
+            trk0 in 0..7 -> patCued[trk0]
+            else -> null
+        }
+    }
+
+    private fun isPatUsed0(trk0: Int, p: Int): Boolean {
+        val ai = auxIndexFor(trk0)
+        return when {
+            ai >= 0 -> bitTest(auxPatUsed[ai], p)
+            trk0 in 0..7 -> bitTest(patUsed[trk0], p)
+            else -> false
+        }
+    }
+
+    private fun hasActiveSeqPattern(): Boolean = patOf(activeSeqTrack0()) in 0..7
 
     private fun drawTrackSeqRows() {
         val base = trackSeqPage * 16
         val patLen = trackPatLen
         val seqT0 = activeSeqTrack0()
         val noPat = !hasActiveSeqPattern() || patLen <= 0
-        val col = if (seqT0 < 8) tracks[seqT0].apc else LcpConstants.PAD_WHITE
+        val col = if (seqT0 < 8) tracks[seqT0].apc else auxApcColor()
         val playing = play == 1 && trackPlayStep >= 0
         for (stepOfs in 0 until 16) {
             val p = indexToPad(16 + stepOfs)
@@ -2171,6 +2356,18 @@ class LoomControlEngine(
         }
     }
 
+    private fun isOnArpPage(): Boolean = link == LinkStatus.LINKED && r2Page in 24..27
+    private fun isOnLfoPage(): Boolean = link == LinkStatus.LINKED && (r2Page == 22 || r2Page == 23)
+    private fun isOnGloPage(): Boolean = link == LinkStatus.LINKED && (r2Page == 19 || r2Page == 20 || r2Page in 28..36)
+    private fun isOnFxPage(): Boolean = link == LinkStatus.LINKED && (
+        r2Page == 16 || r2Page == 17 || r2Page == 18 || r2Page == 41 ||
+            (r2Page == 21 && uiTrack != LcpConstants.AUX_PUNCH + 1)
+        )
+    private fun isOnEditPage(): Boolean = link == LinkStatus.LINKED && (
+        r2Page in 4..9 || (r2Page == 21 && uiTrack == LcpConstants.AUX_PUNCH + 1)
+        )
+    private fun isOnEnvPage(): Boolean = link == LinkStatus.LINKED && r2Page in 10..15
+
     private fun drawHardwareButtons() {
         setBtnLed(82, if (padMode == PadMode.SCENES) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
         setBtnLed(83, if (padMode == PadMode.DRUMS || soloHeld) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
@@ -2179,12 +2376,30 @@ class LoomControlEngine(
         setBtnLed(64, LcpConstants.BTN_OFF)
         setBtnLed(65, LcpConstants.BTN_OFF)
         setBtnLed(68, if (fixedVelocity) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
-        val onArpPage = link == LinkStatus.LINKED && r2Page in 24..27
-        val onGlobalPage = link == LinkStatus.LINKED && (r2Page == 19 || r2Page == 20 || r2Page in 28..36)
-        val onEditPage = link == LinkStatus.LINKED && r2Page in 4..9
-        setBtnLed(69, if (onArpPage) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
-        setBtnLed(70, if (onGlobalPage) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
-        setBtnLed(71, if (onEditPage) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
+        setBtnLed(
+            69,
+            when {
+                isOnArpPage() -> LcpConstants.BTN_WHITE
+                isOnLfoPage() -> LcpConstants.BTN_BLINK
+                else -> LcpConstants.BTN_OFF
+            },
+        )
+        setBtnLed(
+            70,
+            when {
+                isOnGloPage() -> LcpConstants.BTN_WHITE
+                isOnFxPage() -> LcpConstants.BTN_BLINK
+                else -> LcpConstants.BTN_OFF
+            },
+        )
+        setBtnLed(
+            71,
+            when {
+                isOnEditPage() -> LcpConstants.BTN_WHITE
+                isOnEnvPage() -> LcpConstants.BTN_BLINK
+                else -> LcpConstants.BTN_OFF
+            },
+        )
 
         when (arrowMode()) {
             ArrowMode.STEP_MOVE -> {
@@ -2220,7 +2435,7 @@ class LoomControlEngine(
             1 -> if (playBeatOn) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF
             else -> LcpConstants.BTN_OFF
         }
-        val stopAllLed = if (play == 0 && middleView == MiddleView.TRACK_SEQ) LcpConstants.BTN_WHITE else playLed
+        val stopAllLed = if (middleView == MiddleView.TRACK_SEQ) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF
         setBtnLed(81, stopAllLed)
         setBtnLed(91, playLed)
 
@@ -2286,7 +2501,6 @@ class LoomControlEngine(
         var reqCaps = LcpConstants.CAP_STATE or
             LcpConstants.CAP_METERS or
             LcpConstants.CAP_DRUM_HITS or
-            LcpConstants.CAP_SHIFT_PRM or
             LcpConstants.CAP_PATSONG
         if (autoSnap) reqCaps = reqCaps or LcpConstants.CAP_AUTO_SNAP
         lastHelloMs = nowMs
@@ -2426,6 +2640,7 @@ class LoomControlEngine(
         prevHelloReqId = 0
         pendingMuteReqId = 0
         muteHoldoffUntilMs = 0L
+        pendingDirectTrackSelect0 = -1
         pendingParamDelta.fill(0)
         knobTouchedUntilMs.fill(0L)
         apcTxLen = 0
@@ -2515,6 +2730,28 @@ class LoomControlEngine(
         if (uiTrack > 8) return
         val op = if (dir > 0) LcpConstants.UI_NAV_ENGINE_NEXT else LcpConstants.UI_NAV_ENGINE_PREV
         sendLcp(LcpConstants.CMD_UI_NAV, op)
+    }
+
+    private fun actionToggleAuxMute(aux0: Int, nowMs: Long) {
+        val bitIdx = when (aux0) {
+            LcpConstants.AUX_BRAIN -> 8
+            LcpConstants.AUX_PUNCH -> 9
+            LcpConstants.AUX_MOD -> 10
+            else -> {
+                footer = "${trackLabel(aux0)} has no mute"
+                uiDirty = true
+                return
+            }
+        }
+        val bit = 1 shl bitIdx
+        val newMuted = !bitTest(noteMute, bitIdx)
+        noteMute = if (newMuted) (noteMute or bit) else (noteMute and bit.inv())
+        val req = sendLcp(LcpConstants.CMD_MUTE_SET, 0, aux0, 0, if (newMuted) 1 else 0)
+        pendingMuteReqId = req
+        muteHoldoffUntilMs = nowMs + 400L
+        footer = if (newMuted) "Mute ${trackLabel(aux0)}" else "Unmute ${trackLabel(aux0)}"
+        padsDirty = true
+        uiDirty = true
     }
 
     private fun actionToggleNoteMute(t: Int, nowMs: Long) {
@@ -2609,7 +2846,7 @@ class LoomControlEngine(
                 footer = "Record Settings (K5–K8)"
             }
         }
-        val pid = if (shift && flagHas(caps, LcpConstants.CAP_SHIFT_PRM)) k + 7 else k - 1
+        val pid = k - 1
         val pr = params[pid]
         if (link == LinkStatus.LINKED && !pr.avail && recHoldBtn == 0) return
 
@@ -2678,10 +2915,11 @@ class LoomControlEngine(
         disarmConfirm(silent = true)
         releaseDrumPads()
         sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEQ)
-        if (uiTrack in 1..10) {
+        val seqT0 = activeSeqTrack0()
+        if (seqT0 in 0..7 || isAuxPad8Track(seqT0)) {
             middleView = MiddleView.TRACK_SEQ
             trackFollowPlayhead = true
-            sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, activeSeqTrack0(), trackSeqPage)
+            sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, seqT0, trackSeqPage)
         }
         footer = ""
     }
@@ -2795,44 +3033,45 @@ class LoomControlEngine(
             confirmAction = ConfirmAction(ConfirmKind.CREATE_SCENE, sc)
             footer = "Tap S${sc + 1} again to CREATE"
         } else {
-            longHold = LongHold(pad = padNote, isScene = true, idx = sc, trk = 0, downMs = nowMs)
+            longHold = LongHold(pad = padNote, isScene = true, idx = sc, trk0 = 0, downMs = nowMs)
         }
         padsDirty = true
         uiDirty = true
     }
 
     private fun handlePatternPadDown(padNote: Int, p: Int, nowMs: Long) {
-        val t = instTrack
+        val t0 = activePatternTrack0()
+        val lbl = trackLabel(t0)
         val lh = longHold
-        if (lh != null && !lh.isScene && lh.trk == t && lh.canDelete && lh.idx != p && !isPatUsed(t, p)) {
+        if (lh != null && !lh.isScene && lh.trk0 == t0 && lh.canDelete && lh.idx != p && !isPatUsed0(t0, p)) {
             // Hold existing filled pattern + tap empty slot -> clone pattern (src -> dst)
             longHold = null
             confirmAction = null
             drumPage = 0
             drumFollowPlayhead = true
-            sendLcp(LcpConstants.CMD_PATTERN_CLONE, t - 1, lh.idx, p, 1)
-            footer = "Cloned T$t P${lh.idx + 1} → P${p + 1}"
+            sendLcp(LcpConstants.CMD_PATTERN_CLONE, t0, lh.idx, p, 1)
+            footer = "Cloned $lbl P${lh.idx + 1} → P${p + 1}"
             padsDirty = true
             uiDirty = true
             return
         }
         val ca = confirmAction
-        if (ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk == t && ca.idx == p) {
+        if (ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk0 == t0 && ca.idx == p) {
             confirmAction = null
             longHold = null
             drumPage = 0
             drumFollowPlayhead = true
-            sendLcp(LcpConstants.CMD_PATTERN_SELECT, t - 1, p)
-            footer = "Created T$t P${p + 1}"
+            sendLcp(LcpConstants.CMD_PATTERN_SELECT, t0, p)
+            footer = "Created $lbl P${p + 1}"
             padsDirty = true
             uiDirty = true
             return
         }
-        if (ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk == t && ca.idx == p) {
+        if (ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk0 == t0 && ca.idx == p) {
             confirmAction = null
             longHold = null
-            sendLcp(LcpConstants.CMD_PATTERN_CLEAR, t - 1, p)
-            footer = "Deleted T$t P${p + 1}"
+            sendLcp(LcpConstants.CMD_PATTERN_CLEAR, t0, p)
+            footer = "Deleted $lbl P${p + 1}"
             padsDirty = true
             uiDirty = true
             return
@@ -2840,17 +3079,17 @@ class LoomControlEngine(
         confirmAction = null
         longHold = null
 
-        val filled = isPatUsed(t, p)
-        val isCur = p == pats[t - 1]
+        val filled = isPatUsed0(t0, p)
+        val isCur = p == patOf(t0)
         if (!filled && !isCur) {
-            confirmAction = ConfirmAction(ConfirmKind.CREATE_PAT, p, t)
+            confirmAction = ConfirmAction(ConfirmKind.CREATE_PAT, p, t0)
             footer = "Tap P${p + 1} again to CREATE"
         } else {
             longHold = LongHold(
                 pad = padNote,
                 isScene = false,
                 idx = p,
-                trk = t,
+                trk0 = t0,
                 downMs = nowMs,
                 canDelete = filled,
             )
@@ -2893,7 +3132,12 @@ class LoomControlEngine(
 
     private fun drumMaxPage(): Int = (max(1, drumPatLen) - 1) / 16
 
-    private fun isPatUsed(t: Int, p: Int): Boolean = bitTest(patUsed[t - 1], p)
+    private fun isAuxMuted(trk0: Int): Boolean = when (trk0) {
+        LcpConstants.AUX_BRAIN -> bitTest(noteMute, 8)
+        LcpConstants.AUX_PUNCH -> bitTest(noteMute, 9)
+        LcpConstants.AUX_MOD -> bitTest(noteMute, 10)
+        else -> false
+    }
 
     private fun isNoteMuted(t: Int): Boolean = bitTest(noteMute, t - 1)
     private fun isSoloed(t: Int): Boolean = bitTest(soloMask, t - 1)
@@ -2953,6 +3197,13 @@ class LoomControlEngine(
             knobAccum[idx] = 0
             knobKey[idx] = ""
         }
+        for (i in 0 until 4) {
+            auxPats[i] = if (i == 3) LcpConstants.NONE7 else 0
+            auxPatCued[i] = null
+            auxPatUsed[i] = 0
+        }
+        pad8AuxTrack0 = null
+        pendingDirectTrackSelect0 = -1
         knobTouchedUntilMs.fill(0L)
         for (p in 0 until 16) params[p] = ParamModel()
         for (d in 0 until 11) drumMasks[d] = 0

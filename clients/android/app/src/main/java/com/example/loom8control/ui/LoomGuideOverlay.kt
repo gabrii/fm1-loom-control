@@ -82,10 +82,10 @@ private enum class OverviewZone(
     val subtitle: String,
     val jumpTo: GuideTab?,
 ) {
-    PADS("8×5 RGB Pads", "Scenes, Patterns, Track & Drum Sequencers, live meters & Track Select", GuideTab.SEQUENCER),
+    PADS("8×5 RGB Pads", "Scenes, Patterns, Track & Drum Sequencers, live meters & Track Select (lime Pad 8 = Aux)", GuideTab.SEQUENCER),
     SOFT_KEYS("Soft Keys Strip", "Clip Stop, Solo, Mute, Rec Arm (hold settings), Select & Stop All (Seq)", GuideTab.SOLO_MUTE),
-    BOTTOM("Arrows & Knob Ctrl", "▲ ▼ presets · ◀ ▶ paginate · Vol vel · Pan Arp · Send Global · Dev Edit", GuideTab.KNOBS),
-    KNOBS("8 Encoders (K1–K8)", "2×4 knobs: FX Sends & Live FM-1 Page · hold Shift for LFO & Filter", GuideTab.KNOBS),
+    BOTTOM("Arrows & Shortcuts", "▲▼ presets · ◀▶ page · Vol vel · Pan Arp/LFO · Send Mix/FX · Dev Edit/Env", GuideTab.KNOBS),
+    KNOBS("8 Encoders (K1–K8)", "K1–K4: Master, Select, Presets, Algorithm · K5–K8: Always mirror FM-1", GuideTab.KNOBS),
     RIGHT_CTRL("Sustain, Shift & Transport", "Sustain, Oct −/+, Play/Pause, Rec (hold settings) & Shift (tap views)", GuideTab.TRANSPORT),
 }
 
@@ -1476,7 +1476,7 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "seq_open",
             title = "Open Sequencer & Toggle Steps",
-            detail = "Tap Stop All to jump FM-1 to Steps and light the 16-step grid on Rows 3–4 (works on T1–T8, COND & THROW). Play keys to remember notes, then tap pads to add or remove steps.",
+            detail = "Tap Stop All (stays lit solid in Seq) to open the 16-step grid on Rows 3–4 (works on T1–T8, COND, THROW, WEAVE & MOD). Play keys to remember notes, then tap pads to toggle steps.",
             durationMs = 5_000L,
         ),
         GuideActionInfo(
@@ -1550,27 +1550,27 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
     GuideTab.KNOBS -> listOf(
         GuideActionInfo(
             id = "kn_direct",
-            title = "Direct Knobs (K1–K8)",
-            detail = "K1–K4 adjust FX Sends (FX I, FX II, Pan, Level). K5–K8 mirror your current FM-1 page — tweaked knobs glow white on screen.",
+            title = "Top 4 Encoders & Live FM-1 Knobs",
+            detail = "K1–K4 are always Master, Select, Presets & Algorithm. K5–K8 always mirror the 4 bottom knobs on your current FM-1 screen (including Home, Mix & Sends).",
             durationMs = 4_400L,
         ),
         GuideActionInfo(
-            id = "kn_shift",
-            title = "Tap Shift → Views · Hold → LFO/Filter",
-            detail = "Quick-tap Shift below Sustain to cycle FM-1 pages (like Select). Hold Shift to switch K1–K4 to LFO and K5–K8 to Filter.",
-            durationMs = 4_800L,
+            id = "kn_aux_pad8",
+            title = "Lime Pad 8 (COND/THROW/WEAVE/MOD)",
+            detail = "Scroll K4 (Algorithm) past T8 to turn Pad 8 lime green for COND, THROW, WEAVE or MOD — works with Patterns & Sequencer. Clicking T1–T7 keeps Pad 8 lime; scroll Algorithm back to T8 (or past MOD to T1) to restore T8.",
+            durationMs = 5_200L,
         ),
         GuideActionInfo(
             id = "kn_arrows",
-            title = "Presets (▲/▼), Drum Key Swap & Engine (Shift+▲/▼)",
-            detail = "Tap ▲/▼ to step presets or kits; hold a drum pad + ▲/▼ in Drums mode to swap just that drum sound across kit presets; hold Shift + ▲/▼ to step engines. ◀/▶ slide a held Sequencer step or paginate multi-page Scenes & Sequencers.",
+            title = "Tap Shift, Presets (▲/▼) & Engine",
+            detail = "Tap Shift to rotate FM-1 sub-pages; ▲/▼ step presets (Hold Drum+▲/▼ swaps one kit drum; Shift+▲/▼ steps engine); ◀/▶ paginate or move a held Sequencer step.",
             durationMs = 4_600L,
         ),
         GuideActionInfo(
             id = "kn_shortcuts",
-            title = "Arp (Pan), Global (Send), Edit (Dev) & Aux",
-            detail = "Bottom row under T6–T8: Pan → Arp/Players, Send → Global, Device → Edit. Use the COND/THROW/WEAVE/MOD row under T8 in the app to jump to aux tracks (keys play Conductor natively on COND).",
-            durationMs = 4_400L,
+            title = "Dual-Tap Shortcuts (Solid / Blink)",
+            detail = "Under T6–T8: Pan → Arp (solid) / LFO (blink) · Send → [GLO] Mix (solid) / [FX] Sends (blink) · Device → Edit (solid) / Env (blink). Stop All lights solid in Sequencer.",
+            durationMs = 5_200L,
         ),
     )
 
@@ -1649,7 +1649,7 @@ private fun buildFrame(
     val rightGlow = MutableList<Color?>(6) { null }
 
     val knobValues = MutableList(8) { i -> 0.25f + (i % 4) * 0.18f }
-    var knobLabels = listOf("K1 FX1", "K2 FX2", "K3 PAN", "K4 LVL", "K5 A", "K6 D", "K7 S", "K8 R")
+    var knobLabels = listOf("K1 MST", "K2 SEL", "K3 PRS", "K4 ALG", "K5 K1", "K6 K2", "K7 K3", "K8 K4")
     var knobHighlightMask = 0
     var shiftKnobsActive = false
     var primaryFinger: ((ApcLayoutMetrics) -> FingerPose)? = null
@@ -2582,53 +2582,74 @@ private fun buildFrame(
                 fillTracksAnd4RowMeters(selectedTrackCol = 1)
                 val sweep = (sin(timeMs / 460.0) * 0.35 + 0.5).toFloat()
                 val onK6 = timeMs >= 2_200L
-                knobValues[0] = if (!onK6) sweep else 0.72f
+                knobValues[0] = if (!onK6) sweep else 0.78f
                 knobValues[5] = if (onK6) 1f - sweep else 0.38f
                 knobHighlightMask = if (!onK6) (1 shl 0) else (1 shl 5)
                 primaryFinger = { m ->
                     val k1 = m.touchPointOf(ApcTarget.Knob(0))
                     val k6 = m.touchPointOf(ApcTarget.Knob(5))
                     when {
-                        timeMs < 1_800L -> FingerPose(k1.x, k1.y, FingerPhase.PRESS, badge = "FX I", alpha = fingerAlpha)
+                        timeMs < 1_800L -> FingerPose(k1.x, k1.y, FingerPhase.PRESS, badge = "MASTER", alpha = fingerAlpha)
                         timeMs < 2_500L -> {
                             val k = easeInOut((timeMs - 1_800L) / 700f)
                             FingerPose(lerp(k1.x, k6.x, k), lerp(k1.y, k6.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        else -> FingerPose(k6.x, k6.y, FingerPhase.PRESS, badge = "DECAY", alpha = fingerAlpha)
+                        else -> FingerPose(k6.x, k6.y, FingerPhase.PRESS, badge = "FM-1 K2", alpha = fingerAlpha)
                     }
                 }
-                caption = "2×4 knobs on right: K1–K4 = FX Sends · K5–K8 = Live FM-1 Page (glows white while tweaked)"
+                caption = "K1–K4: Master, Select, Presets & Algorithm · K5–K8: always mirror FM-1's current screen"
             }
 
-            "kn_shift" -> {
-                fillTracksAnd4RowMeters(selectedTrackCol = 1)
-                val inHoldPhase = timeMs >= 2_200L
-                val tapShift = timeMs in 800L until 1_350L
-                if (inHoldPhase) {
-                    shiftKnobsActive = true
-                    rightBg[5] = brightWhite; rightFg[5] = palette.bg; rightGlow[5] = brightWhite
-                    holdAnchor = HoldAnchor(ApcTarget.RightCtrl(5), "HOLD SHIFT")
-                    knobLabels = listOf("K1 L.TY", "K2 L.SP", "K3 L.AM", "K4 L.DS", "K5 CUT", "K6 RES", "K7 F.EN", "K8 K.TR")
-                    val sweep = (sin(timeMs / 430.0) * 0.38 + 0.52).toFloat()
-                    knobValues[4] = sweep
-                    knobHighlightMask = 1 shl 4
-                } else if (tapShift) {
-                    rightBg[5] = brightWhite; rightFg[5] = palette.bg; rightGlow[5] = brightWhite
+            "kn_aux_pad8" -> {
+                val lime = theme.aux.toComposeColor()
+                val phaseAlgo = timeMs < 2_000L
+                val phaseTapT1 = timeMs in 2_000L until 3_600L
+                val phaseTapPad8 = timeMs >= 3_600L
+                val selCol = when {
+                    timeMs < 950L -> 7
+                    phaseTapT1 && timeMs >= 2_600L -> 0
+                    else -> 7
+                }
+                val isLime = timeMs >= 950L
+                fillTracksAnd4RowMeters(selectedTrackCol = selCol)
+                if (isLime) {
+                    val pad8Selected = selCol == 7
+                    pads[4][7] = PadVisual(
+                        color = if (pad8Selected) lime else lime.copy(alpha = 0.58f),
+                        label = "CND",
+                        borderColor = if (pad8Selected) brightWhite else null,
+                        textColor = palette.bg,
+                    )
+                }
+                if (phaseAlgo) {
+                    knobHighlightMask = 1 shl 3
+                    knobValues[3] = (timeMs / 2_000f).coerceIn(0f, 1f)
                 }
                 primaryFinger = { m ->
-                    val pShift = m.touchPointOf(ApcTarget.RightCtrl(5))
-                    val kCut = m.touchPointOf(ApcTarget.Knob(4))
+                    val k4 = m.touchPointOf(ApcTarget.Knob(3))
+                    val pT1 = m.touchPointOf(ApcTarget.Pad(4, 0))
+                    val pT8 = m.touchPointOf(ApcTarget.Pad(4, 7))
                     when {
-                        timeMs < 800L -> FingerPose(pShift.x, pShift.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                        tapShift -> FingerPose(pShift.x, pShift.y, FingerPhase.PRESS, tapPulse = (timeMs - 800L) / 550f, badge = "NEXT VIEW", alpha = fingerAlpha)
-                        timeMs < 2_200L -> {
-                            val k = easeInOut((timeMs - 1_350L) / 850f)
-                            FingerPose(lerp(pShift.x, kCut.x, k), lerp(pShift.y, kCut.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 1_750L -> FingerPose(k4.x, k4.y, FingerPhase.PRESS, badge = "ALGO ▶", alpha = fingerAlpha)
+                        timeMs < 2_550L -> {
+                            val k = easeInOut((timeMs - 1_750L) / 800f)
+                            FingerPose(lerp(k4.x, pT1.x, k), lerp(k4.y, pT1.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        else -> FingerPose(kCut.x, kCut.y, FingerPhase.PRESS, badge = "CUTOFF", alpha = fingerAlpha)
+                        timeMs < 3_150L -> FingerPose(pT1.x, pT1.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_550L) / 600f, badge = "T1", alpha = fingerAlpha)
+                        timeMs < 3_950L -> {
+                            val k = easeInOut((timeMs - 3_150L) / 800f)
+                            FingerPose(lerp(pT1.x, pT8.x, k), lerp(pT1.y, pT8.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                        }
+                        timeMs < 4_600L -> FingerPose(pT8.x, pT8.y, FingerPhase.PRESS, tapPulse = (timeMs - 3_950L) / 650f, badge = "COND", alpha = fingerAlpha)
+                        else -> FingerPose(pT8.x, pT8.y, FingerPhase.HOVER, alpha = fingerAlpha)
                     }
                 }
-                caption = if (inHoldPhase) "Hold Shift → K1–K4 become LFO · K5–K8 become Filter" else "Quick-tap Shift (under Sustain) to rotate FM-1 sub-pages"
+                caption = when {
+                    phaseTapPad8 -> "Tap lime Pad 8 to jump back to COND/THROW/WEAVE/MOD — scroll Algorithm to T8/T1 to restore"
+                    phaseTapT1 -> "Clicking T1–T7 keeps Pad 8 lime green so your special track stays 1 tap away"
+                    isLime -> "Scrolling K4 Algorithm past T8 turns Pad 8 lime for COND/THROW/WEAVE/MOD"
+                    else -> "Turn K4 (Algorithm) past T8 to alias Pad 8 to COND, THROW, WEAVE or MOD"
+                }
             }
 
             "kn_arrows" -> {
@@ -2667,17 +2688,23 @@ private fun buildFrame(
                     }
                 }
                 caption = when {
-                    timeMs >= 2_550L -> "◀ / ▶ paginate Scenes, Track Sequencer & Drum Sequencer when available"
+                    timeMs >= 2_550L -> "◀ / ▶ paginate Scenes, Track Seq & Drum Seq · Tap Shift to cycle FM-1 pages"
                     upTap -> "▲ / ▼ step presets · Shift+▲/▼ step engine · Hold Drum+▲/▼ swaps one kit drum"
-                    else -> "▲/▼ presets · Shift+▲/▼ engine · Hold Drum+▲/▼ kit swap · blinking ◀/▶ paginate"
+                    else -> "▲/▼ presets · Shift+▲/▼ engine · Tap Shift pages · blinking ◀/▶ paginate"
                 }
             }
 
-            else -> { // kn_shortcuts (Pan -> Arp, Send -> Global, Device -> Edit)
+            else -> { // kn_shortcuts (Pan -> Arp/LFO, Send -> Mix/Sends, Device -> Edit/Env)
                 fillTracksAnd4RowMeters(selectedTrackCol = 1)
-                val panLit = timeMs in 800L until 1_900L
-                val sendLit = timeMs in 1_900L until 3_100L
-                val devLit = timeMs >= 3_100L
+                val pan1 = timeMs in 600L until 1_400L
+                val pan2 = timeMs in 1_400L until 2_200L
+                val send1 = timeMs in 2_200L until 3_000L
+                val send2 = timeMs in 3_000L until 3_800L
+                val dev1 = timeMs in 3_800L until 4_500L
+                val dev2 = timeMs >= 4_500L
+                val panLit = pan1 || (pan2 && arrowBlinkOn)
+                val sendLit = send1 || (send2 && arrowBlinkOn)
+                val devLit = dev1 || (dev2 && arrowBlinkOn)
                 bottomBg[5] = if (panLit) brightWhite else redBtnLit
                 bottomFg[5] = if (panLit) palette.bg else brightWhite
                 if (panLit) bottomGlow[5] = brightWhite
@@ -2692,30 +2719,39 @@ private fun buildFrame(
                     val pSend = m.touchPointOf(ApcTarget.Bottom(6))
                     val pDev = m.touchPointOf(ApcTarget.Bottom(7))
                     when {
-                        timeMs < 800L -> {
-                            val k = easeInOut(timeMs / 800f)
+                        timeMs < 600L -> {
+                            val k = easeInOut(timeMs / 600f)
                             val p0 = m.touchPointOf(ApcTarget.Pad(4, 5))
                             FingerPose(lerp(p0.x, pPan.x, k), lerp(p0.y, pPan.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        timeMs < 1_350L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 800L) / 550f, badge = "ARP", alpha = fingerAlpha)
-                        timeMs < 1_900L -> {
-                            val k = easeInOut((timeMs - 1_350L) / 550f)
+                        timeMs < 1_050L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 600L) / 450f, badge = "ARP", alpha = fingerAlpha)
+                        timeMs < 1_400L -> FingerPose(pPan.x, pPan.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 1_850L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 1_400L) / 450f, badge = "LFO", alpha = fingerAlpha)
+                        timeMs < 2_200L -> {
+                            val k = easeInOut((timeMs - 1_850L) / 350f)
                             FingerPose(lerp(pPan.x, pSend.x, k), lerp(pPan.y, pSend.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        timeMs < 2_500L -> FingerPose(pSend.x, pSend.y, FingerPhase.PRESS, tapPulse = (timeMs - 1_900L) / 600f, badge = "GLOBAL", alpha = fingerAlpha)
-                        timeMs < 3_100L -> {
-                            val k = easeInOut((timeMs - 2_500L) / 600f)
+                        timeMs < 2_650L -> FingerPose(pSend.x, pSend.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_200L) / 450f, badge = "MIX", alpha = fingerAlpha)
+                        timeMs < 3_000L -> FingerPose(pSend.x, pSend.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 3_450L -> FingerPose(pSend.x, pSend.y, FingerPhase.PRESS, tapPulse = (timeMs - 3_000L) / 450f, badge = "SENDS", alpha = fingerAlpha)
+                        timeMs < 3_800L -> {
+                            val k = easeInOut((timeMs - 3_450L) / 350f)
                             FingerPose(lerp(pSend.x, pDev.x, k), lerp(pSend.y, pDev.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        timeMs < 3_700L -> FingerPose(pDev.x, pDev.y, FingerPhase.PRESS, tapPulse = (timeMs - 3_100L) / 600f, badge = "EDIT", alpha = fingerAlpha)
+                        timeMs < 4_200L -> FingerPose(pDev.x, pDev.y, FingerPhase.PRESS, tapPulse = (timeMs - 3_800L) / 400f, badge = "EDIT", alpha = fingerAlpha)
+                        timeMs < 4_500L -> FingerPose(pDev.x, pDev.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 4_950L -> FingerPose(pDev.x, pDev.y, FingerPhase.PRESS, tapPulse = (timeMs - 4_500L) / 450f, badge = "ENV", alpha = fingerAlpha)
                         else -> FingerPose(pDev.x, pDev.y, FingerPhase.HOVER, alpha = fingerAlpha)
                     }
                 }
                 caption = when {
-                    devLit -> "Device (under T8) jumps straight to FM-1 Edit view"
-                    sendLit -> "Send (under T7) jumps straight to FM-1 Global pages"
-                    panLit -> "Pan (under T6) jumps straight to FM-1 Arp / Players"
-                    else -> "View shortcuts: Pan → Arp · Send → Global · Device → Edit"
+                    dev2 -> "Device 2nd tap → ENV (blinks)"
+                    dev1 -> "Device 1st tap → EDIT (solid)"
+                    send2 -> "Send 2nd tap → [FX] Sends (blinks)"
+                    send1 -> "Send 1st tap → [GLO] Mix (solid)"
+                    pan2 -> "Pan 2nd tap → LFO (blinks)"
+                    pan1 -> "Pan 1st tap → Arp / Players (solid)"
+                    else -> "Dual shortcuts: solid = 1st destination · blink = 2nd destination"
                 }
             }
         }
@@ -2729,7 +2765,6 @@ private fun buildFrame(
                 val recording = timeMs >= 2_950L
                 val beatOn = ((timeMs % 500L) < 160L)
                 if (playing && beatOn) {
-                    stopAllBg = brightWhite; stopAllFg = palette.bg; stopAllGlow = brightWhite
                     rightBg[3] = brightWhite; rightFg[3] = palette.bg; rightGlow[3] = brightWhite
                 }
                 if (recording && beatOn) {
@@ -2755,8 +2790,8 @@ private fun buildFrame(
                     }
                 }
                 caption = when {
-                    recording -> "Live Recording — Rec Arm & Stop All blink in BPM unison"
-                    playing -> "Playing — Stop All pulses white at FM-1's BPM"
+                    recording -> "Live Recording — Play & Rec blink in BPM unison"
+                    playing -> "Playing — Play pulses white at FM-1's BPM (Stop All stays solid in Sequencer)"
                     else -> "Play ▶/❚❚ and Rec ● sit on the right under K7 & K8"
                 }
             }
@@ -2767,7 +2802,7 @@ private fun buildFrame(
                 softBg[0] = brightWhite; softFg[0] = palette.bg
                 rightBg[4] = redConfirm; rightFg[4] = Color.White; rightGlow[4] = redConfirm
                 holdAnchor = HoldAnchor(ApcTarget.RightCtrl(4), "HOLD ●")
-                knobLabels = listOf("K1 FX1", "K2 FX2", "K3 PAN", "K4 LVL", "K5 CLK", "K6 CNT", "K7 QNT", "K8 MOD")
+                knobLabels = listOf("K1 MST", "K2 SEL", "K3 PRS", "K4 ALG", "K5 CLK", "K6 CNT", "K7 QNT", "K8 MOD")
                 val sweep = (sin(timeMs / 430.0) * 0.35 + 0.50).toFloat()
                 knobValues[5] = sweep
                 knobHighlightMask = 1 shl 5
