@@ -7341,7 +7341,8 @@ static void leds(void)
         } else {
             const uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
             const int players_pg = ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3;
-            if (!mixk && trk < NTRK && !is_drum(trk) && (players_pg || held_k)) {
+            const int play_keys = !mixk && ui.page != P_THROWS && ui.page != P_WEAVE && !glo_mutes();
+            if (play_keys && trk < NTRK && !is_drum(trk) && (players_pg || held_k)) {
                 const int base = KEY_BASE + ui.oct * 12;   /* sounding/snapped pitches full, pressed keys glow */
                 for (i = 0; i < 27; i++) {
                     const int n = base + (int)i;
