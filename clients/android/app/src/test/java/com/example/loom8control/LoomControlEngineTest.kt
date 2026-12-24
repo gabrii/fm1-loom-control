@@ -1006,8 +1006,8 @@ class LoomControlEngineTest {
         val condUi = engine.buildUiState()
         assertEquals("COND", condUi.headerTrackText)
         assertEquals("Conductor", condUi.headerSoundText)
-        assertEquals("Conductor", condUi.headerPageText)
-        assertEquals("COND > Conductor", condUi.row2Title)
+        assertEquals("Engine", condUi.headerPageText)
+        assertEquals("COND > Engine", condUi.row2Title)
         assertEquals("T1 · FX > Sends", condUi.row1Title)
         // None of T1..T8 should stay highlighted; only COND is selected in auxTracks
         assertTrue(condUi.tracks.none { it.isSelected })
@@ -1311,5 +1311,41 @@ class LoomControlEngineTest {
         assertTrue(ui.row2Knobs[3].isList)
         assertEquals(9, ui.row2Knobs[3].optionCount)
         assertEquals(0.5f, ui.row2Knobs[3].normalizedValue, 1e-4f)
+    }
+
+    @Test
+    fun firmware0421ProjectWideAccentSectionsAndEnginePageNames() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        val th = LcpConstants.themeAt(2)
+        val t2Ink = th.ink[1]
+
+        // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1 stays in T2 ink
+        for (page in listOf(21, 19, 29)) { // Throws, FX I, Master EQ
+            engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2 + page, 1, 1, 0, page), 1100L + page)
+            val ui = engine.buildUiState()
+            assertTrue("Row 1 should stay in T2 ink on page $page", ui.row1Knobs.all { it.accentRgb == t2Ink })
+            assertTrue("Row 2 should use theme.aux on project-wide page $page", ui.row2Knobs.all { it.accentRgb == th.aux })
+        }
+
+        // Row 2 title uses sectionFor(r2Page, uiTrack) instead of "FM-1 > ..."
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 40, 1, 1, 0, 29), 1200L)
+        assertEquals("GLO > Master EQ", engine.buildUiState().row2Title)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 41, 1, 1, 0, 10), 1210L)
+        assertEquals("ENV > Amp env", engine.buildUiState().row2Title)
+
+        // 2. Throws section tag is EDIT on AUX_PUNCH and FX on instrument tracks
+        assertEquals("EDIT", LcpConstants.sectionFor(21, uiTrack1 = LcpConstants.AUX_PUNCH + 1))
+        assertEquals("FX", LcpConstants.sectionFor(21, uiTrack1 = 2))
+
+        // 3. Engine-specific & aux page names mirror app/pages.c:1052
+        assertEquals("Sound", LcpConstants.pageNameFor(5, uiTrack1 = 1, eng = LcpConstants.EG_KIT))
+        assertEquals("Levels", LcpConstants.pageNameFor(7, uiTrack1 = 2, eng = 0)) // knit
+        assertEquals("Envelope", LcpConstants.pageNameFor(10, uiTrack1 = 4, eng = 10)) // acid
+        assertEquals("Amp env", LcpConstants.pageNameFor(10, uiTrack1 = 2))
+        assertEquals("Engine", LcpConstants.pageNameFor(4, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
+        assertEquals("Routing", LcpConstants.pageNameFor(5, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
+        assertEquals("Follow", LcpConstants.pageNameFor(7, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
     }
 }

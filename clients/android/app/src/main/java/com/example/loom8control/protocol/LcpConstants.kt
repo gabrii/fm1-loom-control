@@ -4,7 +4,7 @@ import java.util.UUID
 
 /**
  * LOOM Control Protocol (LCP v1) wire constants, APC Key 25 MK2 palette/LED definitions,
- * and exact FM-1 theme color tables mirrored from LOOM-8 v0.34 / TouchOSC v0.9.
+ * and exact FM-1 theme color tables mirrored from LOOM-8 v0.42.1 / TouchOSC v0.9.
  */
 object LcpConstants {
     // Standard BLE MIDI GATT UUIDs (MMA / Apple BLE-MIDI 1.0 & FM-1 firmware)
@@ -169,32 +169,51 @@ object LcpConstants {
         AUX_MOD to "Modulation",
     )
 
-    fun pageNameFor(wirePage: Int, uiTrack1: Int): String = when {
-        uiTrack1 == AUX_BRAIN + 1 && wirePage == 4 -> "Conductor"
+    /** Matches firmware `page_proj()` (`app/pages.c:3540`): project-wide pages rendered in `theme.aux`. */
+    fun isProjectWidePage(wirePage: Int): Boolean =
+        wirePage == 1 || wirePage == 19 || wirePage == 20 || wirePage == 21 || wirePage in 29..36
+
+    /** Mirrors firmware `page_name_of()` (`app/pages.c:1052`). */
+    fun pageNameFor(wirePage: Int, uiTrack1: Int, eng: Int = -1): String = when {
+        uiTrack1 == AUX_BRAIN + 1 && wirePage == 4 -> "Engine"
         uiTrack1 == AUX_BRAIN + 1 && wirePage == 5 -> "Routing"
         uiTrack1 == AUX_BRAIN + 1 && wirePage == 7 -> "Follow"
         uiTrack1 == AUX_WEAVE + 1 && wirePage == 4 -> "Weave"
-        else -> PAGE_NAMES[wirePage] ?: "Envelope"
+        uiTrack1 in 1..8 && eng == EG_KIT && wirePage == 5 -> "Sound"
+        uiTrack1 in 1..8 && eng == EG_KIT && wirePage == 6 -> "Sends"
+        uiTrack1 in 1..8 && eng == EG_KIT && wirePage == 7 -> "Engine 2"
+        uiTrack1 in 1..8 && eng == EG_MIDI && wirePage == 7 -> "Engine 2"
+        uiTrack1 in 1..8 && eng == 6 && wirePage == 7 -> "Loop"
+        uiTrack1 in 1..8 && eng == 7 && wirePage == 7 -> "Slices"
+        uiTrack1 in 1..8 && eng == 0 && wirePage == 7 -> "Levels"
+        uiTrack1 in 1..8 && eng == 1 && wirePage == 9 -> "Ops"
+        uiTrack1 in 1..8 && eng == 10 && wirePage == 10 -> "Envelope"
+        uiTrack1 in 1..8 && eng == 11 && wirePage == 9 -> "Grain"
+        uiTrack1 in 1..8 && eng == 12 && wirePage == 7 -> "Exciter"
+        uiTrack1 in 1..8 && eng == 13 && wirePage == 7 -> "Voices"
+        uiTrack1 in 1..8 && eng == 13 && wirePage == 9 -> "Morph"
+        else -> PAGE_NAMES[wirePage] ?: "Amp env"
     }
 
     /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`). */
-    fun sectionFor(wirePage: Int): String = when (wirePage) {
-        0, 1 -> "HOME"
-        2, 3, 37, 38, 40 -> "SEQ"
-        in 4..9 -> "EDIT"
-        in 10..15 -> "ENV"
-        16, 17, 18, 21, 41 -> "FX"
-        22, 23 -> "LFO"
-        in 24..27 -> "ARP"
-        19, 20, in 28..36 -> "GLO"
-        39 -> "REC"
+    fun sectionFor(wirePage: Int, uiTrack1: Int = 1): String = when {
+        wirePage == 21 && uiTrack1 == AUX_PUNCH + 1 -> "EDIT"
+        wirePage == 0 || wirePage == 1 -> "HOME"
+        wirePage == 2 || wirePage == 3 || wirePage == 37 || wirePage == 38 || wirePage == 40 -> "SEQ"
+        wirePage in 4..9 -> "EDIT"
+        wirePage in 10..15 -> "ENV"
+        wirePage == 16 || wirePage == 17 || wirePage == 18 || wirePage == 21 || wirePage == 41 -> "FX"
+        wirePage == 22 || wirePage == 23 -> "LFO"
+        wirePage in 24..27 -> "ARP"
+        wirePage == 19 || wirePage == 20 || wirePage in 28..36 -> "GLO"
+        wirePage == 39 -> "REC"
         else -> "ENV"
     }
 
     val PAGE_NAMES: Map<Int, String> = mapOf(
         0 to "Arrange", 1 to "Song", 2 to "Steps", 3 to "Feel",
         4 to "Engine", 5 to "Notes", 6 to "Output", 7 to "Sub", 8 to "Osc 2", 9 to "Mod",
-        10 to "Envelope", 11 to "Filter", 12 to "Filter env", 13 to "Kit filter",
+        10 to "Amp env", 11 to "Filter", 12 to "Filter env", 13 to "Kit filter",
         14 to "Mod env 1", 15 to "Mod env 2", 16 to "Insert 1", 17 to "Insert 2",
         18 to "Sends", 19 to "FX I", 20 to "FX II", 21 to "Throws",
         22 to "LFO", 23 to "LFO 2", 24 to "Players", 25 to "Players 2", 26 to "Hold",

@@ -1581,7 +1581,7 @@ class LoomControlEngine(
             r2Page == 40 -> "SEQ"
             hd != null || middleView == MiddleView.DRUM_SEQ || middleView == MiddleView.PATTERNS -> "SEQ"
             shiftOn -> "ENV"
-            else -> LcpConstants.sectionFor(r2Page)
+            else -> LcpConstants.sectionFor(r2Page, uiTrack)
         }
 
         val pgTitle = when {
@@ -1591,7 +1591,7 @@ class LoomControlEngine(
             middleView == MiddleView.DRUM_SEQ -> "Drum Seq"
             middleView == MiddleView.PATTERNS -> "Patterns"
             shiftOn -> if (tr.eng == LcpConstants.EG_KIT) "Kit Filter" else "Filter"
-            else -> LcpConstants.pageNameFor(r2Page, uiTrack)
+            else -> LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
         }
 
         val modePill = when {
@@ -1699,13 +1699,12 @@ class LoomControlEngine(
             r2Crumb = "SHIFT · K5–K8"
         } else {
             r1Title = auxInstPrefix + (if (tr.eng == LcpConstants.EG_MIDI) "MIDI > CC 1–4" else "FX > Sends")
-            val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack)
+            val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
             r2Title = when {
                 r2Page == 39 -> "REC > Record Settings"
                 r2Page == 40 -> "SEQ > Step Edit"
                 isAuxUi -> "$hdrTrkTxt > $r2nm"
-                r2Page == 10 || r2Page == 12 -> "ENV > $r2nm"
-                else -> "FM-1 > $r2nm"
+                else -> "${LcpConstants.sectionFor(r2Page, uiTrack)} > $r2nm"
             }
             r1Crumb = "K1–K4"
             r2Crumb = "K5–K8"
@@ -1715,7 +1714,7 @@ class LoomControlEngine(
         fun buildKnob(k: Int): KnobCellUi {
             val pid = if (shiftOn) k + 7 else k - 1
             val pr = params[pid]
-            val accent = if (k >= 5 && !shiftOn && isAuxUi) th.aux else tRgb
+            val accent = if (k >= 5 && !shiftOn && (isAuxUi || LcpConstants.isProjectWidePage(r2Page))) th.aux else tRgb
             if (!linked) {
                 val fallbackName = if (pr.avail) pr.name else if (k <= 4) LcpConstants.DEFAULT_R1_NAMES[k - 1] else LcpConstants.DEFAULT_R2_NAMES[k - 5]
                 return KnobCellUi(
