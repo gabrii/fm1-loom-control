@@ -1243,7 +1243,7 @@ private fun SettingsTabContent(
             }
 
             Text(
-                text = "LOOM-8 Control v0.9.2  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
+                text = "LOOM-8 Control v0.10.0  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
                 color = palette.faint,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),

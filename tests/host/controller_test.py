@@ -32,6 +32,7 @@ CMD_PATTERN_SELECT = 0x11
 CMD_BYE = 0x13
 CMD_DRUM_STEPS_GET = 0x14
 CMD_DRUM_STEP_TOGGLE = 0x15
+CMD_PATTERN_CLEAR = 0x17
 CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
 CMD_TRACK_STEPS_GET = 0x1A
@@ -57,6 +58,7 @@ MSG_SONG = 0x4F
 MSG_DRUM_STEPS = 0x50
 MSG_PLAYHEAD = 0x51
 MSG_TRACK_STEPS = 0x52
+MSG_AUX_PATTERNS = 0x53
 
 
 def s7(v: int) -> int:
@@ -159,6 +161,11 @@ def decode_lcp(frame: bytes) -> dict | None:
         u16 = lambda o: d[o] | (d[o + 1] << 7) | ((d[o + 2] & 3) << 14)
         out.update(rev=d[0], trk=d[1], pg=d[2], len=d[3] | (d[4] << 7),
                    steps=u16(5), tails=u16(8), held=u16(11))
+    elif msg == MSG_AUX_PATTERNS:
+        u = 0
+        for i in range(5):
+            u |= d[9 + i] << (7 * i)
+        out.update(rev=d[0], pats=list(d[1:5]), cued=list(d[5:9]), used=u)
     return out
 
 
@@ -216,12 +223,12 @@ def test_t01_handshake_and_reconnect():
     assert trks[0]["kit0"] == 36  # trailing kit_note0 on drum kit
     assert trks[1]["kit0"] == 0x7F  # 0x7F on non-drum track
     assert trks[0]["rgb"] != (0, 0, 0)  # real theme RGB color reported
-    pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:16]
-    assert len(pdescs) == 16 and [p["pid"] for p in pdescs] == list(range(16))
-    # T1 boots on P_STEPS: slots 0..3 are Sends (fx I, fx II, pan, level); 4..7 mirror P_STEPS; 12..15 are kit filter
-    assert pdescs[0]["name"] == "fx I" and pdescs[3]["name"] == "level"
+    pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:8]
+    assert len(pdescs) == 8 and [p["pid"] for p in pdescs] == list(range(8))
+    # T1 boots on P_STEPS: slots 0..3 are Top 4 encoders (master, select, presets, algo); 4..7 always mirror current page (P_STEPS)
+    assert [pdescs[i]["name"] for i in range(4)] == ["master", "select", "presets", "algo"]
     assert [pdescs[i]["name"] for i in range(4, 8)] == ["PATTERN", "PAT LEN", "SCALE", "PLAY DIR"]
-    assert pdescs[12]["flags"] & 0x01 and pdescs[15]["flags"] & 0x01
+    assert not (h["caps"] & (1 << 5))  # CAP_SHIFT_PRM retired
     smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
     assert smasks[0]["mask"] & 1 == 1
     sstates = [m for m in msgs if m.get("msg") == MSG_SCENE_STATE]
@@ -232,12 +239,12 @@ def test_t01_handshake_and_reconnect():
 def test_t02_t03_t04_tracks_presets_params():
     _, msgs = run_scenario([
         "wait 40",
-        f"sysex {lcp_hex(CMD_HELLO, 1, 0x3F, 0x00, 67)}",
+        f"sysex {lcp_hex(CMD_HELLO, 1, 0x1F, 0x00, 67)}",
         "wait 250",
-        # T02: Select T2 (index 1) from controller and jump to Arrange so Row 2 defaults to ENV (ADSR)
+        # T02: Select T2 (index 1) from controller and jump to ENV (ADSR) + Sends via UI_NAV
         f"sysex {lcp_hex(CMD_SELECT_TRACK, 10, 1)}",
         "wait 120",
-        "tap HOME",
+        f"sysex {lcp_hex(CMD_UI_NAV, 16, 15)}",  # UI_NAV_FX_SENDS -> P_SENDS (mirrored on Row 2!)
         "wait 120",
         "expect trk 2",
         # T03: Step preset forward on T2 (synth) and T1 (kit)
@@ -245,28 +252,27 @@ def test_t02_t03_t04_tracks_presets_params():
         "wait 120",
         f"sysex {lcp_hex(CMD_PRESET_STEP, 12, 0, s7(1))}",
         "wait 120",
-        # T04: Set Level (pid 3 = TP_LEVEL) to 80, Sustain (pid 6 = TP_S) to 55 then +5, kit key fx I (pid 0) SET + DELTA
-        f"sysex {lcp_hex(CMD_PARAM_SET, 13, 1, 3, 80, 0)}",
+        # T04: On P_SENDS, Row 2 pid 7 is Level (TP_LEVEL): set to 80, then hardware edit 95 -> 110 + undo back to 95
+        f"sysex {lcp_hex(CMD_PARAM_SET, 13, 1, 7, 80, 0)}",
         "wait 40",
         "expect par2.48 80",
+        "param 2 level 95",
+        "wait 1200",
+        f"sysex {lcp_hex(CMD_PARAM_SET, 19, 1, 7, 110, 0)}",
+        "wait 80",
+        "expect par2.48 110",
+        "undo",
+        "wait 80",
+        "expect par2.48 95",
+        # Jump to ENV (UI_NAV 16): Row 2 pid 6 is Sustain (TP_S): set to 55 then delta +5 -> 60
+        f"sysex {lcp_hex(CMD_UI_NAV, 17, 16)}",
+        "wait 120",
         f"sysex {lcp_hex(CMD_PARAM_SET, 14, 1, 6, 55, 0)}",
         "wait 40",
         "expect par2.11 55",
         f"sysex {lcp_hex(CMD_PARAM_DELTA, 15, 1, 6, s7(5))}",
         "wait 40",
         "expect par2.11 60",
-        f"sysex {lcp_hex(CMD_PARAM_SET, 16, 0, 0, 50, 0)}",   # kit key FX1 send SET -> OK (0)
-        f"sysex {lcp_hex(CMD_PARAM_DELTA, 17, 0, 0, s7(4))}",  # kit key FX1 send DELTA -> OK (0)
-        "wait 40",
-        # FM-1 hardware edits T2 level to 95, then a fresh edit to 110 + undo back to 95, then selects T5 on hardware
-        "param 2 level 95",
-        "wait 1200",
-        f"sysex {lcp_hex(CMD_PARAM_SET, 19, 1, 3, 110, 0)}",
-        "wait 80",
-        "expect par2.48 110",
-        "undo",
-        "wait 80",
-        "expect par2.48 95",
         "turn ALGO 3",  # T2 -> T5
         "wait 150",
         "expect trk 5",
@@ -275,16 +281,15 @@ def test_t02_t03_t04_tracks_presets_params():
         "wait 80",
     ])
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
-    assert acks[10]["status"] == 0
-    assert acks[11]["status"] == 0 and acks[12]["status"] == 0
-    assert acks[13]["status"] == 0 and acks[14]["status"] == 0 and acks[15]["status"] == 0
-    assert acks[16]["status"] == 0 and acks[17]["status"] == 0
-    # Verify T2 descriptors include sustain (pid 6) once on Arrange
-    t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1 and m["pid"] == 6]
-    assert any(m["name"] == "sustain" for m in t2_descs), f"expected sustain in {t2_descs}"
-    # Verify PARAM_STATE confirmations reported 80, 95, 110, and undo back to 95
-    p3_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 3]
-    assert 80 in p3_vals and 95 in p3_vals and 110 in p3_vals and p3_vals[-1] == 95, f"p3_vals={p3_vals}"
+    for r in (10, 11, 12, 13, 14, 15, 16, 17, 18, 19):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    # Verify T2 descriptors include level (pid 7 on P_SENDS) and sustain (pid 6 on P_ENV)
+    t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
+    assert any(m["pid"] == 7 and m["name"] == "level" for m in t2_descs), f"expected level on P_SENDS: {t2_descs}"
+    assert any(m["pid"] == 6 and m["name"] == "sustain" for m in t2_descs), f"expected sustain on P_ENV: {t2_descs}"
+    # Verify PARAM_STATE confirmations reported 80, 95, 110, and undo back to 95 on pid 7 (level)
+    p7_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 7]
+    assert 80 in p7_vals and 95 in p7_vals and 110 in p7_vals and 95 in p7_vals[-2:], f"p7_vals={p7_vals}"
     p6_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 6]
     assert 55 in p6_vals and 60 in p6_vals
     # Verify kit preset step updated T1 name away from "Loom"
@@ -293,7 +298,7 @@ def test_t02_t03_t04_tracks_presets_params():
     # Verify FM-1 hardware track change + aux selection
     sels = [(m["ui_trk"], m["inst_trk"]) for m in msgs if m.get("msg") == MSG_TRACK_SEL]
     assert (1, 1) in sels and (4, 4) in sels and (10, 4) in sels, f"sels={sels}"
-    print("  ok   T02/T03/T04 bidirectional track select, aux, synth/kit preset step, ADSR/kit params & undo")
+    print("  ok   T02/T03/T04 bidirectional track select, aux, synth/kit preset step, mirrored Sends/ENV params & undo")
 
 
 def test_t05_t08_t09_scenes_transport_mutes():
@@ -427,19 +432,21 @@ def test_ble_cin_path_and_edge_cases():
         "wait 1100",       # let simulated BLE radio become BLE_READY
         "ble connect",
         "wait 40",
-        ble(CMD_HELLO, 1, 0x3F, 0x00, 40),
+        ble(CMD_HELLO, 1, 0x1F, 0x00, 40),
         "wait 250",
-        "tap HOME",        # Arrange: Row 2 defaults to MIDI Sub / Synth ENV (ADSR)
-        "wait 40",
-        # Switch T4 (trk 3) to EG_MIDI (9) and select it -> pids 0..7 are "cc NN", Shift (pid 12) & PRESET_STEP -> ERR_UNSUP (2)
+        # Switch T4 (trk 3) to EG_MIDI (9), select it, open EDIT -> Row 2 pid 4 is "cc ...", pid 8 -> ERR_RANGE (1), PRESET_STEP -> ERR_UNSUP (2)
         "param 4 0 9",
         ble(CMD_SELECT_TRACK, 4, 3),
+        "wait 100",
+        ble(CMD_UI_NAV, 2, 6),  # B_EDIT -> P_ENGINE (MIDI CC knobs 1..4 on Row 2!)
         "wait 160",
-        ble(CMD_PARAM_SET, 3, 3, 12, 40, 0),  # Shift filter on EG_MIDI -> ERR_UNSUP (2)
+        ble(CMD_PARAM_SET, 3, 3, 8, 40, 0),    # retired pid 8 >= LCP_NPARAM -> ERR_RANGE (1)
         ble(CMD_PRESET_STEP, 5, 3, s7(1)),
         "wait 40",
-        # Select T2 (trk 1, knit synth): test ENV_HI (> 127) on Attack (pid 4 = TP_A) + clamping
+        # Select T2 (trk 1, knit synth), jump to ENV (UI_NAV 16): test ENV_HI (> 127) on Attack (pid 4 = TP_A) + clamping
         ble(CMD_SELECT_TRACK, 6, 1),
+        "wait 80",
+        ble(CMD_UI_NAV, 20, 16),  # B_ENV -> P_ENV
         "wait 160",
         ble(CMD_PARAM_SET, 7, 1, 4, 140 & 0x7F, 140 >> 7),
         "wait 40",
@@ -457,10 +464,10 @@ def test_ble_cin_path_and_edge_cases():
         "wait 60",
         ble(CMD_SCENE_SELECT, 13, 0, 0),  # cancel cue back to S1
         "wait 60",
-        # Live record knob automation via PARAM_DELTA
+        # Live record knob automation via PARAM_DELTA on mirrored Row 2 knob
         ble(CMD_RECORD_SET, 14, 1),
         "wait 40",
-        ble(CMD_PARAM_DELTA, 15, 1, 0, s7(-10)),
+        ble(CMD_PARAM_DELTA, 15, 1, 4, s7(-10)),
         "wait 120",
         ble(CMD_TRANSPORT_SET, 16, 0),  # STOP
         "wait 80",
@@ -479,15 +486,15 @@ def test_ble_cin_path_and_edge_cases():
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 1 and hellos[0]["req"] == 1
-    assert acks[3]["status"] == 2   # EG_ACID glide unavailable -> ERR_UNSUP
+    assert acks[3]["status"] == 1   # retired pid 8 >= LCP_NPARAM -> ERR_RANGE
     assert acks[5]["status"] == 2   # EG_MIDI PRESET_STEP -> ERR_UNSUP
     assert acks[7]["status"] == 0 and acks[8]["status"] == 0
-    # Verify EG_MIDI knob 0 descriptor is labeled "cc ..."
-    midi_d0 = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 0]
-    assert midi_d0 and midi_d0[0]["name"].startswith("cc "), f"EG_MIDI pid 0 desc: {midi_d0}"
-    # Verify Attack (pid 4) reached 140 then clamped > 140 (ENV_HI = 146)
+    # Verify EG_MIDI Row 2 knob 4 descriptor on P_ENGINE is labeled "cc ..."
+    midi_d4 = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 4]
+    assert any(m["name"].startswith("cc ") for m in midi_d4), f"EG_MIDI pid 4 desc: {midi_d4}"
+    # Verify Attack (pid 4) reached 140, clamped at ENV_HI (146 > 140), and live-rec delta -10 stepped to 136
     a_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 4]
-    assert 140 in a_vals and a_vals[-1] > 140, f"expected ENV_HI > 140 clamping, got {a_vals}"
+    assert 140 in a_vals and max(a_vals) > 140 and 136 in a_vals, f"expected ENV_HI > 140 clamp + live-rec delta, got {a_vals}"
     # Verify cue set (active=0, cued=1) then cancelled (active=0, cued=0x7F)
     sstates = [(m["active"], m["cued"]) for m in msgs if m.get("msg") == MSG_SCENE_STATE]
     assert (0, 1) in sstates, f"missing cued S2: {sstates}"
@@ -638,11 +645,11 @@ def test_pattern_clone():
 
 
 def test_ui_nav_global_arp():
-    # P_FX1 = 19, P_PLAYERS = 24, P_WEAVE = 27 (app/pages.c; Players 2/Hold appear once arp is enabled)
+    # P_FX1 = 19, P_PLAYERS = 24, P_WEAVE = 27, P_MIX = 28, P_SENDS = 18, P_ENV = 10, P_LFO = 22
     sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
     _, msgs = run_scenario([
         "wait 100",
-        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        sx(CMD_HELLO, 1, 0x1F, 0x00, 50),
         "wait 200",
         sx(CMD_SELECT_TRACK, 2, 1),         # synth track T2
         "wait 60",
@@ -650,26 +657,31 @@ def test_ui_nav_global_arp():
         "wait 80",
         sx(CMD_UI_NAV, 4, 1),               # op=1 -> next Arp view (P_WEAVE=27)
         "wait 80",
-        sx(CMD_UI_NAV, 5, 4),               # op=4 -> B_GLO (P_MIX)
+        sx(CMD_UI_NAV, 5, 14),              # op=14 -> UI_NAV_GLO_MIX (P_MIX=28)
         "wait 80",
         sx(CMD_UI_NAV, 6, 1),               # op=1 -> next Global view (P_FX1=19)
         "wait 80",
+        sx(CMD_UI_NAV, 10, 15),             # op=15 -> UI_NAV_FX_SENDS (P_SENDS=18)
+        "wait 80",
         sx(CMD_UI_NAV, 8, 6),               # op=6 -> B_EDIT (P_ENGINE=4)
+        "wait 80",
+        sx(CMD_UI_NAV, 11, 16),             # op=16 -> UI_NAV_ENV (P_ENV=10)
+        "wait 80",
+        sx(CMD_UI_NAV, 12, 17),             # op=17 -> UI_NAV_LFO (P_LFO=22)
         "wait 80",
         sx(CMD_UI_NAV, 9, 7),               # op=7 -> B_SEQ (P_STEPS=2)
         "wait 80",
-        sx(CMD_UI_NAV, 7, 14),              # op=14 -> invalid -> ERR_FORMAT (5)
+        sx(CMD_UI_NAV, 7, 18),              # op=18 -> invalid -> ERR_FORMAT (5)
         "wait 40",
     ])
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
-    for r in (3, 4, 5, 6, 8, 9):
+    for r in (3, 4, 5, 6, 8, 9, 10, 11, 12):
         assert acks[r]["status"] == 0, f"UI_NAV req={r} failed: {acks[r]}"
-    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=14: {acks[7]}"
+    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=18: {acks[7]}"
     pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
-    assert 24 in pages and 27 in pages, f"expected P_PLAYERS(24) & P_WEAVE(27) in {pages}"
-    assert 19 in pages, f"expected Global P_FX1(19) after B_GLO + next view in {pages}"
-    assert 4 in pages and 2 in pages, f"expected P_ENGINE(4) & P_STEPS(2) in {pages}"
-    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Arp/Edit/Seq nav, view paging & op>=14 ERR_FORMAT")
+    for p in (24, 27, 28, 19, 18, 4, 10, 22, 2):
+        assert p in pages, f"expected wire page {p} in {pages}"
+    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Mix/FX Sends/Arp/LFO/Edit/Env/Seq nav & op>=18 ERR_FORMAT")
 
 
 def test_v038_adaptations():
@@ -698,13 +710,16 @@ def test_v038_adaptations():
     # black key 0 (selected dsound=0) AND black key 1 (held MIDI note 61 = 60+1) must both be lit ('#')
     assert "black ##" in out1, f"expected black key 1 lit for kit FIRST NOTE 60+1, got:\n{out1}"
 
-    # 2. Adaptation 2: Kit Row 2 = per-drum Amp env (P_ENV=wire 10), MIDI Track LFO (pid 8..11), P_EUC=wire 38
+    # 2. Adaptation 2: Always-mirrored Arrange (wire 0), Kit Amp env (wire 10), MIDI LFO (wire 22), P_EUC=wire 38
     _, msgs2 = run_scenario([
         "wait 100",
-        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        sx(CMD_HELLO, 1, 0x1F, 0x00, 50),
         "wait 200",
-        # Touch Kit Row 2 pid 4 (attack) from Arrange -> jumps to P_ENV (wire 10) and updates drum 0 attack
+        # On Arrange (HOME): wire page 0 is mirrored directly (TEMPO, GROOVE, AMOUNT, T1 PAT)
         "tap HOME",
+        "wait 60",
+        # Jump to ENV (UI_NAV 16 -> wire 10) and tweak Kit Amp env attack (pid 4)
+        sx(CMD_UI_NAV, 10, 16),
         "wait 60",
         sx(CMD_PARAM_DELTA, 2, 0, 4, s7(10)),
         "wait 60",
@@ -715,25 +730,26 @@ def test_v038_adaptations():
         "wait 60",
         sx(CMD_UI_NAV, 7, 1),
         "wait 80",
-        # Switch T4 (idx 3) to EG_MIDI (9) and verify pids 8..11 (P_LFO) are AVAIL and settable while pid 12 is ERR_UNSUP
+        # Switch T4 (idx 3) to EG_MIDI (9), jump to LFO (UI_NAV 17 -> wire 22), set shape=1 on mirrored pid 4!
         "param 4 0 9",
         "wait 30",
         sx(CMD_SELECT_TRACK, 3, 3),
-        "wait 200",
-        sx(CMD_PARAM_SET, 4, 3, 8, 1, 0),   # TP_LTYPE = 1 (wave) -> OK
+        "wait 80",
+        sx(CMD_UI_NAV, 11, 17),
+        "wait 120",
+        sx(CMD_PARAM_SET, 4, 3, 4, 1, 0),   # mirrored P_LFO TP_LTYPE = 1 -> OK
         "wait 60",
-        sx(CMD_PARAM_SET, 5, 3, 12, 40, 0), # Shift Filter on EG_MIDI -> ERR_UNSUP (2)
-        "wait 40",
     ])
     acks2 = {m["req"]: m for m in msgs2 if m.get("msg") == MSG_ACK}
     assert acks2[2]["status"] == 0, f"kit Row 2 PARAM_DELTA failed: {acks2[2]}"
     assert acks2[4]["status"] == 0, f"MIDI P_LFO PARAM_SET failed: {acks2[4]}"
-    assert acks2[5]["status"] == 2, f"MIDI Filter expected ERR_UNSUP(2): {acks2[5]}"
     pages2 = [m["page"] for m in msgs2 if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
-    assert 10 in pages2, f"expected wire P_ENV(10) on kit Row 2 delta, got {pages2}"
+    assert 0 in pages2, f"expected mirrored wire P_ARRANGE(0) on HOME, got {pages2}"
+    assert 10 in pages2, f"expected wire P_ENV(10) on UI_NAV_ENV, got {pages2}"
     assert 38 in pages2, f"expected wire P_EUC(38) on Euclid page, got {pages2}"
-    midi_lfo_d = [m for m in msgs2 if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 8]
-    assert midi_lfo_d and (midi_lfo_d[0]["flags"] & 1), f"expected AVAIL MIDI LFO desc pid=8, got {midi_lfo_d}"
+    assert 22 in pages2, f"expected wire P_LFO(22) on MIDI LFO, got {pages2}"
+    midi_lfo_d = [m for m in msgs2 if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 4]
+    assert any(m["flags"] & 1 for m in midi_lfo_d), f"expected AVAIL mirrored MIDI LFO desc pid=4, got {midi_lfo_d}"
 
     # 3. Adaptation 3: Scene '-' (PAT_NONE = 0x7F) in PATTERN_STATE, PATTERN_SELECT, DRUM_STEPS, TOGGLE, PLAYHEAD
     _, msgs3 = run_scenario([
@@ -1067,54 +1083,152 @@ def test_drum_sound_preset_step():
 
 
 def test_param_list_flag():
-    # Verify LCP_PF_LIST (0x20) distinguishes discrete choice lists from scalar amounts on both
-    # mirrored Row 2 pages (Steps: PATTERN/SCALE/PLAY DIR vs PAT LEN; ENV: ATTACK/DECAY/SUSTAIN/RELEASE)
-    # and direct Shift/Row 1 params (LFO shape/dest vs speed/depth; FX sends/level).
+    # Verify LCP_PF_LIST (0x20) & LCP_PF_GLOBAL (0x40) on mirrored Row 2 pages:
+    # Steps (PATTERN/SCALE/PLAY DIR list vs PAT LEN amount), Arrange (TEMPO/GROOVE PF_GLOBAL),
+    # ENV (attack..release amounts), LFO (shape & unified target lists vs speed amount), and P_NOFX=41.
     def sx(cmd: int, req: int, *args: int) -> str:
         return "sysex " + lcp_hex(cmd, req, *args)
 
     _, msgs = run_scenario([
-        sx(CMD_HELLO, 1, 0x3F, 0x00, 40),
+        sx(CMD_HELLO, 1, 0x1F, 0x00, 40),
         "wait 180",
         # Select T2 (synth knit), on Steps page: K1=PATTERN(list), K2=PAT LEN(amount), K3=SCALE(list), K4=PLAY DIR(list)
         sx(CMD_SELECT_TRACK, 2, 1),
         "wait 180",
-        # Jump to EDIT -> Engine, then ENV (ATTACK/DECAY/SUSTAIN/RELEASE must all be amounts!), and turn LFO shape on so speed/dest become active
-        sx(CMD_UI_NAV, 3, 6),
-        "wait 80",
-        "tap ENV",
+        # Jump to HOME -> Arrange: TEMPO (PF_GLOBAL) & GROOVE (PF_GLOBAL|PF_LIST) mirrored directly!
+        sx(CMD_UI_NAV, 3, 3),
         "wait 120",
-        sx(CMD_PARAM_DELTA, 4, 1, 8, s7(1)),
+        # Jump to ENV (UI_NAV 16): attack/decay/sustain/release are amounts
+        sx(CMD_UI_NAV, 4, 16),
+        "wait 120",
+        # Jump to LFO (UI_NAV 17): turn shape on (pid 4 +1) and step unified target (pid 7 +2)
+        sx(CMD_UI_NAV, 5, 17),
+        "wait 120",
+        sx(CMD_PARAM_DELTA, 6, 1, 4, s7(1)),
         "wait 180",
-        # Step Shift Row 1 PID 11 (unified LFO target TP_LX) forward across modules & check COND -> FX opens P_NOFX(41) not P_EUC(38)
-        sx(CMD_PARAM_DELTA, 5, 1, 11, s7(2)),
+        sx(CMD_PARAM_DELTA, 7, 1, 7, s7(2)),
         "wait 120",
-        sx(CMD_SELECT_TRACK, 6, 8),
+        # COND -> FX opens P_NOFX (wire page 41, not 38 = P_EUC)
+        sx(CMD_SELECT_TRACK, 8, 8),
         "wait 80",
         "tap FX",
         "wait 100",
     ])
     PF_LIST = 0x20
-    # Snapshot on T2 Steps
+    PF_GLOBAL = 0x40
     t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
     by_name = {m["name"]: m["flags"] for m in t2_descs}
-    for nm in ("PATTERN", "SCALE", "PLAY DIR"):
+    for nm in ("PATTERN", "SCALE", "PLAY DIR", "GROOVE"):
         assert nm in by_name and (by_name[nm] & PF_LIST), f"expected PF_LIST on {nm}: {by_name}"
-    for nm in ("PAT LEN", "attack", "decay", "sustain", "release", "fx I", "level"):
+    for nm in ("TEMPO", "GROOVE"):
+        assert nm in by_name and (by_name[nm] & PF_GLOBAL), f"expected PF_GLOBAL on {nm}: {by_name}"
+    for nm in ("PAT LEN", "attack", "decay", "sustain", "release", "TEMPO"):
         assert nm in by_name and not (by_name[nm] & PF_LIST), f"unexpected PF_LIST on amount {nm}: {by_name}"
-    # Shift Row 1 LFO (now active): pid=8 (shape) & pid=11 (unified target) are lists; pid=9 (speed) is an amount
-    p8 = [m["flags"] for m in t2_descs if m["pid"] == 8][-1]
-    p9 = [m["flags"] for m in t2_descs if m["pid"] == 9][-1]
-    p11_descs = [m for m in t2_descs if m["pid"] == 11]
-    p11 = p11_descs[-1]["flags"]
-    assert (p8 & PF_LIST) and (p11 & PF_LIST) and (p9 & 0x01) and not (p9 & PF_LIST), f"LFO PF_LIST mismatch: p8={p8:#x} p9={p9:#x} p11={p11:#x}"
-    assert p11_descs[-1]["hi"] >= 10, f"expected unified LFO target list (hi >= 10), got {p11_descs[-1]}"
-    p11_states = [m["val"] for m in msgs if m.get("msg") in (MSG_PARAM_DESC, MSG_PARAM_STATE) and m["trk"] == 1 and m["pid"] == 11]
-    assert len(p11_states) >= 2 and p11_states[-1] > p11_states[-2], f"expected PID 11 unified target step: {p11_states}"
-    # Verify COND -> FX maps P_NOFX to wire page 41 (not 38 = P_EUC) and falls back to non-mirrored ENV on Row 2
+    # Mirrored LFO: pid=4 (type) & pid=7 (target) are lists; pid=5 (rate) is an amount
+    p4_lfo = [m for m in t2_descs if m["pid"] == 4 and m["name"] == "type"][-1]
+    p5_lfo = [m for m in t2_descs if m["pid"] == 5 and m["name"] == "rate"][-1]
+    p7_lfo = [m for m in t2_descs if m["pid"] == 7 and m["name"] == "target"][-1]
+    assert (p4_lfo["flags"] & PF_LIST) and (p7_lfo["flags"] & PF_LIST) and p7_lfo["hi"] >= 10 and not (p5_lfo["flags"] & PF_LIST)
     cond_pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m["ui_trk"] == 8]
-    assert 38 not in cond_pages, f"P_NOFX collided with P_EUC(38): {cond_pages}"
-    print("  ok   Parameter PF_LIST flag (0x20), unified LFO target (PID 11), and P_NOFX wire guard")
+    assert 41 in cond_pages and 38 not in cond_pages, f"expected P_NOFX(41) not P_EUC(38): {cond_pages}"
+    print("  ok   Parameter PF_LIST (0x20), PF_GLOBAL (0x40), mirrored LFO target, and P_NOFX(41)")
+
+
+def test_top_encoders_and_aux_patterns_seq():
+    """Verify Row 1 Top 4 encoders (master/select/presets/algo), AUX_PATTERN_STATE (0x53),
+    WEAVE & MOD pattern select/clone/clear + 16-step sequencer pads, and aux note mutes."""
+    sx = lambda cmd, req, *a: f"sysex {lcp_hex(cmd, req, *a)}"
+    _, msgs = run_scenario([
+        "wait 100",
+        sx(CMD_HELLO, 1, 0x1F, 0x00, 50),
+        "wait 200",
+        # 1. PID 0 (master): set to 90, delta +5 -> 95
+        sx(CMD_PARAM_SET, 2, 0x7F, 0, 90, 0),
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 3, 0x7F, 0, s7(5)),
+        "wait 40",
+        # 2. PID 1 (select): turn +1 on P_STEPS -> P_BAR (Feel, wire 3)
+        sx(CMD_PARAM_DELTA, 4, 0x7F, 1, s7(1)),
+        "wait 60",
+        # 3. PID 3 (algo): select T8 (7), then turn +1 -> COND (8), +1 -> THROW (9), +1 -> WEAVE (12), +1 -> MOD (13), +1 -> T1 (0)!
+        sx(CMD_SELECT_TRACK, 5, 7),
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 6, 0x7F, 3, s7(1)),   # T8 -> COND (8)
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 7, 0x7F, 3, s7(1)),   # COND -> THROW (9)
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 8, 0x7F, 3, s7(1)),   # THROW -> WEAVE (12)
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 9, 0x7F, 3, s7(1)),   # WEAVE -> MOD (13)
+        "wait 40",
+        sx(CMD_PARAM_DELTA, 10, 0x7F, 3, s7(1)),  # MOD -> wraps to T1 (0)
+        "wait 60",
+        # 4. WEAVE (12) steps & patterns: tap step 0 -> adds step (default len 4), hold step 0 + tap step 5 -> len 6, clone P1 -> P2, clear P2
+        sx(CMD_SELECT_TRACK, 11, 12),
+        "wait 40",
+        sx(CMD_UI_NAV, 12, 7),                    # UI_NAV_SEQ -> P_STEPS
+        "wait 40",
+        sx(CMD_TRACK_STEPS_GET, 13, 12, 0),
+        "wait 40",
+        sx(CMD_STEP_PAD, 14, 12, 0, 0, 1),
+        "wait 30",
+        sx(CMD_STEP_PAD, 15, 12, 0, 0, 0),        # tap step 0 -> adds weave step len=4 (tails 0x0E)
+        "wait 60",
+        sx(CMD_STEP_PAD, 16, 12, 0, 0, 1),        # hold step 0
+        "wait 40",
+        sx(CMD_STEP_PAD, 17, 12, 0, 5, 1),        # tap step 5 -> sets len=6 (tails 0x3E)
+        "wait 30",
+        sx(CMD_STEP_PAD, 18, 12, 0, 5, 0),
+        "wait 30",
+        sx(CMD_STEP_PAD, 19, 12, 0, 0, 0),
+        "wait 60",
+        sx(CMD_PATTERN_CLONE, 20, 12, 0, 1, 1),   # clone WEAVE P1 -> P2 & select P2
+        "wait 60",
+        sx(CMD_PATTERN_CLEAR, 21, 12, 1),         # clear WEAVE P2
+        "wait 60",
+        # 5. MOD (13): select P1 (idx 0) via PATTERN_SELECT, open SEQ (UI_NAV 7 -> P_MOD=37), TRACK_STEPS_GET(13, 0)
+        sx(CMD_SELECT_TRACK, 22, 13),
+        "wait 40",
+        sx(CMD_PATTERN_SELECT, 23, 13, 0),
+        "wait 60",
+        sx(CMD_UI_NAV, 24, 7),
+        "wait 40",
+        sx(CMD_TRACK_STEPS_GET, 25, 13, 0),
+        "wait 60",
+        # 6. Aux note mutes: mute COND (8) & MOD (13 -> MOD_BIT=10)
+        sx(CMD_MUTE_SET, 26, 0, 8, 0, 1),
+        "wait 40",
+        sx(CMD_MUTE_SET, 27, 0, 13, 0, 1),
+        "wait 60",
+    ])
+    acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
+    for r in range(2, 28):
+        assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
+    # Master level updated to 90 -> 95
+    mvals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["pid"] == 0]
+    assert 90 in mvals and 95 in mvals, f"master vals: {mvals}"
+    # Select encoder flipped P_STEPS(2) -> P_BAR(3)
+    pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL]
+    assert 3 in pages, f"select encoder did not flip to Feel(3): {pages}"
+    # Algo encoder traversed T8(7) -> COND(8) -> THROW(9) -> WEAVE(12) -> MOD(13) -> T1(0)
+    uis = [m["ui_trk"] for m in msgs if m.get("msg") == MSG_TRACK_SEL]
+    for u in (7, 8, 9, 12, 13, 0):
+        assert u in uis, f"missing ui_trk {u} in algo ring: {uis}"
+    # WEAVE steps added (len 4 -> tails 0x0E) then stretched (len 6 -> tails 0x3E)
+    wsteps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS and m["trk"] == 12]
+    assert any(ts["steps"] == 0x01 and ts["tails"] == 0x0E for ts in wsteps), f"missing WEAVE step len 4: {wsteps}"
+    assert any(ts["steps"] == 0x01 and ts["tails"] == 0x3E for ts in wsteps), f"missing WEAVE step len 6: {wsteps}"
+    # AUX_PATTERN_STATE reported WEAVE P1->P2 clone (used bit 16 & 17, active=1) and MOD P1 active (pats[3]=0)
+    apats = [m for m in msgs if m.get("msg") == MSG_AUX_PATTERNS]
+    assert any(a["pats"][2] == 1 and ((a["used"] >> 17) & 1) for a in apats), f"missing WEAVE clone in {apats}"
+    assert any(a["pats"][3] == 0 for a in apats), f"missing MOD P1 active in {apats}"
+    # MOD TRACK_STEPS returned len=16
+    msteps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS and m["trk"] == 13]
+    assert any(ts["len"] == 16 for ts in msteps), f"missing MOD TRACK_STEPS len=16: {msteps}"
+    # MUTE_STATE includes COND (bit 8 = 0x100) and MOD (bit 10 = 0x400)
+    mutes = [m["note"] for m in msgs if m.get("msg") == MSG_MUTES]
+    assert any((n & 0x500) == 0x500 for n in mutes), f"missing COND/MOD mute bits in {mutes}"
+    print("  ok   Top 4 encoders (master/select/presets/algo), AUX_PATTERN_STATE(0x53), WEAVE/MOD patterns+steps & aux mutes")
 
 
 def main():
@@ -1134,6 +1248,7 @@ def main():
     test_step_move_engine_step_and_seq_snap_leds()
     test_drum_sound_preset_step()
     test_param_list_flag()
+    test_top_encoders_and_aux_patterns_seq()
     print("ALL LCP HOST TESTS PASSED")
 
 

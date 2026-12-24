@@ -176,7 +176,7 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun bpmUnisonBlinkDrivesStopAllClipsWhiteAndRecArmRedTogether() {
+    fun bpmUnisonBlinkDrivesPlayWhiteAndRecArmRedTogetherWhileStopAllStaysSolidInSeq() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
@@ -186,18 +186,29 @@ class LoomControlEngineTest {
             lcpFrame(LcpConstants.MSG_TRANSPORT_STATE, 2, 1, 3, 0, 0, 0, 0, 1200 and 0x7F, (1200 ushr 7) and 0x7F),
             2000L,
         )
-        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[81])
-        assertEquals(LcpConstants.BTN_RED, transport.apcBtns[85])
+        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[81]) // not in Sequencer -> STOP ALL off
+        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[91]) // PLAY pulses white
+        assertEquals(LcpConstants.BTN_RED, transport.apcBtns[85]) // REC ARM pulses red
 
-        // Halfway through beat (200ms later) -> both OFF together
+        // Halfway through beat (200ms later) -> PLAY and REC ARM OFF together
         engine.tick(2200L)
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[81])
+        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[91])
         assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[85])
 
-        // Next beat (500ms after start) -> both ON together
+        // Enter Sequencer while playing -> STOP ALL lights solid white and stays solid across beat-off ticks!
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 2250L)
+        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[81])
+
+        // Next beat (500ms after start) -> PLAY & REC ARM ON together, STOP ALL stays solid white
         engine.tick(2500L)
         assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[81])
+        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[91])
         assertEquals(LcpConstants.BTN_RED, transport.apcBtns[85])
+
+        // Beat-off tick again -> STOP ALL STILL solid white while PLAY turns off
+        engine.tick(2700L)
+        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[81])
+        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[91])
     }
 
     @Test
@@ -465,18 +476,37 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun shiftLayerSwitchesKnobsToLfoAndFilterAndShiftStopTriggersPanic() {
+    fun shiftDoesNotSwapKnobLayoutAndShiftStopTriggersPanic() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
         transport.drainLcpCommands()
 
-        // Hold SHIFT (98)
+        // Provide PID 0 (master) descriptor so K1 is active
+        val nb = "master".toByteArray(Charsets.US_ASCII)
+        val tb = "100".toByteArray(Charsets.US_ASCII)
+        engine.onFm1MidiMessage(
+            lcpFrame(
+                LcpConstants.MSG_PARAM_DESC, 2, 0, 0, LcpConstants.PF_AVAIL,
+                0, 0, 127, 0, 100, 0,
+                nb.size, *nb.map { it.toInt() and 0x7F }.toIntArray(),
+                tb.size, *tb.map { it.toInt() and 0x7F }.toIntArray(),
+            ),
+            1180L,
+        )
+        // Hold SHIFT (98): knob rows stay FM-1 > Top and current FM-1 screen (never switches to LFO/Filter)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1200L)
         val uiShift = engine.buildUiState()
-        assertEquals("LFO", uiShift.row1Title)
-        assertEquals("Kit Filter", uiShift.row2Title)
-        assertEquals("SHIFT · K1–K4", uiShift.row1Crumb)
+        assertEquals("FM-1 > Top", uiShift.row1Title)
+        assertEquals("K1–K4", uiShift.row1Crumb)
+        assertTrue(!uiShift.shiftActive)
+
+        // Turning K1 while Shift is held still targets PID 0 (master), NOT PID 8
+        engine.onApcControlMessage(byteArrayOf(0xB0.toByte(), 48, 1), 1220L)
+        val encCmds = transport.drainLcpCommands()
+        assertEquals(1, encCmds.size)
+        assertEquals(LcpConstants.CMD_PARAM_DELTA, encCmds[0][5].toInt() and 0xFF)
+        assertEquals(0, encCmds[0][8].toInt() and 0xFF)
 
         // Shift + STOP ALL CLIPS (81) -> sends PANIC
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 1250L)
@@ -842,39 +872,61 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun panSendAndDeviceButtonsJumpToArpGlobalAndEditAndReflectLeds() {
+    fun panSendAndDeviceButtonsDualDestinationAndSolidBlinkLeds() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
+        // Start on Home/Arrange (page 0)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 1, 0, 0, 0, 0), 1050L)
         transport.drainLcpCommands()
 
-        // PAN (69) -> Arp, SEND (70) -> Global, DEVICE (71) -> Edit
+        // 1st presses: PAN -> ARP (5), SEND -> GLO_MIX (14), DEVICE -> EDIT (6)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 69, 127), 1100L)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1120L)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 71, 127), 1150L)
-        val cmds = transport.drainLcpCommands()
-        assertEquals(3, cmds.size)
-        assertEquals(LcpConstants.UI_NAV_ARP, cmds[0][7].toInt() and 0xFF)
-        assertEquals(LcpConstants.UI_NAV_GLOBAL, cmds[1][7].toInt() and 0xFF)
-        assertEquals(LcpConstants.UI_NAV_EDIT, cmds[2][7].toInt() and 0xFF)
+        val firstCmds = transport.drainLcpCommands()
+        assertEquals(3, firstCmds.size)
+        assertEquals(LcpConstants.UI_NAV_ARP, firstCmds[0][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_GLO_MIX, firstCmds[1][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_EDIT, firstCmds[2][7].toInt() and 0xFF)
 
-        // Global page (28 = Mix) -> SEND (70) white
+        // GLO Mix (page 28) -> SEND (70) solid white; 2nd press on SEND -> FX_SENDS (15)
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2, 0, 0, 0, 28), 1200L)
         assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[69])
         assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[70])
         assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[71])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1210L)
+        assertEquals(LcpConstants.UI_NAV_FX_SENDS, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
 
-        // Arp page (24 = Players) -> PAN (69) white
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 0, 0, 0, 24), 1250L)
+        // FX Sends (page 18) -> SEND (70) blinking; pressing SEND again returns to GLO_MIX (14)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 0, 0, 0, 18), 1220L)
+        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[70])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1230L)
+        assertEquals(LcpConstants.UI_NAV_GLO_MIX, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
+
+        // ARP Players (page 24) -> PAN (69) solid white; 2nd press on PAN -> LFO (17)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, 0, 0, 0, 24), 1250L)
         assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[69])
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[70])
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[71])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 69, 127), 1260L)
+        assertEquals(LcpConstants.UI_NAV_LFO, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
 
-        // Edit page (4 = Engine) -> DEVICE (71) white
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, 0, 0, 0, 4), 1300L)
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[69])
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[70])
+        // LFO (page 22) -> PAN (69) blinking; pressing PAN again returns to ARP (5)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 5, 0, 0, 0, 22), 1270L)
+        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[69])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 69, 127), 1280L)
+        assertEquals(LcpConstants.UI_NAV_ARP, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
+
+        // EDIT Engine (page 4) -> DEVICE (71) solid white; 2nd press on DEVICE -> ENV (16)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 6, 0, 0, 0, 4), 1300L)
         assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[71])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 71, 127), 1310L)
+        assertEquals(LcpConstants.UI_NAV_ENV, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
+
+        // ENV Amp env (page 10) -> DEVICE (71) blinking; pressing DEVICE again returns to EDIT (6)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 7, 0, 0, 0, 10), 1320L)
+        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[71])
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 71, 127), 1330L)
+        assertEquals(LcpConstants.UI_NAV_EDIT, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
     }
 
     @Test
@@ -1008,7 +1060,7 @@ class LoomControlEngineTest {
         assertEquals("Conductor", condUi.headerSoundText)
         assertEquals("Engine", condUi.headerPageText)
         assertEquals("COND > Engine", condUi.row2Title)
-        assertEquals("T1 · FX > Sends", condUi.row1Title)
+        assertEquals("FM-1 > Top", condUi.row1Title)
         // None of T1..T8 should stay highlighted; only COND is selected in auxTracks
         assertTrue(condUi.tracks.none { it.isSelected })
         assertEquals(listOf(true, false, false, false), condUi.auxTracks.map { it.isSelected })
@@ -1053,7 +1105,7 @@ class LoomControlEngineTest {
             selCmds.map { it[7].toInt() and 0xFF },
         )
 
-        // 5. Opening Sequencer (STOP ALL CLIPS) while on COND watches trk=8 and renders steps in white
+        // 5. Opening Sequencer (STOP ALL CLIPS) while on COND watches trk=8 and renders steps in aux lime green (16)
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, LcpConstants.AUX_BRAIN, 1, 0, 4), 1600L)
         transport.drainLcpCommands()
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 1650L)
@@ -1063,7 +1115,8 @@ class LoomControlEngineTest {
             lcpFrame(LcpConstants.MSG_TRACK_STEPS, 5, LcpConstants.AUX_BRAIN, 0, 16, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0),
             1660L,
         )
-        assertEquals(6 to LcpConstants.PAD_WHITE, transport.apcPads[LoomControlEngine.indexToPad(16)])
+        val limeApc = LcpConstants.nearestApcColor(150.0, 250.0, 40.0)
+        assertEquals(6 to limeApc, transport.apcPads[LoomControlEngine.indexToPad(16)])
     }
 
     @Test
@@ -1388,26 +1441,185 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun midiTrackShiftRow1TitleIsLfo() {
+    fun row1AlwaysTopEncodersWithoutBarsAndRow2MirrorsGlobalAccent() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
-        val nm = "midi".toByteArray(Charsets.US_ASCII)
-        val payload = intArrayOf(
-            60, // rev
-            1,  // trk 1 (T2)
-            1, 1, LcpConstants.EG_MIDI, 127, // ch, midiOut, eng, kslot
-            20, 80, 120, // r7, g7, b7
-            0, 127, 127, // pkind, pid lo/hi
-            nm.size,
-            *nm.map { it.toInt() and 0x7F }.toIntArray(),
-            LcpConstants.NONE7, // non-drum trailing byte
-        )
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_INFO, *payload), 1100L)
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 61, 1, 1, 0, 4), 1120L)
+        // Put FM-1 on Home > Arrange (page 0) on T2 (idx 1)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 60, 1, 1, 0, 0), 1100L)
+        fun desc(pid: Int, flags: Int, hi: Int, value: Int, name: String, txt: String) {
+            val nb = name.toByteArray(Charsets.US_ASCII)
+            val tb = txt.toByteArray(Charsets.US_ASCII)
+            engine.onFm1MidiMessage(
+                lcpFrame(
+                    LcpConstants.MSG_PARAM_DESC,
+                    61 + pid, 1, pid, flags,
+                    0, 0, hi and 0x7F, hi ushr 7, value and 0x7F, value ushr 7,
+                    nb.size, *nb.map { it.toInt() and 0x7F }.toIntArray(),
+                    tb.size, *tb.map { it.toInt() and 0x7F }.toIntArray(),
+                ),
+                1110L + pid,
+            )
+        }
+        desc(0, LcpConstants.PF_AVAIL, 127, 100, "master", "100")
+        desc(1, LcpConstants.PF_AVAIL or LcpConstants.PF_REL_ONLY, 0, 0, "select", "1/2")
+        desc(2, LcpConstants.PF_AVAIL or LcpConstants.PF_REL_ONLY, 0, 0, "presets", "S1")
+        desc(3, LcpConstants.PF_AVAIL or LcpConstants.PF_REL_ONLY, 0, 0, "algo", "T2")
+        desc(4, LcpConstants.PF_AVAIL or LcpConstants.PF_GLOBAL, 180, 80, "TEMPO", "120.0")
+        desc(5, LcpConstants.PF_AVAIL or LcpConstants.PF_GLOBAL or LcpConstants.PF_LIST, 4, 0, "GROOVE", "straight")
+        desc(6, LcpConstants.PF_AVAIL or LcpConstants.PF_BIPOLAR, 198, 99, "AMOUNT", "0")
+        desc(7, LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, 8, 1, "T2 PAT", "P1")
 
-        // Hold SHIFT (98)
+        // Hold SHIFT (98) -> Row 1 stays "FM-1 > Top" with no progress bars
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1150L)
-        assertEquals("LFO", engine.buildUiState().row1Title)
+        val ui = engine.buildUiState()
+        val th = LcpConstants.themeAt(2)
+        assertEquals("FM-1 > Top", ui.row1Title)
+        assertEquals("HOME > Arrange", ui.row2Title)
+        assertTrue(ui.row1Knobs.all { !it.showBar })
+        assertEquals(listOf("master", "select", "presets", "algo"), ui.row1Knobs.map { it.name })
+        // Row 2 mirrors Arrange: TEMPO/GROOVE use aux lime accent via PF_GLOBAL; AMOUNT/T2 PAT use T2 ink!
+        assertEquals(th.aux, ui.row2Knobs[0].accentRgb)
+        assertEquals(th.aux, ui.row2Knobs[1].accentRgb)
+        assertEquals(th.ink[1], ui.row2Knobs[2].accentRgb)
+        assertEquals(th.ink[1], ui.row2Knobs[3].accentRgb)
+    }
+
+    @Test
+    fun limePad8AliasesSpecialTracksPreservesAcrossPadClicksAndRestoresOnlyViaAlgorithm() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        val padT1 = LoomControlEngine.indexToPad(32)
+        val padT3 = LoomControlEngine.indexToPad(34)
+        val pad8 = LoomControlEngine.indexToPad(39)
+        val limeApc = LcpConstants.nearestApcColor(150.0, 250.0, 40.0) // B/W aux lime = 16
+        assertEquals(16, limeApc)
+
+        // Initially on T1, Pad 8 is normal T8 tan (APC 8, dim mode 2)
+        assertEquals(2 to 8, transport.apcPads[pad8])
+
+        // 1. Scroll Algorithm up to T8 (7) -> COND (8) -> THROW (9) -> WEAVE (12) -> MOD (13)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2, 7, 7, 0, 4), 1050L)
+        assertEquals(6 to 8, transport.apcPads[pad8]) // T8 bright tan
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, LcpConstants.AUX_BRAIN, 7, 0, 4), 1100L)
+        assertEquals(6 to limeApc, transport.apcPads[pad8]) // Pad 8 turns bright lime!
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, LcpConstants.AUX_MOD, 7, 0, 37), 1150L)
+        assertEquals(6 to limeApc, transport.apcPads[pad8]) // Pad 8 stays bright lime pointing to MOD
+
+        // 2. Click Pad 1 (T1) while on MOD -> FM-1 selects T1, Pad 8 MUST KEEP pointing to MOD (dim lime)!
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), padT1.toByte(), 127), 1200L)
+        val selT1 = transport.drainLcpCommands()
+        assertEquals(LcpConstants.CMD_SELECT_TRACK, selT1[0][5].toInt() and 0xFF)
+        assertEquals(0, selT1[0][7].toInt() and 0xFF)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 5, 0, 0, 0, 4), 1220L)
+        assertEquals(2 to limeApc, transport.apcPads[pad8]) // Pad 8 is STILL lime (dim)!
+
+        // 3. Click Pad 3 (T3) -> Pad 8 STILL lime!
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), padT3.toByte(), 127), 1250L)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 6, 2, 2, 0, 4), 1270L)
+        assertEquals(2 to limeApc, transport.apcPads[pad8])
+
+        // 4. Click Lime Pad 8 -> jumps straight back to MOD (13)!
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), pad8.toByte(), 127), 1300L)
+        val selMod = transport.drainLcpCommands()
+        assertEquals(1, selMod.size)
+        assertEquals(LcpConstants.CMD_SELECT_TRACK, selMod[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.AUX_MOD, selMod[0][7].toInt() and 0xFF)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 7, LcpConstants.AUX_MOD, 2, 0, 37), 1320L)
+        assertEquals(6 to limeApc, transport.apcPads[pad8])
+
+        // 5. Hold MUTE (84) + tap Lime Pad 8 -> toggles MOD note mute (trk=13)
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 84, 127), 1340L)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), pad8.toByte(), 127), 1350L)
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), 84, 0), 1360L)
+        val muteCmds = transport.drainLcpCommands()
+        assertEquals(LcpConstants.CMD_MUTE_SET, muteCmds[0][5].toInt() and 0xFF)
+        assertEquals(0, muteCmds[0][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.AUX_MOD, muteCmds[0][8].toInt() and 0xFF)
+
+        // 6. Scroll Algorithm UP past MOD wrapping to T1 (NO pad click!) -> RESTORES Pad 8 back to T8 tan!
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 8, 0, 0, 0, 4), 1400L)
+        assertEquals(2 to 8, transport.apcPads[pad8]) // Restored to T8 tan!
+
+        // 7. Scroll Algorithm DOWN from T1 -> COND, then scroll DOWN from COND -> T8 -> restores Pad 8 to T8!
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 9, LcpConstants.AUX_BRAIN, 0, 0, 4), 1450L)
+        assertEquals(6 to limeApc, transport.apcPads[pad8])
+        // Pressing DEVICE (Edit -> Env) while on COND falls back to instTrack T1: MUST preserve lime Pad 8!
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 71, 127), 1470L)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 10, 0, 0, 0, 10), 1480L)
+        assertEquals(2 to limeApc, transport.apcPads[pad8])
+        // Scrolling Algorithm to T8 (7) restores Pad 8 to T8 tan!
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 11, 7, 7, 0, 10), 1500L)
+        assertEquals(6 to 8, transport.apcPads[pad8])
+    }
+
+    @Test
+    fun patternsAndSequencerWorkForAllFourAliasedAuxTracks() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        val limeApc = LcpConstants.nearestApcColor(150.0, 250.0, 40.0)
+
+        // Firmware reports AUX_PATTERN_STATE: COND=P1(used P1), THROW=P2(used P2), WEAVE=P1(used P1), MOD=none(0x7F, used=0)
+        // Used 32-bit mask: COND bit0 (0x01), THROW bit9 (0x0200), WEAVE bit16 (0x10000), MOD none
+        val used32 = (1 shl 0) or (1 shl 9) or (1 shl 16)
+        engine.onFm1MidiMessage(
+            lcpFrame(
+                LcpConstants.MSG_AUX_PATTERN_STATE,
+                2,
+                0, 1, 0, 0x7F, // active patterns
+                0x7F, 0x7F, 0x7F, 0x7F, // cued
+                used32 and 0x7F, (used32 ushr 7) and 0x7F, (used32 ushr 14) and 0x7F,
+                (used32 ushr 21) and 0x7F, (used32 ushr 28) and 0x0F,
+            ),
+            1050L,
+        )
+
+        // Scroll to WEAVE (12) and enter PATTERNS (SELECT = 86) -> Row 4 shows WEAVE P1 bright lime!
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, LcpConstants.AUX_WEAVE, 0, 0, 4), 1100L)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 86, 127), 1120L)
+        assertEquals(6 to limeApc, transport.apcPads[LoomControlEngine.indexToPad(24)]) // WEAVE P1 bright lime
+        assertEquals(0 to LcpConstants.PAD_WHITE, transport.apcPads[LoomControlEngine.indexToPad(25)]) // P2 empty
+
+        // Hold filled WEAVE P1 + tap empty P2 -> clones WEAVE P1 -> P2 (trk0 = 12)!
+        transport.drainLcpCommands()
+        val padP1 = LoomControlEngine.indexToPad(24)
+        val padP2 = LoomControlEngine.indexToPad(25)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), padP1.toByte(), 127), 1150L)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), padP2.toByte(), 127), 1170L)
+        val cloneCmds = transport.drainLcpCommands()
+        assertEquals(1, cloneCmds.size)
+        assertEquals(LcpConstants.CMD_PATTERN_CLONE, cloneCmds[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.AUX_WEAVE, cloneCmds[0][7].toInt() and 0xFF)
+        assertEquals(0, cloneCmds[0][8].toInt() and 0xFF)
+        assertEquals(1, cloneCmds[0][9].toInt() and 0xFF)
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), padP1.toByte(), 0), 1190L)
+
+        // Open Sequencer (STOP ALL = 81) on WEAVE -> sends UI_NAV_SEQ + TRACK_STEPS_GET(12, 0), renders steps in lime!
+        transport.drainLcpCommands()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 1220L)
+        val seqCmds = transport.drainLcpCommands()
+        assertEquals(LcpConstants.UI_NAV_SEQ, seqCmds[0][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.CMD_TRACK_STEPS_GET, seqCmds[1][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.AUX_WEAVE, seqCmds[1][7].toInt() and 0xFF)
+        engine.onFm1MidiMessage(
+            lcpFrame(LcpConstants.MSG_TRACK_STEPS, 4, LcpConstants.AUX_WEAVE, 0, 16, 0, 0x01, 0, 0, 0x0E, 0, 0, 0, 0, 0),
+            1240L,
+        )
+        assertEquals(6 to limeApc, transport.apcPads[LoomControlEngine.indexToPad(16)]) // onset bright lime
+        assertEquals(1 to limeApc, transport.apcPads[LoomControlEngine.indexToPad(17)]) // tail dim lime
+
+        // Scroll to MOD (13) while in Sequencer -> stays in Sequencer and requests TRACK_STEPS_GET(13, 0)!
+        transport.drainLcpCommands()
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 5, LcpConstants.AUX_MOD, 0, 0, 37), 1300L)
+        val modStepsReq = transport.drainLcpCommands()
+        assertEquals(1, modStepsReq.size)
+        assertEquals(LcpConstants.CMD_TRACK_STEPS_GET, modStepsReq[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.AUX_MOD, modStepsReq[0][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[81]) // still in Sequencer!
     }
 }

@@ -7010,6 +7010,80 @@ static void save_key(int k)
     }
     act_save_slot(w);
 }
+static void ui_enc(int role, int32_t e)
+{
+    if (!e || ui.ask)
+        return;
+    if (role == EN_SELECT) {
+        if (!lst.open && (ui.trickpg || (pl_lock_page() && !is_drum(sel_trk())))) {
+            /* held steps' ARP: tricks, their chances, then the steps' Players pages (locks: the player and its knobs), the
+             * ones with knobs for the step's player; a kit's: tricks and chances */
+            static const uint8_t RING[5] = {0, 0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
+            const int nr = is_drum(sel_trk()) ? 2 : 5;
+            int i = ui.trickpg ? ui.trickpg - 1 : ui.lockpg - 1 - P_PLAYERS + 2;
+            for (int n = 0; n < nr; n++) {
+                i = ((i + (e > 0 ? 1 : -1)) % nr + nr) % nr;
+                if (i < 2)
+                    break;
+                ui.lockpg = RING[i];                 /* (pl_type: the step's player decides which have knobs) */
+                if (tp_page_param(RING[i] - 1, 0, sel_trk()) >= 0)
+                    break;
+            }
+            ui.lockpg = RING[i];
+            ui.trickpg = (uint8_t)(i < 2 ? i + 1 : 0);
+            ui.touched = -1;
+            return;
+        }
+        if (ui.lockpg && !lst.open) {                /* the lock editor: the module's other pages (the
+                                                      * track's own); a list open over it keeps SELECT for its rows */
+            int g = page_group(ui.lockpg - 1), f = PAGE_BTN[g].first, n = group_n(g), pg = ui.lockpg - 1 - f;
+            if (PAGE_BTN[g].btn == B_FX) {           /* the track's own: Character, Insert and Sends */
+                f = P_CHARACTER;
+                n = 3;
+                pg = ui.lockpg - 1 - f;
+            }
+            if (PAGE_BTN[g].btn == B_EDIT || PAGE_BTN[g].btn == B_ENV) {   /* EDIT's and ENV's in the track's own
+                                                      * order and set (knit: Osc 2 second; acid: no Env 2)*/
+                pg = grp_index(ui.lockpg - 1);
+                pg = ((pg < 0 ? 0 : pg + (e > 0 ? 1 : -1)) % n + n) % n;
+                ui.lockpg = (uint8_t)(grp_page(g, pg) + 1);
+            } else {
+                pg = ((pg + (e > 0 ? 1 : -1)) % n + n) % n;
+                ui.lockpg = (uint8_t)(f + pg + 1);
+            }
+            return;
+        }
+        if (home_held())
+            set_tempo_x10((int)proj.tempo_x10 + accel(EN_SELECT, e) * 10);
+#if LOOM_CARD
+        else if (cfb.on)
+            fb_move((int)e);
+#endif
+        else if (lst.open)
+            list_move(e);
+        else
+            page_turn(e > 0 ? 1 : -1);
+    } else if (role == EN_ALGO) {
+#if LOOM_CARD
+        if (cfb.on)
+            fb_move((int)e * FB_ROWS);             /* (a screen at a time) */
+        else
+#endif
+        if (lst.open)
+            list_change(e);
+        else if (page_btn_held(B_EDIT) && !is_aux(sel_trk())) {   /* EDIT held: ALGORITHM picks the engine */
+            ui.pick_engine = (uint8_t)eg_step(proj.trk[sel_trk()].par[TP_ENGINE], e > 0 ? 1 : -1);
+            if (ui.pick_engine != proj.trk[sel_trk()].par[TP_ENGINE])
+                action_run(A_ENGINE);
+        } else
+            track_step((int)e);
+    } else if (role == EN_PRESET) {
+        if (home_held())
+            scene_go(scene_next(e > 0 ? 1 : -1), scene_when());
+        else
+            presets(e);
+    }
+}
 static void input(void)
 {
     uint32_t btn = plat_buttons(), keys = tk_keys, ch, i;   /* (the keys as the tick saw them: app_tick) */
@@ -7151,77 +7225,9 @@ static void input(void)
         ui.act_t = plat_ms();
     if (ui.ask)
         return;
-    if ((e = ev[EN_SELECT]) != 0 && !lst.open && (ui.trickpg || (pl_lock_page() && !is_drum(sel_trk())))) {
-        /* held steps' ARP: tricks, their chances, then the steps' Players pages (locks: the player and its knobs), the
-         * ones with knobs for the step's player; a kit's: tricks and chances */
-        static const uint8_t RING[5] = {0, 0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
-        const int nr = is_drum(sel_trk()) ? 2 : 5;
-        int i = ui.trickpg ? ui.trickpg - 1 : ui.lockpg - 1 - P_PLAYERS + 2;
-        for (int n = 0; n < nr; n++) {
-            i = ((i + (e > 0 ? 1 : -1)) % nr + nr) % nr;
-            if (i < 2)
-                break;
-            ui.lockpg = RING[i];                 /* (pl_type: the step's player decides which have knobs) */
-            if (tp_page_param(RING[i] - 1, 0, sel_trk()) >= 0)
-                break;
-        }
-        ui.lockpg = RING[i];
-        ui.trickpg = (uint8_t)(i < 2 ? i + 1 : 0);
-        ui.touched = -1;
-        e = 0;
-    }
-    if (e && ui.lockpg && !lst.open) {           /* the lock editor: the module's other pages (the
-                                                  * track's own); a list open over it keeps SELECT for its rows */
-        int g = page_group(ui.lockpg - 1), f = PAGE_BTN[g].first, n = group_n(g), pg = ui.lockpg - 1 - f;
-        if (PAGE_BTN[g].btn == B_FX) {           /* the track's own: Character, Insert and Sends */
-            f = P_CHARACTER;
-            n = 3;
-            pg = ui.lockpg - 1 - f;
-        }
-        if (PAGE_BTN[g].btn == B_EDIT || PAGE_BTN[g].btn == B_ENV) {   /* EDIT's and ENV's in the track's own
-                                                  * order and set (knit: Osc 2 second; acid: no Env 2)*/
-            pg = grp_index(ui.lockpg - 1);
-            pg = ((pg < 0 ? 0 : pg + (e > 0 ? 1 : -1)) % n + n) % n;
-            ui.lockpg = (uint8_t)(grp_page(g, pg) + 1);
-        } else {
-            pg = ((pg + (e > 0 ? 1 : -1)) % n + n) % n;
-            ui.lockpg = (uint8_t)(f + pg + 1);
-        }
-        e = 0;
-    }
-    if (e) {
-        if (home_held())
-            set_tempo_x10((int)proj.tempo_x10 + accel(EN_SELECT, e) * 10);
-#if LOOM_CARD
-        else if (cfb.on)
-            fb_move((int)e);
-#endif
-        else if (lst.open)
-            list_move(e);
-        else
-            page_turn(e > 0 ? 1 : -1);
-    }
-    if ((e = ev[EN_ALGO]) != 0) {
-#if LOOM_CARD
-        if (cfb.on)
-            fb_move((int)e * FB_ROWS);             /* (a screen at a time) */
-        else
-#endif
-        if (lst.open)
-            list_change(e);
-        else if (page_btn_held(B_EDIT) && !is_aux(sel_trk())) {   /* EDIT held: ALGORITHM picks the engine */
-            ui.pick_engine = (uint8_t)eg_step(proj.trk[sel_trk()].par[TP_ENGINE], e > 0 ? 1 : -1);
-            if (ui.pick_engine != proj.trk[sel_trk()].par[TP_ENGINE])
-                action_run(A_ENGINE);
-        } else
-            track_step((int)e);
-    }
-    if ((e = ev[EN_PRESET]) != 0) {
-        if (home_held())
-            scene_go(scene_next(e > 0 ? 1 : -1), scene_when());
-        else
-            presets(e);
-    }
+    ui_enc(EN_SELECT, ev[EN_SELECT]);
+    ui_enc(EN_ALGO, ev[EN_ALGO]);
+    ui_enc(EN_PRESET, ev[EN_PRESET]);
     for (i = 0; i < 4; i++)
         if ((e = ev[EN_K1 + i]) != 0) {
             if (lst.open && !ui.card)

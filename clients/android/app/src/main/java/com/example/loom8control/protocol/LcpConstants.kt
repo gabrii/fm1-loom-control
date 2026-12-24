@@ -79,6 +79,10 @@ object LcpConstants {
     const val UI_NAV_STEP_MOVE_RIGHT = 11
     const val UI_NAV_ENGINE_NEXT = 12
     const val UI_NAV_ENGINE_PREV = 13
+    const val UI_NAV_GLO_MIX = 14
+    const val UI_NAV_FX_SENDS = 15
+    const val UI_NAV_ENV = 16
+    const val UI_NAV_LFO = 17
 
     // Built-in FM-1 keyboard default velocity (ui.c: engine_key(..., 127)), knob touch hold (900 ms),
     // and APC button tap-vs-hold thresholds (REC settings hold & Shift tap-to-cycle pages)
@@ -106,6 +110,7 @@ object LcpConstants {
     const val MSG_DRUM_STEPS = 0x50
     const val MSG_PLAYHEAD = 0x51
     const val MSG_TRACK_STEPS = 0x52
+    const val MSG_AUX_PATTERN_STATE = 0x53
 
     // Param descriptor flags
     const val PF_AVAIL = 1 shl 0
@@ -114,6 +119,7 @@ object LcpConstants {
     const val PF_LIVE = 1 shl 3
     const val PF_INACTIVE = 1 shl 4
     const val PF_LIST = 1 shl 5
+    const val PF_GLOBAL = 1 shl 6
     const val PK_EDITED = 1 shl 3
 
     // Sentinels & engine types
@@ -244,7 +250,7 @@ object LcpConstants {
         "Tom 1", "Tom 2", "Perc 1", "Perc 2", "Perc 3", "Perc 4",
     )
 
-    val DEFAULT_R1_NAMES = listOf("fx I", "fx II", "pan", "level")
+    val DEFAULT_R1_NAMES = listOf("master", "select", "presets", "algo")
     val DEFAULT_R2_NAMES = listOf("attack", "decay", "sustain", "release")
 
     data class Rgb8(val r: Int, val g: Int, val b: Int) {
