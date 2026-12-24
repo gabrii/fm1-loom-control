@@ -80,6 +80,7 @@ class LoomControlEngine(
         var pkind: Int,
         var pid: Int,
         var name: String,
+        var kitNote0: Int = 36,
     )
 
     private data class ParamModel(
@@ -574,7 +575,7 @@ class LoomControlEngine(
             if (!isConductor && tr.eng == LcpConstants.EG_KIT) {
                 val d = n % 12
                 if (d == 11) return
-                pitch = (kitNote0 + d) and 0x7F
+                pitch = (tr.kitNote0 + d) and 0x7F
             }
             if (susState == SustainState.ARMED) {
                 susState = SustainState.ON
@@ -828,7 +829,7 @@ class LoomControlEngine(
                                         middleView = MiddleView.DRUM_SEQ
                                     }
                                     val kch = tracks[cfg.kitTrack - 1].ch
-                                    val pitch = (kitNote0 + d - 1) and 0x7F
+                                    val pitch = (tracks[cfg.kitTrack - 1].kitNote0 + d - 1) and 0x7F
                                     heldPads[n]?.let { prev -> noteOff(prev.ch, prev.pitch) }
                                     heldPads[n] = HeldNote(kch, pitch, d)
                                     heldDrumStack.add(HeldDrum(n, d))
@@ -1286,7 +1287,15 @@ class LoomControlEngine(
                 val g7 = b(msg, 13)
                 val b7 = b(msg, 14)
                 val eng = b(msg, 10)
-                val (nm, _) = readStr(msg, 18)
+                val (nm, nextPos) = readStr(msg, 18)
+                val trkKit0 = if (nextPos < len - 1 && b(msg, nextPos) != LcpConstants.NONE7) {
+                    b(msg, nextPos)
+                } else {
+                    kitNote0
+                }
+                if (t == cfg.kitTrack && nextPos < len - 1 && b(msg, nextPos) != LcpConstants.NONE7) {
+                    kitNote0 = trkKit0
+                }
                 tracks[t - 1] = TrackModel(
                     ch = b(msg, 8) + 1,
                     midiOut = b(msg, 9),
@@ -1297,6 +1306,7 @@ class LoomControlEngine(
                     pkind = b(msg, 15),
                     pid = u14(b(msg, 16), b(msg, 17)),
                     name = nm.ifEmpty { LcpConstants.ENG_NAMES[eng] ?: "T$t" },
+                    kitNote0 = trkKit0,
                 )
                 padsDirty = true
                 if (!inSnap) uiDirty = true
@@ -1689,7 +1699,7 @@ class LoomControlEngine(
         val r2Crumb: String
         val auxInstPrefix = if (isAuxUi) "T$instTrack · " else ""
         if (shiftOn) {
-            r1Title = auxInstPrefix + (if (tr.eng == LcpConstants.EG_MIDI) "MIDI" else "LFO")
+            r1Title = auxInstPrefix + "LFO"
             r2Title = auxInstPrefix + when {
                 tr.eng == LcpConstants.EG_MIDI -> "MIDI"
                 tr.eng == LcpConstants.EG_KIT -> "Kit Filter"
@@ -2489,7 +2499,7 @@ class LoomControlEngine(
             sendLcp(LcpConstants.CMD_PRESET_STEP, cfg.kitTrack - 1, s7(dir), snd0)
             if (play == 0) {
                 val kch = tracks[cfg.kitTrack - 1].ch
-                val pitch = (kitNote0 + snd0) and 0x7F
+                val pitch = (tracks[cfg.kitTrack - 1].kitNote0 + snd0) and 0x7F
                 noteOn(kch, pitch, 100)
             }
             val nm = LcpConstants.DRUM_NAMES.getOrElse(snd0) { "D$hd" }
@@ -2961,6 +2971,7 @@ class LoomControlEngine(
             pkind = 0,
             pid = LcpConstants.NONE14,
             name = if (t == 1) "kit" else "T$t",
+            kitNote0 = kitNote0,
         )
     }
 

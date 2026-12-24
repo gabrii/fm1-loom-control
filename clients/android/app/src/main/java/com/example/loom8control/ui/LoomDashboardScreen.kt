@@ -948,7 +948,7 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
     return LoomDashboardState(
         themeIx = themeIx,
         linkStatus = LinkStatus.LINKED,
-        fwVersion = "v0.42.1",
+        fwVersion = "v0.43",
         rxCount = 1240,
         headerTrackText = "T2",
         headerTrackBgRgb = t2,

@@ -307,11 +307,11 @@ def test_08_piano_keys_audio_fm1_leds_auto_octave_sustain_and_snap(host_bin: str
     rig.sync(wait_ms=80, read_leds=True)
     rig.assert_fm1_leds(total=0)
 
-    # COND + Scale Snap: holding C#4 lights held black[8] cleanly (sibling snap loop removed in favor of PR #136 Players live LED mirror)
+    # COND + Scale Snap: holding C#4 dims held black[8] and lights snapped C4 white[11] full
     rig.fm1_do("param 2 brain 1", "param 9 x1 1")
     rig.press_key("C#4", vel=100)
     rig.sync(wait_ms=100, read_leds=True)
-    rig.assert_fm1_leds(white_indices=[], black_indices=[8])
+    rig.assert_fm1_leds(white_indices=[11], black_indices=[8])
     rig.release_key("C#4")
     rig.sync(wait_ms=80, read_leds=True)
     rig.assert_fm1_leds(total=0)

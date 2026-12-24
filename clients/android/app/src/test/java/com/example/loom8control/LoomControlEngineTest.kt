@@ -1348,4 +1348,66 @@ class LoomControlEngineTest {
         assertEquals("Routing", LcpConstants.pageNameFor(5, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
         assertEquals("Follow", LcpConstants.pageNameFor(7, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
     }
+
+    @Test
+    fun liveTrackInfoKitNote0UpdatesDrumPadsAndApcKeysMidSession() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        // Track 1 is EG_KIT, initially kitNote0 = 36 from HELLO_REPLY
+        val nm = "kit".toByteArray(Charsets.US_ASCII)
+        // Send MSG_TRACK_INFO with trailing kit0 = 48 (C3)
+        val payload = intArrayOf(
+            50, // rev
+            0,  // trk 0 (T1)
+            0, 1, LcpConstants.EG_KIT, 0, // ch, midiOut, eng, kslot
+            100, 50, 20, // r7, g7, b7
+            0, 127, 127, // pkind, pid lo/hi
+            nm.size,
+            *nm.map { it.toInt() and 0x7F }.toIntArray(),
+            48, // trailing kit0
+        )
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_INFO, *payload), 1100L)
+
+        // Select T1 (kit) and press white key C3 (MIDI note 48 -> d = 0 -> kitNote0 + 0 = 48)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 51, 0, 0, 0, 4), 1120L)
+        transport.drainMidiNotes()
+        engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 48, 100), 1150L)
+        val keyNotes = transport.drainMidiNotes()
+        assertEquals(1, keyNotes.size)
+        assertEquals(48, keyNotes[0][1].toInt() and 0x7F)
+
+        // Enter Drums mode via short-tap SOLO (83) and tap Kick pad (index 0 -> sound 1 -> kitNote0 + 0 = 48)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 83, 127), 1200L)
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), 83, 0), 1210L)
+        transport.drainMidiNotes()
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), LoomControlEngine.indexToPad(0).toByte(), 127), 1220L)
+        val padNotes = transport.drainMidiNotes()
+        assertEquals(1, padNotes.size)
+        assertEquals(48, padNotes[0][1].toInt() and 0x7F)
+    }
+
+    @Test
+    fun midiTrackShiftRow1TitleIsLfo() {
+        val transport = FakeTransport()
+        val engine = LoomControlEngine(transport)
+        bootLinkedSession(engine, transport, t0 = 1000L)
+        val nm = "midi".toByteArray(Charsets.US_ASCII)
+        val payload = intArrayOf(
+            60, // rev
+            1,  // trk 1 (T2)
+            1, 1, LcpConstants.EG_MIDI, 127, // ch, midiOut, eng, kslot
+            20, 80, 120, // r7, g7, b7
+            0, 127, 127, // pkind, pid lo/hi
+            nm.size,
+            *nm.map { it.toInt() and 0x7F }.toIntArray(),
+            LcpConstants.NONE7, // non-drum trailing byte
+        )
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_INFO, *payload), 1100L)
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 61, 1, 1, 0, 4), 1120L)
+
+        // Hold SHIFT (98)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1150L)
+        assertEquals("LFO", engine.buildUiState().row1Title)
+    }
 }

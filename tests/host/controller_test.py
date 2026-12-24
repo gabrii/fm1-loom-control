@@ -101,9 +101,11 @@ def decode_lcp(frame: bytes) -> dict | None:
         out.update(rev=d[0], ui_trk=d[1], inst_trk=d[2], dsound=d[3], page=d[4] if len(d) > 4 else None)
     elif msg == MSG_TRACK_INFO:
         nlen = d[12]
+        end = 13 + nlen
         out.update(rev=d[0], trk=d[1], ch=d[2], midi_out=d[3], eng=d[4], kslot=d[5],
                    rgb=(d[6], d[7], d[8]), pkind=d[9], pid=d[10] | (d[11] << 7),
-                   name=d[13 : 13 + nlen].decode("ascii"))
+                   name=d[13 : end].decode("ascii"),
+                   kit0=d[end] if len(d) > end else None)
     elif msg == MSG_PARAM_DESC:
         nlen = d[10]
         name = d[11 : 11 + nlen].decode("ascii")
@@ -205,12 +207,14 @@ def test_t01_handshake_and_reconnect():
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
     h = hellos[0]
-    assert h["ver"] == 1 and h["fw"] == (0, 42) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    assert h["ver"] == 1 and h["fw"] == (0, 43) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
     bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
     assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
     trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
     assert len(trks) == 8 and [t["trk"] for t in trks] == list(range(8))
     assert trks[0]["eng"] == 8  # T1 is EG_DRUMLINE
+    assert trks[0]["kit0"] == 36  # trailing kit_note0 on drum kit
+    assert trks[1]["kit0"] == 0x7F  # 0x7F on non-drum track
     assert trks[0]["rgb"] != (0, 0, 0)  # real theme RGB color reported
     pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:16]
     assert len(pdescs) == 16 and [p["pid"] for p in pdescs] == list(range(16))
@@ -519,7 +523,7 @@ def test_usb_unplug_stall_and_ble_failover():
     h1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 1]
     h2 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 2]
     assert h1 and h2 and h1[0] < h2[0], f"missing unplug/replug HELLO_REPLY: {h1} {h2}"
-    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 42) for m in msgs1)
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 43) for m in msgs1)
     # Between end of snapshot 1 and HELLO 2, tap PLAY must NOT have produced any TRANSPORT_STATE (TO_USB dropped!)
     e1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 1][0]
     between = [m for m in msgs1[e1 + 1 : h2[0]] if m.get("msg") == MSG_TRANSPORT]
@@ -992,15 +996,15 @@ def test_step_move_engine_step_and_seq_snap_leds():
         assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
     assert acks[20]["status"] == 2, f"expected ERR_UNSUP for engine step on COND: {acks[20]}"
 
-    # Verify held key LED on P_STEPS (holding C#4 lights black[3], clears on release; sibling snap loop removed in favor of PR #136 Players live LED mirror)
+    # Verify conductor-snap key LEDs on P_STEPS (holding C#4 dims black[3] and lights snapped C4 white[4] full, clears on release)
     led_lines = [ln for ln in out.splitlines() if "leds:" in ln and "white " in ln]
     assert len(led_lines) >= 2, f"expected 2 leds outputs, got: {led_lines}"
     m_down = re.search(r"white\s+(\S+)\s+black\s+(\S+)", led_lines[0])
     m_up = re.search(r"white\s+(\S+)\s+black\s+(\S+)", led_lines[1])
     assert m_down and m_up, f"unexpected leds format: {led_lines}"
-    w_down = [i for i, ch in enumerate(m_down.group(1)) if ch not in (".", "d")]
-    b_down = [i for i, ch in enumerate(m_down.group(2)) if ch not in (".", "d")]
-    assert len(w_down) == 0 and len(b_down) == 1, f"expected C#4 black key lit on P_STEPS, got {led_lines[0]}"
+    w_down = [(i, ch) for i, ch in enumerate(m_down.group(1)) if ch not in (".", "d")]
+    b_down = [(i, ch) for i, ch in enumerate(m_down.group(2)) if ch not in (".", "d")]
+    assert w_down == [(4, "#")] and b_down == [(3, "+")], f"expected snapped C4(#) white[4] + pressed C#4(+) black[3] on P_STEPS, got {led_lines[0]}"
     assert all(ch == "." for ch in m_up.group(2)), f"expected black LEDs cleared after release on P_STEPS, got {led_lines[1]}"
 
     # Verify cross-page step move + clean release (no stuck held pad!) + hardware OCT+ release

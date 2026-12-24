@@ -790,15 +790,15 @@ void app_redraw(void) { ui_redraw(); }
 #endif
 int app_sysex(const uint8_t *p, uint32_t n) { return ctl_sysex(p, n) || smp_frame(p, n); }
 
-/* the name over the eight tracks' inks woven as threads, in the default theme (pages.c THEME_BW: the splash comes
+/* the name, the eight tracks' inks woven as threads and the version, in the default theme (pages.c THEME_BW: the splash comes
  * before the project, so before the theme picked) */
 void app_splash(void)
 {
     const theme_t *t = &THEMES[THEME_BW];
     res_load();
     lcd_fill(0, 0, 240, 240, t->bg);
-    for (int32_t r0 = 0; r0 < 104; r0 += CV_ROWS) {   /* (taller than the canvas: in strips) */
-        strip_begin(104, r0, t->bg);
+    for (int32_t r0 = 0; r0 < 112; r0 += CV_ROWS) {   /* (taller than the canvas: in strips) */
+        strip_begin(112, r0, t->bg);
 #if LOOM_CARD
         const char *nm = "LOOM-8 SD";                /* (the card build's name: LOOM-8 SD) */
 #else
@@ -809,9 +809,8 @@ void app_splash(void)
         for (int i = 0; i < 8; i++)                  /* the warp: eight threads, each over and under the weft */
             for (int j = 0; j < 12; j++)
                 cv_rect(56 + i * 16, 44 + j * 3, 8, (i + j) & 1 ? 3 : 2, (i + j) & 1 ? t->ink[i] : t->panel2);
-        w = text_w(&FONT_B, "C O N T R O L");
-        cv_text((240 - w) / 2, 88, &FONT_B, "C O N T R O L", t->dim);
-        cv_blit(0, (uint32_t)(68 + r0));
+        cv_text((240 - text_w(&FONT_S, "CONTROL " APP_VERSION)) / 2, 88, &FONT_S, "CONTROL " APP_VERSION, t->dim);
+        cv_blit(0, (uint32_t)(76 + r0));
     }
 }
 
