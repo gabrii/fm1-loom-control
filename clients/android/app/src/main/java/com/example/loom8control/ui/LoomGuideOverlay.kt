@@ -1601,8 +1601,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "tr_stop",
-            title = "Stop All → Sequencer & Shift Panic",
-            detail = "Tap Stop All anytime (even while playing) to open or close the 16-step Sequencer on Rows 3–4. Shift + Stop All = Panic.",
+            title = "Stop All → Seq · Shift+Stop/Sel → Home/SEL",
+            detail = "Tap Stop All anytime to toggle the 16-step Sequencer. Hold Shift + Stop All for FM-1 HOME (back/Arrange) and Shift + Select for FM-1 SEL (settings).",
             durationMs = 4_400L,
         ),
     )
@@ -2889,16 +2889,16 @@ private fun buildFrame(
                             FingerPose(lerp(p0.x, pStop.x, k), lerp(p0.y, pStop.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
                         stopPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 950L) / 600f, badge = "SEQ", alpha = fingerAlpha)
-                        panicPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_850L) / 650f, badge = "PANIC!", alpha = fingerAlpha)
-                        else -> FingerPose(pStop.x, pStop.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                    }
+                    panicPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_850L) / 650f, badge = "HOME", alpha = fingerAlpha)
+                    else -> FingerPose(pStop.x, pStop.y, FingerPhase.HOVER, alpha = fingerAlpha)
                 }
-                caption = when {
-                    panicPressed -> "Shift + Stop All sends All-Notes-Off Panic"
-                    inPanicPhase -> "Hold Shift (right of Stop All) + tap Stop All for Panic"
-                    stopPressed -> "Stop All toggles the 16-step Sequencer on Rows 3–4 (playback keeps running)"
-                    else -> "Tap Stop All Clips anytime to open or close the 16-step Sequencer"
-                }
+            }
+            caption = when {
+                panicPressed -> "Shift + Stop All presses FM-1 HOME (back out of menus / go to Arrange)"
+                inPanicPhase -> "Hold Shift + Stop All for HOME · Hold Shift + Select for FM-1 SEL"
+                stopPressed -> "Stop All toggles the 16-step Sequencer on Rows 3–4 (playback keeps running)"
+                else -> "Tap Stop All for Sequencer · Shift + Stop All = HOME · Shift + Select = SEL"
+            }
             }
         }
     }
