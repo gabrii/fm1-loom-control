@@ -864,7 +864,7 @@ private fun KnobValueBar(
             val halfS = strokeW / 2f
             val innerH = (barH - strokeW).coerceAtLeast(1f)
             drawRoundRect(
-                color = palette.panel2,
+                color = palette.line,
                 topLeft = Offset(halfS, barTop + halfS),
                 size = Size((size.width - strokeW).coerceAtLeast(1f), innerH),
                 cornerRadius = CornerRadius(innerH / 2f, innerH / 2f),
@@ -887,22 +887,21 @@ private fun KnobValueBar(
             )
         } else {
             drawRoundRect(
-                color = palette.panel2,
+                color = palette.line,
                 topLeft = Offset(0f, barTop),
                 size = Size(size.width, barH),
                 cornerRadius = radius,
             )
 
             if (knob.showBar && knob.available && knob.isLinked) {
-                val minCap = max(barH * 0.55f, 4.dp.toPx())
                 if (knob.isBipolar) {
                     val mid = size.width / 2f
-                    val ofs = (knob.normalizedValue - 0.5f) * size.width
-                    val fillW = max(minCap, abs(ofs))
-                    val fillX = if (ofs >= 0f) {
-                        mid.coerceAtMost(size.width - fillW)
-                    } else {
-                        (mid - fillW).coerceAtLeast(0f)
+                    val halfH = barH / 2f
+                    val at = (knob.normalizedValue * size.width).coerceIn(0f, size.width)
+                    val (fillX, fillW) = when {
+                        at < mid - halfH -> at to (mid - at)
+                        at > mid + halfH -> mid to (at - mid)
+                        else -> (mid - halfH) to barH
                     }
                     drawRoundRect(
                         color = fillColor,
@@ -911,13 +910,15 @@ private fun KnobValueBar(
                         cornerRadius = radius,
                     )
                 } else {
-                    val fillW = max(minCap, knob.normalizedValue * size.width).coerceAtMost(size.width)
-                    drawRoundRect(
-                        color = fillColor,
-                        topLeft = Offset(0f, barTop),
-                        size = Size(fillW, barH),
-                        cornerRadius = radius,
-                    )
+                    if (knob.normalizedValue > 0f) {
+                        val fillW = max(barH, knob.normalizedValue * size.width).coerceAtMost(size.width)
+                        drawRoundRect(
+                            color = fillColor,
+                            topLeft = Offset(0f, barTop),
+                            size = Size(fillW, barH),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
             }
         }
@@ -947,12 +948,12 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
     return LoomDashboardState(
         themeIx = themeIx,
         linkStatus = LinkStatus.LINKED,
-        fwVersion = "v0.34",
+        fwVersion = "v0.42.1",
         rxCount = 1240,
         headerTrackText = "T2",
         headerTrackBgRgb = t2,
         headerSectionText = "ENV",
-        headerPageText = "Envelope",
+        headerPageText = "Amp env",
         headerSoundText = "warm bass *",
         headerEngineText = "knit",
         modePill = HeaderPillUi("SCNS 1", th.panel, th.dim),
@@ -975,7 +976,7 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
         ),
         row1Title = "FX > Sends",
         row1Crumb = "K1–K4",
-        row2Title = "ENV > Envelope",
+        row2Title = "ENV > Amp env",
         row2Crumb = "K5–K8",
         shiftActive = false,
         fixedVelocity = true,

@@ -1518,6 +1518,12 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
             detail = "Release the drum pad to watch all hits blended by color with a live playhead. Tap any Row 5 Track pad to exit.",
             durationMs = 4_600L,
         ),
+        GuideActionInfo(
+            id = "drm_kit_swap",
+            title = "Swap One Drum Sound (Hold + ▲/▼)",
+            detail = "Hold any drum pad and tap ▲/▼ to replace just that drum sound from another kit preset.",
+            durationMs = 4_200L,
+        ),
     )
 
     GuideTab.SOLO_MUTE -> listOf(
@@ -2357,7 +2363,7 @@ private fun buildFrame(
                 caption = "Hold BD Kick → Rows 3–4 isolate its 16 steps · tap pads to toggle hits"
             }
 
-            else -> { // drm_playhead
+            "drm_playhead" -> {
                 val exited = timeMs >= 3_550L
                 if (exited) {
                     fillTracksAnd2RowMeters(selectedTrackCol = 1)
@@ -2406,6 +2412,49 @@ private fun buildFrame(
                     }
                 }
                 caption = if (exited) "Row 5 Track tap closes Drum Seq back to live meters" else "All-Drums view with live sweeping playhead — tap Row 5 to exit"
+            }
+
+            else -> { // drm_kit_swap
+                softBg[1] = brightWhite; softFg[1] = palette.bg; softGlow[1] = brightWhite
+                fillTracksAnd2RowMeters(selectedTrackCol = 0, showMeters = false)
+                drawDrumPads()
+                val kickSteps = setOf(0, 4, 8, 12)
+                for (s in 0 until 16) {
+                    val r = 2 + (s / 8)
+                    val c = s % 8
+                    val on = kickSteps.contains(s)
+                    pads[r][c] = PadVisual(
+                        color = if (on) drumColors[0] else offPad,
+                        label = (s + 1).toString(),
+                        borderColor = if (on) drumColors[0] else null,
+                        textColor = if (on) palette.bg else palette.dim,
+                    )
+                }
+                holdAnchor = HoldAnchor(ApcTarget.Pad(0, 0), "HOLD BD")
+                val upTap = timeMs in 1_300L until 2_000L
+                val upTap2 = timeMs in 2_600L until 3_300L
+                if (upTap || upTap2) {
+                    bottomBg[0] = brightWhite; bottomFg[0] = palette.bg; bottomGlow[0] = brightWhite
+                } else {
+                    bottomBg[0] = redBtnLit; bottomFg[0] = brightWhite
+                }
+                primaryFinger = { m ->
+                    val pUp = m.touchPointOf(ApcTarget.Bottom(0))
+                    val pStart = m.touchPointOf(ApcTarget.Pad(2, 2))
+                    when {
+                        timeMs < 1_300L -> {
+                            val k = easeInOut(timeMs / 1_300f)
+                            FingerPose(lerp(pStart.x, pUp.x, k), lerp(pStart.y, pUp.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                        }
+                        upTap -> FingerPose(pUp.x, pUp.y, FingerPhase.PRESS, tapPulse = (timeMs - 1_300L) / 700f, badge = "KIT ▲", alpha = fingerAlpha)
+                        upTap2 -> FingerPose(pUp.x, pUp.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_600L) / 700f, badge = "KIT ▲", alpha = fingerAlpha)
+                        else -> FingerPose(pUp.x, pUp.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                    }
+                }
+                caption = when {
+                    upTap || upTap2 -> "Swaps just the held drum sound (BD Kick) across kit presets"
+                    else -> "Hold BD Kick + tap ▲/▼ to replace only that drum from another kit"
+                }
             }
         }
 
@@ -2619,8 +2668,8 @@ private fun buildFrame(
                 }
                 caption = when {
                     timeMs >= 2_550L -> "◀ / ▶ paginate Scenes, Track Sequencer & Drum Sequencer when available"
-                    upTap -> "▲ / ▼ step presets & kits on the selected track"
-                    else -> "Bottom-left arrows: ▲/▼ step presets · blinking ◀/▶ paginate"
+                    upTap -> "▲ / ▼ step presets · Shift+▲/▼ step engine · Hold Drum+▲/▼ swaps one kit drum"
+                    else -> "▲/▼ presets · Shift+▲/▼ engine · Hold Drum+▲/▼ kit swap · blinking ◀/▶ paginate"
                 }
             }
 
@@ -2804,7 +2853,7 @@ private fun buildFrame(
                             val p0 = m.touchPointOf(ApcTarget.SoftKey(4))
                             FingerPose(lerp(p0.x, pStop.x, k), lerp(p0.y, pStop.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        stopPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 950L) / 600f, badge = "STOP", alpha = fingerAlpha)
+                        stopPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 950L) / 600f, badge = "SEQ", alpha = fingerAlpha)
                         panicPressed -> FingerPose(pStop.x, pStop.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_850L) / 650f, badge = "PANIC!", alpha = fingerAlpha)
                         else -> FingerPose(pStop.x, pStop.y, FingerPhase.HOVER, alpha = fingerAlpha)
                     }
@@ -2812,8 +2861,8 @@ private fun buildFrame(
                 caption = when {
                     panicPressed -> "Shift + Stop All sends All-Notes-Off Panic"
                     inPanicPhase -> "Hold Shift (right of Stop All) + tap Stop All for Panic"
-                    stopPressed -> "Stop All stops playback, clears sustain & opens Track Sequencer"
-                    else -> "Tap Stop All Clips to stop & enter the 16-step Sequencer"
+                    stopPressed -> "Stop All toggles the 16-step Sequencer on Rows 3–4 (playback keeps running)"
+                    else -> "Tap Stop All Clips anytime to open or close the 16-step Sequencer"
                 }
             }
         }

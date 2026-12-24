@@ -1243,7 +1243,7 @@ private fun SettingsTabContent(
             }
 
             Text(
-                text = "LOOM-8 Control v0.9.0  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
+                text = "LOOM-8 Control v0.9.1  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
                 color = palette.faint,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -1425,7 +1425,7 @@ fun DevicesTabPreview() {
             dashboard = LoomDashboardState(
                 themeIx = 2,
                 linkStatus = LinkStatus.LINKED,
-                fwVersion = "v0.33",
+                fwVersion = "v0.42.1",
                 linkDotRgb = LcpConstants.STATUS_OK,
             ),
             connection = ConnectionState(
@@ -1525,7 +1525,7 @@ fun DevicesStoppedPreview() {
 fun SettingsTabPreview() {
     LOOM8ControlTheme {
         ConnectionSettingsOverlay(
-            dashboard = LoomDashboardState(themeIx = 2, linkStatus = LinkStatus.LINKED, fwVersion = "v0.33"),
+            dashboard = LoomDashboardState(themeIx = 2, linkStatus = LinkStatus.LINKED, fwVersion = "v0.42.1"),
             connection = ConnectionState(serviceRunningInBackground = true),
             config = LoomConfig(),
             hasBluetoothPermissions = true,
