@@ -323,25 +323,35 @@ def test_09_knobs_mirrored_shift_and_discrete_quantization(host_bin: str):
     rig.boot()
     rig.tap_track(2)
 
-    # Continuous knob K4 (Level, 0..127) responds immediately on 1 tick & jumps FM-1 to Sends
-    rig.turn_knob(4, +1)
+    # K1..K4 are always the FM-1's own top encoders. K1 (master, continuous) responds immediately on 1 tick,
+    # and leaves the FM-1 on the page it was on
+    rig.assert_tosc(p_name1="master", p_name2="select", p_name3="presets", p_name4="algo", p_val1="100")
+    rig.turn_knob(1, -1)
     rig.sync(wait_ms=120)
-    rig.assert_fm1(page="Sends")
+    rig.assert_tosc(p_val1="99")
+    rig.assert_fm1(page="Steps")
 
-    # Discrete Shift+K1 (LFO shape, few options): 1..3 ticks quantized (0 LCP frames), 6 ticks sends +1 step!
+    # K5..K8 are the FM-1's page. Discrete K5 (LFO type, few options): 1..3 ticks quantized (0 LCP frames),
+    # 6 ticks sends +1 step, and the FM-1's new value comes back
+    rig.fm1_do("tap LFO")
+    rig.assert_tosc(p_name5="type", p_val5="off")
     rig.tosc.drain_loom()
-    rig.turn_knob(1, +1, shift=True)
-    rig.turn_knob(1, +2, shift=True)
+    rig.turn_knob(5, +1)
+    rig.turn_knob(5, +2)
     sx0, _ = rig.tosc.drain_loom()
-    assert len(sx0) == 0, f"Expected discrete LFO shape ticks to quantize, got {sx0}"
-    rig.turn_knob(1, +3, shift=True)
-    sx1, _ = rig.tosc.drain_loom()
-    assert len(sx1) == 1 and sx1[0][5] == 0x07 and sx1[0][9] == 1, f"Expected single +1 quantized step, got {sx1}"
+    assert len(sx0) == 0, f"Expected discrete LFO type ticks to quantize, got {sx0}"
+    rig.turn_knob(5, +3)
+    assert len(rig.tosc.tx_loom_sysex) == 1, f"Expected a single quantized step, got {rig.tosc.tx_loom_sysex}"
+    assert rig.tosc.tx_loom_sysex[0][5] == 0x07 and rig.tosc.tx_loom_sysex[0][9] == 1
+    rig.sync(wait_ms=120)
+    rig.assert_tosc(p_val5="wave", p_name6="rate")
 
-    # Bidirectional: FM-1 hardware changes T2 Level -> TouchOSC updates to exact formatted dB value!
-    rig.fm1_do("param 2 level 77")
-    rig.assert_tosc(p_name4="level", p_val4="-6.8 dB")
-    rig.assert_fm1(param=(2, 48, 77))
+    # Bidirectional: the FM-1's own ALGORITHM encoder changes the track -> K4's value follows
+    rig.assert_tosc(p_val4="T2")
+    rig.fm1_do("turn ALGO 1")
+    rig.assert_tosc(p_val4="T3")
+    rig.fm1_do("turn ALGO -1")
+    rig.assert_tosc(p_val4="T2")
 
     # Bottom-row screen mirroring: switching FM-1 to ENV mirrors K5..K8 to attack/decay/sustain/release
     rig.fm1_do("tap ENV")
@@ -350,7 +360,7 @@ def test_09_knobs_mirrored_shift_and_discrete_quantization(host_bin: str):
     rig.turn_knob(5, +5)
     rig.sync(wait_ms=140)
     assert rig.tosc.text("p_val5") != atk_before, f"Expected K5 to change attack from {atk_before!r}"
-    print("  [PASS] E2E-09 Knobs: continuous 1:1 Sends jump, discrete Shift quantization, screen mirror & FM-1 sync")
+    print("  [PASS] E2E-09 Knobs: continuous 1:1 top encoders, discrete quantization, screen mirror & FM-1 sync")
 
 
 def test_10_free_arrows_navigation_and_preset_step(host_bin: str):
