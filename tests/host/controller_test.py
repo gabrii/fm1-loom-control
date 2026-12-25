@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HOST = ROOT / "app/build/host/loom_host"
+HOST = Path(os.environ.get("LOOM_HOST", ROOT / "app/build/host/loom_host"))   # (the card build's: loom-card_host)
 
 HDR = bytes([0x7D, 0x4C, 0x50, 0x01])
 
@@ -32,12 +32,16 @@ CMD_PATTERN_SELECT = 0x11
 CMD_BYE = 0x13
 CMD_DRUM_STEPS_GET = 0x14
 CMD_DRUM_STEP_TOGGLE = 0x15
+CMD_SCENE_CLEAR = 0x16
 CMD_PATTERN_CLEAR = 0x17
 CMD_UI_NAV = 0x18
 CMD_PATTERN_CLONE = 0x19
 CMD_TRACK_STEPS_GET = 0x1A
 CMD_STEP_PAD = 0x1B
 CMD_BRAIN_KEY = 0x1C
+CMD_CLIP_PASTE = 0x1D
+CMD_PATTERN_LEN = 0x1E
+CMD_MENU_ROW = 0x1F
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -59,6 +63,8 @@ MSG_DRUM_STEPS = 0x50
 MSG_PLAYHEAD = 0x51
 MSG_TRACK_STEPS = 0x52
 MSG_AUX_PATTERNS = 0x53
+MSG_MENU = 0x54
+MSG_MENU_ROW = 0x55
 
 
 def s7(v: int) -> int:
@@ -166,6 +172,13 @@ def decode_lcp(frame: bytes) -> dict | None:
         for i in range(5):
             u |= d[9 + i] << (7 * i)
         out.update(rev=d[0], pats=list(d[1:5]), cued=list(d[5:9]), used=u)
+    elif msg == MSG_MENU:
+        out.update(flags=d[0], gen=d[1], depth=d[2], n=d[3], sel=d[4], first=d[5] | (d[6] << 7),
+                   total=d[7] | (d[8] << 7), title=d[10 : 10 + d[9]].decode("ascii"))
+    elif msg == MSG_MENU_ROW:
+        nlen = d[3]
+        out.update(gen=d[0], row=d[1], type=d[2] & 7, off=bool(d[2] & 8), opens=bool(d[2] & 16),
+                   name=d[4 : 4 + nlen].decode("ascii"), val=d[5 + nlen : 5 + nlen + d[4 + nlen]].decode("ascii"))
     return out
 
 
@@ -671,17 +684,17 @@ def test_ui_nav_global_arp():
         "wait 80",
         sx(CMD_UI_NAV, 9, 7),               # op=7 -> B_SEQ (P_STEPS=2)
         "wait 80",
-        sx(CMD_UI_NAV, 7, 18),              # op=18 -> invalid -> ERR_FORMAT (5)
+        sx(CMD_UI_NAV, 7, 19),              # op=19 -> invalid -> ERR_FORMAT (5)
         "wait 40",
     ])
     acks = {m["req"]: m for m in msgs if m.get("msg") == MSG_ACK}
     for r in (3, 4, 5, 6, 8, 9, 10, 11, 12):
         assert acks[r]["status"] == 0, f"UI_NAV req={r} failed: {acks[r]}"
-    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=18: {acks[7]}"
+    assert acks[7]["status"] == 5, f"expected ERR_FORMAT for op=19: {acks[7]}"
     pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
     for p in (24, 27, 28, 19, 18, 4, 10, 22, 2):
         assert p in pages, f"expected wire page {p} in {pages}"
-    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Mix/FX Sends/Arp/LFO/Edit/Env/Seq nav & op>=18 ERR_FORMAT")
+    print("  ok   LCP_CMD_UI_NAV (0x18): Global/Mix/FX Sends/Arp/LFO/Edit/Env/Seq nav & op>=19 ERR_FORMAT")
 
 
 def test_v038_adaptations():
@@ -1231,6 +1244,199 @@ def test_top_encoders_and_aux_patterns_seq():
     print("  ok   Top 4 encoders (master/select/presets/algo), AUX_PATTERN_STATE(0x53), WEAVE/MOD patterns+steps & aux mutes")
 
 
+def sx(cmd, req, *a):
+    return f"sysex {lcp_hex(cmd, req, *a)}"
+
+
+def len14(n):
+    return n & 0x7F, n >> 7
+
+
+def acks_of(msgs):
+    return {m["req"]: m["status"] for m in msgs if m.get("msg") == MSG_ACK}
+
+
+def steps_reply(msgs, req):
+    """The TRACK_STEPS sent right after the ACK of TRACK_STEPS_GET req."""
+    i = next(i for i, m in enumerate(msgs) if m.get("msg") == MSG_ACK and m["req"] == req)
+    return next(m for m in msgs[i + 1:] if m.get("msg") == MSG_TRACK_STEPS)
+
+
+def test_clip_paste_patterns_and_undo():
+    K = lambda req, *a: sx(CMD_CLIP_PASTE, req, 0, *a)     # src_trk, src_pat, src_idx, dst_trk, dst_pat, dst_idx, flags
+    G = lambda req, trk, pg: sx(CMD_TRACK_STEPS_GET, req, trk, pg)
+    _, msgs = run_scenario([
+        "wait 100", "step 2 1 1 60 110", "step 2 1 5 64 100", "step 3 1 2 62 90", "lock 2 1 1 cut 42",
+        sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        K(2, 1, 0, 0, 3, 2, 0, 1), "wait 80",              # T2 P1 -> T4 P3 (empty), and go there
+        G(3, 3, 0), "wait 40",
+        K(4, 1, 0, 0, 2, 0, 0, 1), "wait 40",              # onto T3 P1 (in use) without the overwrite bit
+        K(5, 1, 0, 0, 2, 0, 0, 3), "wait 80",              # ... with it
+        G(6, 2, 0), "wait 40",
+        sx(CMD_UI_NAV, 7, 18), "wait 80",                  # undo: T3's own steps are back
+        G(8, 2, 0), "wait 40",
+        sx(CMD_UI_NAV, 9, 18), "wait 40",                  # one stage: nothing left
+        K(10, 1, 0, 0, 0, 3, 0, 1), "wait 40",             # a synth's onto the kit
+        K(11, 1, 5, 0, 3, 5, 0, 1), "wait 40",             # an empty source
+        K(12, 1, 0, 0, 1, 0, 0, 3), "wait 40",             # onto itself
+        sx(CMD_PATTERN_CLONE, 13, 1, 0, 6, 1), "wait 80",  # the older command, one undo too
+        sx(CMD_UI_NAV, 14, 18), "wait 80",
+        sx(CMD_PATTERN_CLEAR, 15, 1, 0), "wait 80",        # clearing a track not shown undoes on that track
+        sx(CMD_UI_NAV, 16, 18), "wait 80",
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (2, 4, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16)] == [0, 3, 0, 0, 4, 6, 4, 1, 0, 0, 0, 0], a
+    assert steps_reply(msgs, 3)["steps"] == 0b10001
+    assert steps_reply(msgs, 6)["steps"] == 0b10001
+    assert steps_reply(msgs, 8)["steps"] == 0b10
+    pats = [m for m in msgs if m.get("msg") == MSG_PATTERNS]
+    assert any(p["pats"][3] == 2 for p in pats)
+    used = lambda p, t, n: p["used"] >> (t * 8 + n) & 1
+    assert any(used(p, 1, 6) for p in pats) and not used(pats[-1], 1, 6), "undo of a clone"
+    assert any(not used(p, 1, 0) for p in pats) and used(pats[-1], 1, 0), "undo of a clear"
+    print("  ok   CLIP_PASTE (0x1D) patterns across tracks, overwrite guard, kinds, undo of paste/clone/clear")
+
+
+def test_clip_paste_bars_and_length():
+    B = lambda req, *a: sx(CMD_CLIP_PASTE, req, 1, *a)
+    G = lambda req, trk, pg: sx(CMD_TRACK_STEPS_GET, req, trk, pg)
+    _, msgs = run_scenario([
+        "wait 100", "step 2 1 1 60 110", "step 2 1 3 64 100", "step 3 1 2 62 90",
+        sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1), "wait 40", sx(CMD_UI_NAV, 3, 7), "wait 40",
+        sx(CMD_PATTERN_LEN, 4, 1, *len14(16)), "wait 60",
+        B(5, 1, 0, 0, 1, 0, 2, 1), "wait 60",              # bar 1 -> bar 3: the pattern made 48 long
+        G(6, 1, 2), "wait 40",
+        sx(CMD_UI_NAV, 7, 18), "wait 60", G(8, 1, 0), "wait 40",
+        sx(CMD_PATTERN_LEN, 9, 1, *len14(256)), "wait 60", G(10, 1, 15), "wait 40",
+        sx(CMD_UI_NAV, 11, 18), "wait 60", G(12, 1, 15), "wait 40",   # the bar shown is one it still has
+        B(13, 1, 0, 0, 2, 0, 1, 1), "wait 60",             # onto another track's bar 2
+        sx(CMD_SELECT_TRACK, 14, 2), "wait 40", G(15, 2, 1), "wait 40",
+        B(16, 1, 0, 0, 0, 0, 1, 1), "wait 40",             # onto a kit
+        B(17, 1, 0, 0, 1, 0, 16, 1), "wait 40",            # past the last bar
+        sx(CMD_PATTERN_LEN, 18, 1, *len14(257)), "wait 40",
+        sx(CMD_PATTERN_LEN, 19, 1, 0, 0), "wait 40",
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (4, 5, 7, 9, 11, 13, 16, 17, 18, 19)] == [0, 0, 0, 0, 0, 0, 6, 1, 1, 1], a
+    s = steps_reply(msgs, 6)
+    assert (s["pg"], s["len"], s["steps"]) == (2, 48, 0b101), s
+    assert steps_reply(msgs, 8)["len"] == 16
+    s = steps_reply(msgs, 10)
+    assert (s["pg"], s["len"]) == (15, 256), s
+    s = steps_reply(msgs, 12)
+    assert (s["pg"], s["len"]) == (0, 16), s
+    s = steps_reply(msgs, 15)
+    assert (s["pg"], s["steps"]) == (1, 0b101), s
+    print("  ok   CLIP_PASTE bars within and across tracks, PATTERN_LEN (0x1E) 1..256, undo, range guards")
+
+
+def test_clip_paste_aux():
+    _, msgs = run_scenario([
+        "wait 100", sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 12), "wait 40",
+        sx(CMD_STEP_PAD, 3, 12, 0, 5, 1), "wait 20", sx(CMD_STEP_PAD, 4, 12, 0, 5, 0), "wait 40",
+        sx(CMD_CLIP_PASTE, 5, 1, 12, 0, 0, 12, 0, 1, 1), "wait 60",      # WEAVE bar 1 -> 2
+        sx(CMD_TRACK_STEPS_GET, 6, 12, 1), "wait 40",
+        sx(CMD_CLIP_PASTE, 7, 1, 12, 0, 0, 12, 0, 4, 1), "wait 40",      # WEAVE has 4 bars
+        sx(CMD_PATTERN_LEN, 8, 12, *len14(65)), "wait 40",
+        sx(CMD_UI_NAV, 9, 18), "wait 60",
+        sx(CMD_CLIP_PASTE, 10, 0, 12, 0, 0, 1, 1, 0, 1), "wait 40",      # WEAVE onto a synth
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (5, 7, 8, 9, 10)] == [0, 1, 1, 0, 6], a
+    s = steps_reply(msgs, 6)
+    assert (s["pg"], s["steps"]) == (1, 0b100000) and s["len"] >= 32, s
+    print("  ok   CLIP_PASTE on WEAVE: bars, its 4-bar limit, undo, kinds")
+
+
+def test_clip_paste_mod():
+    """MOD's lanes: a bar within a 64-step page, onto another page (a new lane) and a whole pattern."""
+    G = lambda req, pg: sx(CMD_TRACK_STEPS_GET, req, 13, pg)
+    M = lambda req, *a: sx(CMD_CLIP_PASTE, req, *a)
+    _, msgs = run_scenario([
+        "wait 100", "modlane 1 2 cut step", "scenemod 1 1", "modval 1 2 cut 1 40 4 90",
+        sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 13), "wait 60",
+        M(3, 1, 13, 0, 0, 13, 0, 1, 1), "wait 60", G(4, 1), "wait 40",
+        M(5, 1, 13, 0, 0, 13, 0, 5, 1), "wait 60", G(6, 5), "wait 40",
+        M(7, 0, 13, 0, 0, 13, 2, 0, 1), "wait 80", G(8, 5), "wait 40",
+        sx(CMD_UI_NAV, 9, 18), "wait 40",
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (3, 5, 7, 9)] == [0, 0, 0, 4], a
+    for req, pg in ((4, 1), (6, 5), (8, 5)):
+        s = steps_reply(msgs, req)
+        assert (s["pg"], s["steps"]) == (pg, 0b1001), (req, s)
+    print("  ok   CLIP_PASTE on MOD: bars on the same and another page, whole pattern, no false undo")
+
+
+def test_clip_paste_scenes():
+    C = lambda req, src, dst, fl: sx(CMD_CLIP_PASTE, req, 2, 0, 0, src, 0, 0, dst, fl)
+    _, msgs = run_scenario([
+        "wait 100", "step 2 1 1 60 110", "step 2 3 1 60 110", sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        sx(CMD_PATTERN_SELECT, 2, 1, 2), "wait 60",        # scene 1 plays T2 P3
+        C(3, 0, 4, 1), "wait 80",                          # -> scene 5, and there
+        C(4, 0, 4, 1), "wait 40",                          # in use: asks for the overwrite bit
+        sx(CMD_PATTERN_SELECT, 5, 1, 0), "wait 60",        # scene 5: T2 P1
+        C(6, 0, 4, 3), "wait 80",                          # over the scene playing: P3 again
+        sx(CMD_UI_NAV, 7, 18), "wait 80",                  # undone: P1, live
+        C(8, 9, 10, 1), "wait 40", C(9, 0, 0, 3), "wait 40",
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (3, 4, 6, 7, 8, 9)] == [0, 3, 0, 0, 4, 1], a
+    assert [m for m in msgs if m.get("msg") == MSG_SCENE_STATE][-1]["active"] == 4
+    assert [m for m in msgs if m.get("msg") == MSG_SCENE_MASK][-1]["mask"] >> 4 & 1
+    seen = [m["pats"][1] for m in msgs if m.get("msg") == MSG_PATTERNS]
+    runs = [p for i, p in enumerate(seen) if i == 0 or p != seen[i - 1]]
+    assert runs == [0, 2, 0, 2, 0], f"T2's pattern through paste and undo: {runs}"
+    print("  ok   CLIP_PASTE scenes: onto empty, guarded, over the one playing, undone live")
+
+
+def menu_state(msgs):
+    """The menu as an app keeps it: the last header and its rows."""
+    head, rows = None, {}
+    for m in msgs:
+        if m.get("msg") == MSG_MENU:
+            if head and m["gen"] != head["gen"]:
+                rows = {}
+            head = m
+        elif m.get("msg") == MSG_MENU_ROW and head and m["gen"] == head["gen"]:
+            rows[m["row"]] = m
+    return head, [rows.get(i) for i in range(head["n"])] if head else []
+
+
+def test_menu_mirror():
+    pre = ["wait 100", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 300", sx(CMD_UI_NAV, 2, 4), "wait 100",
+           sx(CMD_UI_NAV, 3, 0), "wait 400"]
+    h, rows = menu_state(run_scenario(pre)[1])
+    assert h["flags"] == 1 and h["depth"] == 0 and all(rows), (h, rows)
+    names = [r["name"] for r in rows]
+    st = names.index("Settings")
+    assert rows[st]["type"] == 3
+    step = [*pre, sx(CMD_MENU_ROW, 4, h["gen"], st, 0), "wait 400"]
+    h2, rows2 = menu_state(run_scenario(step)[1])
+    assert h2["title"] == "Settings" and h2["depth"] == 1 and all(rows2) and h2["gen"] != h["gen"]
+    mi = next(i for i, r in enumerate(rows2) if r["name"] == "Playing")
+    step += [sx(CMD_MENU_ROW, 5, h["gen"], 0, 0), "wait 60",            # a tap on the list before: refused
+             sx(CMD_MENU_ROW, 6, h2["gen"], mi, 0), "wait 400"]
+    _, msgs = run_scenario(step)
+    h3, rows3 = menu_state(msgs)
+    assert acks_of(msgs)[5] == 3 and h3["depth"] == 2 and all(rows3), h3
+    v = next(i for i, r in enumerate(rows3) if r["type"] == 4)          # a value: turned at once, the list stays
+    turn = [*step, sx(CMD_MENU_ROW, 7, h3["gen"], v, 1), "wait 200", sx(CMD_MENU_ROW, 8, h3["gen"], v, 0x7F), "wait 200"]
+    _, msgs = run_scenario(turn)
+    vals = [m["val"] for m in msgs if m.get("msg") == MSG_MENU_ROW and m["gen"] == h3["gen"] and m["row"] == v]
+    assert len(set(vals)) >= 2 and menu_state(msgs)[0]["flags"] == 1, vals
+    h4, _ = menu_state(run_scenario([*step, sx(CMD_UI_NAV, 9, 3), "wait 200"])[1])
+    assert h4["title"] == "Settings"
+    h5, _ = menu_state(run_scenario([*step, *[x for r in (9, 10, 11) for x in (sx(CMD_UI_NAV, r, 3), "wait 200")]])[1])
+    assert h5["flags"] == 0
+    off = run_scenario([x.replace(lcp_hex(CMD_HELLO, 1, 0x7F, 1, 50), lcp_hex(CMD_HELLO, 1, 0x7F, 0, 50)) for x in pre])[1]
+    assert not any(m.get("msg") in (MSG_MENU, MSG_MENU_ROW) for m in off), "an older app gets none"
+    print("  ok   SEL menus (0x54/0x55/0x1F): rows, submenus, values, back, stale taps, silent without the cap")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -1249,6 +1455,12 @@ def main():
     test_drum_sound_preset_step()
     test_param_list_flag()
     test_top_encoders_and_aux_patterns_seq()
+    test_clip_paste_patterns_and_undo()
+    test_clip_paste_bars_and_length()
+    test_clip_paste_aux()
+    test_clip_paste_mod()
+    test_clip_paste_scenes()
+    test_menu_mirror()
     print("ALL LCP HOST TESTS PASSED")
 
 

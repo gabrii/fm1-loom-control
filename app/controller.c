@@ -51,7 +51,7 @@ static void ctl_ble_push(const uint8_t *f, uint32_t n)
 
 /* ---- Main-loop session, RX buffer, snapshot cursor and wire-byte delta cache ---- */
 #define CTL_RX_MAX 16u
-#define CTL_CAPS_SUP (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_DRUM_HITS | LCP_CAP_AUTO_SNAP | LCP_CAP_PATSONG)
+#define CTL_CAPS_SUP (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_DRUM_HITS | LCP_CAP_AUTO_SNAP | LCP_CAP_PATSONG | LCP_CAP_MENU)
 
 enum {
     SNAP_IDLE = 0,
@@ -78,6 +78,8 @@ static struct {
     uint8_t c_pdesc[LCP_NPARAM], c_pval[LCP_NPARAM], c_plive[LCP_NPARAM], c_pflags[LCP_NPARAM];
     uint8_t mpeak[NTRK], msent[NTRK];
     uint8_t ext_trk, dw_trk, dw_pg, tw_trk, tw_pg, flags;
+    uint8_t menu_gen;
+    uint16_t menu_id, menu_h, menu_row_h[LIST_ROWS];
 } ctl;
 #define CTL_F_REC_HOLD 1u
 #define CTL_F_STEP_HLD 2u
@@ -842,12 +844,13 @@ static void ctl_clear_lanes(int t, int p)
         }
 }
 
-static int ctl_pat_select(int t, int p)
+static int ctl_pat_select(int t, int p, int pasted)   /* pasted: the undo's stage is the paste's, kept */
 {
     if (t == AUX_WEAVE) {
         if (p == LCP_NONE_7)
             return LCP_ERR_RANGE;
-        undo_arr();
+        if (!pasted)
+            undo_arr();
         pats.scene[cur_scene()].weave = (uint8_t)p;
         seq.wv_ppat = (uint8_t)p;
         ui.bar = 0;
@@ -855,7 +858,8 @@ static int ctl_pat_select(int t, int p)
         return LCP_ERR_OK;
     }
     if (t == AUX_MOD) {
-        undo_arr();
+        if (!pasted)
+            undo_arr();
         pats.scene_mod[cur_scene()] = p == LCP_NONE_7 ? 0u : (uint8_t)(p + 1);
         if (p != LCP_NONE_7)
             ui.mod_pat = (uint8_t)p;
@@ -874,7 +878,8 @@ static int ctl_pat_select(int t, int p)
             mark_dirty();
         }
     } else if (pat_none(t)) {
-        undo_arr();
+        if (!pasted)
+            undo_arr();
         pats.scene[cur_scene()].pat[t] = (uint8_t)p;
         seq.pcue[t] = 0xFF;
         if (p != cur_pat(t))
@@ -887,9 +892,213 @@ static int ctl_pat_select(int t, int p)
     return LCP_ERR_OK;
 }
 
+/* ---- The clipboard: what the FM-1's COPY and PASTE do, for any source and place (its own clipboard is set too) ---- */
+/* MOD's lanes of pattern sp over dp's: all of them (sb < 0), or bar sb's steps onto bar db. 1: some found no room */
+static int ctl_mod_paste(int sp, int sb, int dp, int db)
+{
+    const int all = sb < 0, n = all ? PAGE_STEPS : 16;
+    int full = 0;
+    if (all) {
+        pats.mod[dp] = pats.mod[sp];
+        ctl_clear_lanes(AUX_MOD, dp);
+    } else {
+        for (int k = 0; k < NLANE; k++)
+            if (lane_on(&pats.lane[k], db * 16) && lane_is_mod(&pats.lane[k]) && lane_mod_pat(&pats.lane[k]) == dp)
+                memset(&pats.lane[k].val[LV(db * 16)], LOCK_NONE, 16u);
+        if (md_len(&pats.mod[dp]) < (db + 1) * 16)
+            md_len_set(&pats.mod[dp], (db + 1) * 16);
+    }
+    for (int k = 0; k < NLANE; k++) {
+        const lane_t *l = &pats.lane[k];
+        if (!l->used || !lane_is_mod(l) || lane_mod_pat(l) != sp || (!all && !lane_on(l, sb * 16)))
+            continue;
+        int from = all ? 0 : (int)LV(sb * 16), to = all ? lane_page(l) * PAGE_STEPS : db * 16;
+        int d = lalloc(l->trk, (l->pat & ~7) | dp, l->param, to);
+        if (d < 0) full = 1;
+        else memcpy(&pats.lane[d].val[LV(to)], &l->val[from], (size_t)n);
+    }
+    seq.mod_edit = 1;
+    return full;
+}
+static int ctl_paste(int kind, int st, int sp, int sb, int dt, int dp, int db, uint8_t fl)
+{
+    const int bar = kind == LCP_CLIP_BAR, nb = dt == AUX_WEAVE ? WV_NSTEP / 16 : NSTEP / 16;
+    int full = 0;
+    if (kind > LCP_CLIP_BAR || st < 0 || dt < 0 || sp >= NPATT || dp >= NPATT || (bar && (sb >= nb || db >= nb)) ||
+        (st == dt && sp == dp && (!bar || sb == db)))
+        return LCP_ERR_RANGE;
+    if (pat_kind(st) != pat_kind(dt)) return LCP_ERR_KIND;
+    if (!bar && !ctl_pat_used(st, sp)) return LCP_ERR_EMPTY;
+    if (!bar && !(fl & 2u) && ctl_pat_used(dt, dp)) return LCP_ERR_STATE;
+    if (dt == AUX_WEAVE) {
+        wvpat_t *d = &pats.weave[dp];
+        const wvpat_t *s = &pats.weave[sp];
+        undo_arr_run(0);
+        if (bar) {
+            memcpy(d->st + db * 16, s->st + sb * 16, 16u * sizeof *d->st);
+            if (d->len < (db + 1) * 16) d->len = (uint8_t)((db + 1) * 16);
+        } else
+            *d = *s;
+    } else if (dt == AUX_MOD) {
+        undo.valid = 0;                          /* (as PATTERN_CLEAR) */
+        full = ctl_mod_paste(sp, bar ? sb : -1, dp, db);
+    } else {
+        clip_trk = (uint8_t)st;
+        clip_pat = (uint8_t)sp;
+        clip_kind = bar ? CK_BAR : CK_PAT;
+        clip_from = (uint8_t)(bar ? sb * 16 : 0);
+        clip_ok = 1;
+        full = bar ? !paste_bar(dt, dp, db, 0) : paste_pat(dt, dp);
+    }
+    mark_dirty();
+    if (!bar && (fl & 1u)) { ctl_pat_select(dt, dp, 1); ctl_goto_steps(dt); }
+    return full ? LCP_ERR_PART : LCP_ERR_OK;
+}
+static int ctl_paste_scene(int src, int dst, uint8_t fl)
+{
+    if (src >= NSCENE || dst >= NSCENE || src == dst) return LCP_ERR_RANGE;
+    if (!pats.scene[src].used) return LCP_ERR_EMPTY;
+    if (!(fl & 2u) && pats.scene[dst].used) return LCP_ERR_STATE;
+    scene_clip = (uint8_t)(src + 1);
+    paste_scene(dst);
+    if ((fl & 1u) && dst != cur_scene()) scene_go(dst, scene_when());
+    return LCP_ERR_OK;
+}
+static int ctl_len_set(int t, int n)
+{
+    if (n < 1 || n > (t == AUX_WEAVE ? WV_NSTEP : NSTEP)) return LCP_ERR_RANGE;
+    if (t == AUX_WEAVE) {
+        undo_arr_run(0);
+        pats.weave[pats.scene[cur_scene()].weave % NPATT].len = (uint8_t)n;
+    } else {
+        if (t == AUX_MOD ? mod_none() : pat_none(t)) return LCP_ERR_STATE;
+        if (t == AUX_MOD)
+            undo.valid = 0;
+        else {
+            if (t != sel_trk() || mod_sel()) track_select(t);
+            undo_pat(t, cur_pat(t), 0);
+            if (shown_own(t)) {                  /* (the drum shown has its own length: that one, up to the pattern's) */
+                drum_len_put(n < tp_len(tpat(t)) ? n : 0);
+                if (n <= tp_len(tpat(t))) { mark_dirty(); return LCP_ERR_OK; }
+            }
+        }
+        len_put(t, n);
+    }
+    mark_dirty();
+    return LCP_ERR_OK;
+}
+
+/* ---- The SEL lists, mirrored: a header, then the rows that changed; a row's SEL and its turns come back ---- */
+static uint8_t ctl_menu_type(int i)
+{
+    const int k = lst.row[i].kind, id = lst.row[i].id;
+    uint8_t t = k == LK_NOTE ? LCP_MR_NOTE : k == LK_HEAD ? LCP_MR_HEAD : k == LK_MENU ? LCP_MR_MENU
+              : k == LK_KNOB || (k == LK_PICK && pick_sets(id)) ? LCP_MR_VALUE : k == LK_PICK ? LCP_MR_CHOICE : LCP_MR_ACTION;
+    if (lst.row[i].off || (k == LK_ACTION && id == A_EFFECT && lst.row[i].val[0] == 'n'))
+        t |= LCP_MR_OFF;
+    if (k == LK_KNOB && id == (P_LFO << 2 | 3) && lfo_aims(proj.trk[sel_trk()].par))
+        t |= LCP_MR_OPENS;
+#if LOOM_CARD
+    if (list_row_sample(i))
+        t |= LCP_MR_OPENS;
+#endif
+    return t;
+}
+static uint16_t ctl_h16(const uint8_t *b, uint32_t n)
+{
+    uint32_t h = 2166136261u;
+    while (n--) h = hash_u(h, *b++);
+    h ^= h >> 16;
+    return (uint16_t)(h ? h : 1u);
+}
+static void ctl_sync_menu(uint32_t to)
+{
+    uint8_t b[80], *p;
+    int n = lst.open ? lst.n : 0, sel = lst.sel, first = 0, total = n, sent = 0;
+    int depth = lst.bt ? 3 : lst.sub ? 1 + (sm_parent(lst.sub) != SM_TOP) : 0;
+    const char *title = lst.open ? list_title() : "";
+    uint8_t fl = lst.open ? LCP_MF_OPEN : 0u;
+#if LOOM_CARD
+    if (cfb.on) {
+        first = cfb.top; total = cfb.n; sel = cfb.sel - cfb.top;
+        n = clampi(total - first, 0, FB_ROWS);
+        depth = 1 + (cfb.dir[0] != 0);
+        title = cfb.dir[0] ? fb_dir_name() : cfb.sfz ? "Instruments" : "Samples";
+        fl = LCP_MF_OPEN | LCP_MF_FILES;
+    }
+#endif
+    /* another list (or other rows in it): its number changes, so a tap on the one before does nothing */
+    const uint8_t idb[8] = {fl, (uint8_t)depth, lst.bt, lst.sub, ui.page, (uint8_t)sel_trk(), (uint8_t)n, (uint8_t)first};
+    const uint16_t id = ctl_h16(idb, sizeof idb);
+    if (id != ctl.menu_id) {
+        ctl.menu_id = id;
+        ctl.menu_gen = (uint8_t)((ctl.menu_gen + 1u) & 0x7Fu);
+        ctl.menu_h = 0;
+        memset(ctl.menu_row_h, 0, sizeof ctl.menu_row_h);
+    }
+    if (ui.ask) { fl |= LCP_MF_ASK; title = ui.ask_q; }
+    b[0] = fl; b[1] = ctl.menu_gen; b[2] = (uint8_t)depth; b[3] = (uint8_t)n; b[4] = (uint8_t)sel;
+    p = ctl_p14(ctl_p14(b + 5, (uint32_t)first), (uint32_t)total);
+    p += ctl_put_str(p, title, 40u);
+    uint16_t h = ctl_h16(b, (uint32_t)(p - b));
+    if (h != ctl.menu_h) {
+        if (!ctl_tx_room(to, 64u)) return;
+        ctl.menu_h = h;
+        ctl_emit(to, LCP_MSG_MENU, b, (uint32_t)(p - b), 0);
+    }
+    for (int i = 0; i < n && sent < 4; i++) {
+        char nb[BPE_STR_MAX + 1];
+        b[0] = ctl.menu_gen; b[1] = (uint8_t)i;
+#if LOOM_CARD
+        if (cfb.on) {
+            const int r = first + i, dir = (cfb.up && r == 0) || cfb.fold[r];
+            b[2] = dir ? LCP_MR_MENU : LCP_MR_ACTION;
+            p = b + 3 + ctl_put_str(b + 3, cfb.name[i], 40u);
+            p += ctl_put_str(p, !dir && fb_in_use(r) ? "in use" : "", 27u);
+        } else
+#endif
+        {
+            b[2] = ctl_menu_type(i);
+            p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
+            p += ctl_put_str(p, lst.row[i].val, 27u);
+        }
+        h = ctl_h16(b, (uint32_t)(p - b));
+        if (h == ctl.menu_row_h[i]) continue;
+        if (!ctl_tx_room(to, 80u)) return;
+        ctl.menu_row_h[i] = h;
+        ctl_emit(to, LCP_MSG_MENU_ROW, b, (uint32_t)(p - b), 0);
+        sent++;
+    }
+}
+static int ctl_menu_do(uint8_t gen, int r, int d)
+{
+    if (gen != ctl.menu_gen || ui.ask) return LCP_ERR_STATE;
+#if LOOM_CARD
+    if (cfb.on) {
+        if (d) fb_move(d);
+        else if (cfb.top + r >= cfb.n) return LCP_ERR_RANGE;
+        else { cfb.sel = (int16_t)(cfb.top + r); fb_enter(); }
+        return LCP_ERR_OK;
+    }
+#endif
+    if (!lst.open) return LCP_ERR_STATE;
+    if (r >= lst.n || !list_pickable(r)) return LCP_ERR_RANGE;
+    lst.sel = (uint8_t)r;
+    list_scroll(0);
+    list_mark();
+    if (!d)
+        list_sel();
+    else {
+        for (int i = 0; i < 4; i++)
+            ui.enc_t[EN_K1 + i] = plat_ms() - 1000u;   /* (as PARAM_DELTA: no acceleration of its own) */
+        list_change(d);
+    }
+    return LCP_ERR_OK;
+}
+
 /* Minimum argument count per command (0xFF = unsupported) */
-static const uint8_t CTL_MIN_NA[0x1D] = {
-    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2
+static const uint8_t CTL_MIN_NA[0x20] = {
+    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2, 7, 3, 3
 };
 
 __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint32_t src)
@@ -922,6 +1131,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         }
         ctl.ports |= (uint8_t)src;
         ctl.caps = (uint8_t)(caps & CTL_CAPS_SUP);
+        ctl.menu_id = ctl.menu_h = 0;
         ctl.meter_ms = (na >= 3u && a[2] >= 30u) ? a[2] : 67u;
         memset(ctl.mpeak, 0, sizeof ctl.mpeak);
         memset(ctl.msent, 0, sizeof ctl.msent);
@@ -1109,7 +1319,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         int t = ctl_pat_trk(a[0]);
         if (t < 0 || (a[1] >= NPATT && a[1] != LCP_NONE_7)) rc = LCP_ERR_RANGE;
         else {
-            rc = (uint8_t)ctl_pat_select(t, a[1]);
+            rc = (uint8_t)ctl_pat_select(t, a[1], 0);
             if (rc == LCP_ERR_OK) ctl_goto_steps(t);
         }
         break;
@@ -1151,13 +1361,13 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             undo_arr();
             memset(pats.weave[p].st, 0, sizeof pats.weave[p].st);
         } else if (t == AUX_MOD) {
-            undo_keep();
+            undo.valid = 0;                      /* (MOD has no undo: nor may an older change come back for it) */
             ctl_clear_lanes(AUX_MOD, p);
             md_len_set(&pats.mod[p], 16);
             pats.mod[p].scale = TS_16;
             seq.mod_edit = 1;
         } else {
-            undo_keep();
+            undo_pat(t, p, 0);
             pat_free(&pats.pat[t][p]);
             if (seq.pcue[t] == p) seq.pcue[t] = 0xFF;
             ctl_clear_lanes(t, p);
@@ -1166,7 +1376,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         break;
     }
     case LCP_CMD_UI_NAV:
-        if (a[0] > 17u) rc = LCP_ERR_FORMAT;
+        if (a[0] > 18u) rc = LCP_ERR_FORMAT;
         else if (a[0] == 1u || a[0] == 2u) {
             int d = a[0] == 1u ? 1 : -1;
             if (lst.open) list_move(d); else page_turn(d);
@@ -1218,6 +1428,9 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             button_up(B_ENV);
         } else if (a[0] == 17u) {
             button_up(B_LFO);
+        } else if (a[0] == 18u) {
+            if (!undo.valid || undo.redo) rc = LCP_ERR_EMPTY;
+            do_undo(0);                          /* (nothing left: it says so) */
         } else {
             static const uint8_t NAV_BTN[7] = {B_SEL, 0, 0, B_HOME, B_GLO, B_ARP, B_EDIT};
             button_up(NAV_BTN[a[0]]);
@@ -1373,45 +1586,26 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         ctl_send_track_steps(ctl.ports | src, t, pg);
         return;
     }
-    case LCP_CMD_PATTERN_CLONE: {
-        int t = ctl_pat_trk(a[0]), sp = a[1], dp = a[2];
-        uint8_t fl = na >= 4u ? a[3] : 1u;
-        if (t < 0 || sp >= NPATT || dp >= NPATT || sp == dp) { rc = LCP_ERR_RANGE; break; }
-        if (!ctl_pat_used(t, sp)) { rc = LCP_ERR_EMPTY; break; }
-        if (!(fl & 2u) && ctl_pat_used(t, dp)) { rc = LCP_ERR_STATE; break; }
-        undo_arr();
-        if (t == AUX_WEAVE) {
-            pats.weave[dp] = pats.weave[sp];
-        } else if (t == AUX_MOD) {
-            pats.mod[dp] = pats.mod[sp];
-            ctl_clear_lanes(AUX_MOD, dp);
-            for (int k = 0; k < NLANE; k++)
-                if (pats.lane[k].used && lane_is_mod(&pats.lane[k]) && lane_mod_pat(&pats.lane[k]) == sp) {
-                    int d = lane_alloc(pats.lane, pats.lane[k].trk, (pats.lane[k].pat & ~7) | dp,
-                                       pats.lane[k].param, lane_page(&pats.lane[k]) * PAGE_STEPS);
-                    if (d >= 0)
-                        memcpy(pats.lane[d].val, pats.lane[k].val, PAGE_STEPS);
-                }
-            seq.mod_edit = 1;
-        } else {
-            if (pat_copy(&pats, &pats.pat[t][dp], &pats.pat[t][sp])) {
-                pat_no_room = 1;
-                rc = LCP_ERR_STATE;
-                break;
-            }
-            ctl_clear_lanes(t, dp);
-            for (int k = 0; k < NLANE; k++)
-                if (pats.lane[k].used && pats.lane[k].trk == t && pats.lane[k].pat == sp) {
-                    int d = lane_alloc(pats.lane, t, dp, pats.lane[k].param,
-                                       lane_page(&pats.lane[k]) * PAGE_STEPS);
-                    if (d >= 0)
-                        memcpy(pats.lane[d].val, pats.lane[k].val, PAGE_STEPS);
-                }
-        }
-        mark_dirty();
-        if (fl & 1u) { ctl_pat_select(t, dp); ctl_goto_steps(t); }
+    case LCP_CMD_PATTERN_CLONE: {                /* (CLIP_PASTE's before it: a pattern, on its own track) */
+        int t = ctl_pat_trk(a[0]);
+        rc = t < 0 || a[1] == a[2] ? LCP_ERR_RANGE
+           : (uint8_t)ctl_paste(LCP_CLIP_PATTERN, t, a[1], 0, t, a[2], 0, na >= 4u ? a[3] : 1u);
         break;
     }
+    case LCP_CMD_CLIP_PASTE: {
+        uint8_t fl = na >= 8u ? a[7] : 1u;
+        rc = (uint8_t)(a[0] == LCP_CLIP_SCENE ? ctl_paste_scene(a[3], a[6], fl)
+                                              : ctl_paste(a[0], ctl_pat_trk(a[1]), a[2], a[3], ctl_pat_trk(a[4]), a[5], a[6], fl));
+        break;
+    }
+    case LCP_CMD_PATTERN_LEN: {
+        int t = ctl_pat_trk(a[0]), len = (int)ctl_u14(a + 1);
+        rc = (uint8_t)(t < 0 ? LCP_ERR_RANGE : ctl_len_set(t, len));
+        break;
+    }
+    case LCP_CMD_MENU_ROW:
+        rc = (uint8_t)ctl_menu_do(a[0], a[1], (int)(int8_t)(a[2] << 1) >> 1);
+        break;
     case LCP_CMD_BRAIN_KEY: {
         int note = a[0], on = a[1];
         if (note < 1 || note > 127 || on > 1) { rc = LCP_ERR_RANGE; break; }
@@ -1603,6 +1797,7 @@ __attribute__((noinline)) static void ctl_frame(void)
             if (ctl_track_page_hash(tt, tpg, tm, 0, 0) != ctl.tw_h)
                 ctl_send_track_steps(to, tt, tpg);
         }
+        if (ctl.caps & LCP_CAP_MENU) ctl_sync_menu(to);
         int pt = ctl.tw_trk > 0 ? (ctl.tw_trk - 1) : ctl_kit_trk(it);
         if (pt >= 0) {
             int ppos = -1;
