@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 REVIEWED = {
-    "app/controller.c": {"ctl_pat_used": 1, "ctl_clear_lanes": 1, "ctl_rx": 2},  # (MOD lanes by lane_is_mod, or a
+    "app/controller.c": {"ctl_pat_used": 1, "ctl_clear_lanes": 1, "ctl_mod_paste": 2},  # (MOD lanes by lane_is_mod, or a
                                                                  # track's locks by trk < NTRK + the aux ones: never cuts,
                                                                  # trk LANE_CUTS; controller_test.py)
     "app/cuts.c": {"engine_cuts_room": 1},                       # (a count)
