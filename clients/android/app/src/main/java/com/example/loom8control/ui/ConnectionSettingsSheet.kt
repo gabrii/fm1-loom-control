@@ -1161,7 +1161,8 @@ private fun SettingsTabContent(
                     onClick = {
                         onUpdateConfig {
                             val next = when (it.deleteHoldMs) {
-                                1500L -> 3000L
+                                1500L -> 2000L
+                                2000L -> 3000L
                                 3000L -> 4000L
                                 else -> 1500L
                             }

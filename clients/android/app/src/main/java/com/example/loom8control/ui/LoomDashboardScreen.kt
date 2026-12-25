@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -34,10 +35,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.loom8control.engine.ActiveFm1Transport
 import com.example.loom8control.engine.AuxTrackButtonUi
@@ -51,6 +54,7 @@ import com.example.loom8control.protocol.LcpConstants
 import com.example.loom8control.ui.theme.LOOM8ControlTheme
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Pure FM-1-mimetic landscape dashboard reproducing TouchOSC v0.9 (`build_tosc.py` 960x432)
@@ -76,12 +80,12 @@ fun LoomDashboardScreen(
             .fillMaxSize()
             .background(palette.bg)
             .safeDrawingPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
     ) {
         if (maxWidth >= maxHeight) {
             Row(
                 modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TrackColumn(
                     tracks = state.tracks,
@@ -92,13 +96,13 @@ fun LoomDashboardScreen(
                     onSelectAuxTrack = onSelectAuxTrack,
                     modifier = Modifier
                         .fillMaxHeight()
-                        .weight(0.30f),
+                        .weight(0.27f),
                 )
 
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .weight(0.70f),
+                        .weight(0.73f),
                 ) {
                     HeaderBar(
                         state = state,
@@ -110,7 +114,7 @@ fun LoomDashboardScreen(
                         onOpenGuide = onOpenGuide,
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     KnobArea(
                         state = state,
@@ -179,15 +183,15 @@ private fun HeaderBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Track pill (e.g. "T1", "COND") — mirrors FM-1 draw_header()
         Box(
             modifier = Modifier
-                .height(28.dp)
-                .widthIn(min = 44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(32.dp)
+                .widthIn(min = 50.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(state.headerTrackBgRgb.toComposeColor())
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
@@ -195,7 +199,7 @@ private fun HeaderBar(
             Text(
                 text = state.headerTrackText,
                 color = palette.bg,
-                fontSize = 15.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
@@ -217,7 +221,7 @@ private fun HeaderBar(
             Text(
                 text = state.headerSectionText,
                 color = palette.dim,
-                fontSize = 12.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.4.sp,
                 maxLines = 1,
@@ -235,7 +239,7 @@ private fun HeaderBar(
             Text(
                 text = state.headerPageText,
                 color = palette.text,
-                fontSize = 18.sp,
+                fontSize = 23.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -245,7 +249,7 @@ private fun HeaderBar(
                 Text(
                     text = state.headerSoundText,
                     color = palette.dim,
-                    fontSize = 15.sp,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -286,7 +290,7 @@ private fun HeaderBar(
                     state.sceneActiveHighlight -> palette.text
                     else -> palette.dim
                 },
-                fontSize = 15.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
@@ -295,7 +299,7 @@ private fun HeaderBar(
             Text(
                 text = state.bpmText,
                 color = palette.text,
-                fontSize = 17.sp,
+                fontSize = 21.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
@@ -408,7 +412,7 @@ private fun StatusPill(
         Text(
             text = pill.text,
             color = pill.fgRgb.toComposeColor(),
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.3.sp,
             maxLines = 1,
@@ -431,8 +435,8 @@ private fun TrackColumn(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(palette.panel)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (row in tracks) {
             TrackRowItem(
@@ -489,7 +493,7 @@ private fun AuxTrackRow(
                 Text(
                     text = aux.label,
                     color = fg,
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (aux.isSelected) FontWeight.Bold else FontWeight.SemiBold,
                     letterSpacing = 0.2.sp,
                     maxLines = 1,
@@ -547,11 +551,11 @@ private fun TrackRowItem(
         Text(
             text = row.trackNumber.toString(),
             color = numColor,
-            fontSize = 16.sp,
+            fontSize = 22.sp,
             fontWeight = if (row.isSelected) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.width(15.dp),
+            modifier = Modifier.width(16.dp),
         )
 
         Spacer(modifier = Modifier.width(4.dp))
@@ -560,11 +564,11 @@ private fun TrackRowItem(
         Text(
             text = row.patternText,
             color = ink,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.width(40.dp),
+            modifier = Modifier.width(52.dp),
         )
 
         Spacer(modifier = Modifier.width(4.dp))
@@ -579,8 +583,8 @@ private fun TrackRowItem(
             Text(
                 text = row.name,
                 color = numColor,
-                fontSize = 13.sp,
-                lineHeight = 14.sp,
+                fontSize = 17.sp,
+                lineHeight = 18.sp,
                 fontWeight = if (row.isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -613,8 +617,8 @@ private fun TrackRowItem(
         // Tappable / pulsable MUTE button (shows MUTE in red when muted, SOLO when soloed, WET when wet)
         Box(
             modifier = Modifier
-                .height(22.dp)
-                .widthIn(min = 38.dp)
+                .height(28.dp)
+                .widthIn(min = 40.dp)
                 .clip(muteShape)
                 .background(muteBg)
                 .then(if (muteBorder != null) Modifier.border(1.dp, muteBorder, muteShape) else Modifier)
@@ -625,7 +629,7 @@ private fun TrackRowItem(
             Text(
                 text = muteLabel,
                 color = muteFg,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.2.sp,
                 maxLines = 1,
@@ -654,10 +658,10 @@ private fun KnobArea(
             compact = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.50f),
+                .weight(0.46f),
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(3.dp))
 
         KnobRowSection(
             title = state.row2Title,
@@ -671,21 +675,21 @@ private fun KnobArea(
                 .weight(1f),
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Footer hint (left) + relocated status pills: Mode, (VEL), SUS, REC, PLAY (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp),
+                .height(28.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = state.footerText,
-                color = palette.dim,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                color = if (state.footerProminent) palette.text else palette.dim,
+                fontSize = if (state.footerProminent) 18.sp else 16.sp,
+                fontWeight = if (state.footerProminent) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -742,7 +746,7 @@ private fun KnobRowSection(
             Text(
                 text = title,
                 color = titleColor,
-                fontSize = if (compact) 12.sp else 14.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -750,13 +754,13 @@ private fun KnobRowSection(
             Text(
                 text = crumb,
                 color = palette.faint,
-                fontSize = if (compact) 11.sp else 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
 
-        Spacer(modifier = Modifier.height(if (compact) 3.dp else 4.dp))
+        Spacer(modifier = Modifier.height(1.dp))
 
         Row(
             modifier = Modifier
@@ -764,9 +768,10 @@ private fun KnobRowSection(
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
-                .padding(vertical = if (compact) 5.dp else 10.dp),
+                .padding(vertical = if (compact) 1.dp else 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val names = knobs.map { it.name }
             knobs.forEachIndexed { idx, knob ->
                 if (idx > 0) {
                     Box(
@@ -778,6 +783,7 @@ private fun KnobRowSection(
                 }
                 KnobCell(
                     knob = knob,
+                    rowNames = names,
                     palette = palette,
                     compact = compact,
                     modifier = Modifier
@@ -792,6 +798,7 @@ private fun KnobRowSection(
 @Composable
 private fun KnobCell(
     knob: KnobCellUi,
+    rowNames: List<String>,
     palette: LoomUiPalette,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -807,47 +814,24 @@ private fun KnobCell(
         knob.isLiveLocked -> palette.rec
         else -> palette.text
     }
-    val valFontSize = if (compact) {
-        when {
-            knob.valueText.length >= 10 -> 15.sp
-            knob.valueText.length >= 7 -> 18.sp
-            else -> 21.sp
-        }
-    } else {
-        when {
-            knob.valueText.length >= 9 -> 22.sp
-            knob.valueText.length >= 7 -> 26.sp
-            else -> 31.sp
-        }
-    }
-
     Column(
-        modifier = modifier.padding(horizontal = if (compact) 8.dp else 12.dp),
+        modifier = modifier.padding(horizontal = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween,
     ) {
-        Text(
+        // The two things to be read at a distance: each as large as its cell allows
+        FitText(
             text = knob.name,
+            sameSizeAs = rowNames,
             color = nameColor,
-            fontSize = if (compact) 13.sp else 16.sp,
-            fontWeight = if (knob.isTouched) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            fontWeight = if (knob.isTouched) FontWeight.Bold else FontWeight.SemiBold,
+            modifier = Modifier.fillMaxWidth().weight(if (compact) 0.42f else 0.33f),
         )
-
-        if (compact) {
-            Spacer(modifier = Modifier.height(2.dp))
-        }
-
-        Text(
+        FitText(
             text = knob.valueText,
             color = valColor,
-            fontSize = valFontSize,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().weight(if (compact) 0.58f else 0.67f),
         )
 
         if (!compact) {
@@ -856,9 +840,51 @@ private fun KnobCell(
                 palette = palette,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(18.dp),
+                    .padding(horizontal = 6.dp)
+                    .height(22.dp),
             )
         }
+    }
+}
+
+/**
+ * One line of text in the largest size that fits its place; past the smallest one, cut with "…". With [sameSizeAs], in
+ * the size that every one of those would fit in, so that neighbors match.
+ */
+@Composable
+private fun FitText(
+    text: String,
+    color: Color,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    sameSizeAs: List<String> = listOf(text),
+) {
+    val measurer = rememberTextMeasurer()
+    // (measured bold: the size stays when a touched knob's name turns bold)
+    val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        val size = remember(sameSizeAs, style, constraints) {
+            val probe = style.copy(fontSize = 100.sp, lineHeight = 1.05.em)
+            val fit = sameSizeAs.minOf {
+                val full = measurer.measure(it, probe, maxLines = 1, softWrap = false).size
+                min(
+                    constraints.maxWidth / full.width.coerceAtLeast(1).toFloat(),
+                    constraints.maxHeight / full.height.coerceAtLeast(1).toFloat(),
+                )
+            }
+            (98f * fit).coerceIn(12f, 54f)
+        }
+        Text(
+            text = text,
+            color = color,
+            fontSize = size.sp,
+            lineHeight = 1.05.em,
+            fontWeight = fontWeight,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

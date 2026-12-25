@@ -40,6 +40,7 @@ import com.example.loom8control.ui.ControlCenterTab
 import com.example.loom8control.ui.LoomDashboardScreen
 import com.example.loom8control.ui.LoomGuideOverlay
 import com.example.loom8control.ui.LoomSplashScreen
+import com.example.loom8control.ui.MenuScreen
 import com.example.loom8control.ui.theme.LOOM8ControlTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -162,6 +163,19 @@ class MainActivity : ComponentActivity() {
                             showGuide = true
                         },
                     )
+
+                    dashboard.menu?.let { menu ->
+                        BackHandler(enabled = !showGuide && activeOverlayTab == null) { svc?.withEngine { menuBack() } }
+                        MenuScreen(
+                            menu = menu,
+                            themeIx = dashboard.themeIx,
+                            onTap = { row -> svc?.withEngine { menuTap(row) } },
+                            onTurn = { row, delta -> svc?.withEngine { menuTurn(row, delta) } },
+                            onBack = { svc?.withEngine { menuBack() } },
+                            onClose = { svc?.withEngine { menuClose() } },
+                            onConfirm = { svc?.withEngine { menuConfirm() } },
+                        )
+                    }
 
                     val openTab = activeOverlayTab
                     if (openTab != null) {

@@ -77,6 +77,33 @@ data class HeaderPillUi(
     val fgRgb: Rgb8,
 )
 
+/** Row types of a mirrored SEL list, in the order of the firmware's LCP_MR_*. */
+enum class MenuRowKind { NOTE, HEAD, ACTION, MENU, VALUE, CHOICE }
+
+data class MenuRowUi(
+    val index: Int,
+    val kind: MenuRowKind,
+    val name: String,
+    val value: String = "",
+    /** There, but not usable now. */
+    val isOff: Boolean = false,
+    /** A value whose name opens a list of its own. */
+    val opens: Boolean = false,
+)
+
+/** The list, question or file window the FM-1 has open; [rows] holds null for rows still on their way. */
+data class MenuUi(
+    val gen: Int,
+    val title: String,
+    val depth: Int,
+    val selected: Int,
+    val rows: List<MenuRowUi?>,
+    val isQuestion: Boolean = false,
+    val isFiles: Boolean = false,
+    val first: Int = 0,
+    val total: Int = 0,
+)
+
 data class LoomDashboardState(
     val themeIx: Int = 2,
     val linkStatus: LinkStatus = LinkStatus.OFFLINE,
@@ -107,6 +134,9 @@ data class LoomDashboardState(
     val row1Knobs: List<KnobCellUi> = defaultKnobs(0, LcpConstants.DEFAULT_R1_NAMES),
     val row2Knobs: List<KnobCellUi> = defaultKnobs(4, LcpConstants.DEFAULT_R2_NAMES),
     val footerText: String = "Linking with FM-1...",
+    /** The footer is asking for a press or telling what just happened: drawn brighter. */
+    val footerProminent: Boolean = false,
+    val menu: MenuUi? = null,
 ) {
     companion object {
         private fun defaultTracks(): List<TrackRowUi> {

@@ -513,29 +513,20 @@ class LoomControlService : Service() {
         }
     }
 
-    fun selectTrack(trackNumber1: Int) {
+    /** A touch on the app's screen, done on the engine's own thread and shown at once. */
+    fun withEngine(action: LoomControlEngine.() -> Unit) {
         if (bridgeStopped) return
         engineHandler.post {
-            engine.selectTrack(trackNumber1, SystemClock.elapsedRealtime())
+            engine.action()
             publishDashboardImmediately()
         }
     }
 
-    fun toggleTrackMute(trackNumber1: Int) {
-        if (bridgeStopped) return
-        engineHandler.post {
-            engine.toggleTrackMute(trackNumber1, SystemClock.elapsedRealtime())
-            publishDashboardImmediately()
-        }
-    }
+    fun selectTrack(trackNumber1: Int) = withEngine { selectTrack(trackNumber1, SystemClock.elapsedRealtime()) }
 
-    fun selectAuxTrack(trackId0: Int) {
-        if (bridgeStopped) return
-        engineHandler.post {
-            engine.selectAuxTrack(trackId0, SystemClock.elapsedRealtime())
-            publishDashboardImmediately()
-        }
-    }
+    fun toggleTrackMute(trackNumber1: Int) = withEngine { toggleTrackMute(trackNumber1, SystemClock.elapsedRealtime()) }
+
+    fun selectAuxTrack(trackId0: Int) = withEngine { selectAuxTrack(trackId0, SystemClock.elapsedRealtime()) }
 
     fun setFm1TransportPreference(pref: Fm1TransportPreference) {
         if (bridgeStopped) startOrRestartBridge()

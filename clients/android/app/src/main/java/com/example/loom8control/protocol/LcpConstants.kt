@@ -28,6 +28,7 @@ object LcpConstants {
     const val CAP_PATSONG = 1 shl 4
     const val CAP_SHIFT_PRM = 1 shl 5
     const val CAP_PRESETCAT = 1 shl 6
+    const val CAP_MENU = 1 shl 7 // SEL lists mirrored; the same firmware has CLIP_PASTE, PATTERN_LEN and undo
 
     // Controller -> Firmware commands (0x01..0x3F)
     const val CMD_HELLO = 0x01
@@ -57,6 +58,23 @@ object LcpConstants {
     const val CMD_TRACK_STEPS_GET = 0x1A
     const val CMD_STEP_PAD = 0x1B
     const val CMD_BRAIN_KEY = 0x1C
+    const val CMD_CLIP_PASTE = 0x1D // kind, src trk, pat, idx, dst trk, pat, idx, flags
+    const val CMD_PATTERN_LEN = 0x1E // trk, len lo, len hi
+    const val CMD_MENU_ROW = 0x1F // gen, row, delta (0 = SEL on it)
+
+    // CLIP_PASTE kinds & flags
+    const val CLIP_PATTERN = 0
+    const val CLIP_BAR = 1
+    const val CLIP_SCENE = 2
+    const val CLIP_GO_TO = 1
+    const val CLIP_OVERWRITE = 2
+
+    // ACK status (LCP_ERR_*)
+    const val ERR_OK = 0
+    const val ERR_UNSUP = 2
+    const val ERR_EMPTY = 4
+    const val ERR_KIND = 6
+    const val ERR_PART = 7
 
     // 0-based FM-1 aux track IDs (pattern.h: AUX_BRAIN..AUX_MOD)
     const val AUX_BRAIN = 8
@@ -85,6 +103,7 @@ object LcpConstants {
     const val UI_NAV_FX_SENDS = 15
     const val UI_NAV_ENV = 16
     const val UI_NAV_LFO = 17
+    const val UI_NAV_UNDO = 18
 
     // Built-in FM-1 keyboard default velocity (ui.c: engine_key(..., 127)), knob touch hold (900 ms),
     // and APC button tap-vs-hold thresholds (REC settings hold & Shift tap-to-cycle pages)
@@ -113,6 +132,19 @@ object LcpConstants {
     const val MSG_PLAYHEAD = 0x51
     const val MSG_TRACK_STEPS = 0x52
     const val MSG_AUX_PATTERN_STATE = 0x53
+    const val MSG_MENU = 0x54
+    const val MSG_MENU_ROW = 0x55
+
+    // MENU flags; MENU_ROW type (low 3 bits) & flags
+    const val MF_OPEN = 1 shl 0
+    const val MF_ASK = 1 shl 1
+    const val MF_FILES = 1 shl 2
+    const val MR_OFF = 1 shl 3
+    const val MR_OPENS = 1 shl 4
+
+    // Longest pattern in 16-step bars (WEAVE holds 64 steps)
+    const val MAX_BARS = 16
+    const val MAX_BARS_WEAVE = 4
 
     // Param descriptor flags
     const val PF_AVAIL = 1 shl 0
@@ -140,6 +172,8 @@ object LcpConstants {
     const val PAD_WHITE = 3
     const val PAD_RED = 5
     const val PAD_GREEN = 21
+    const val PAD_ORANGE = 9
+    const val PAD_BLINK = 13 // LED mode: on/off, 1/8 note
 
     val ENG_NAMES: Map<Int, String> = mapOf(
         0 to "knit",
