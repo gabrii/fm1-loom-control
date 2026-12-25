@@ -72,9 +72,9 @@ COLD = {
     "dsp/sample.c": ["smp_user_scan", "fact_init", "smp_bank_crc", "smp_name",
                      "smp_entry", "smp_user_bytes", "smp_user_attach", "cuts_ok",
                      "cuts_edit", "smp_from", "cuts_valid", "smp_get", "smp_cut_at",
-                     "smp_check", "smp_wt", "smp_reg_of", "smp_crc32",
+                     "smp_check", "smp_wt", "smp_reg_of", "smp_crc32",   # (the samples page's, the boot's)
                      # (once a note, a block, a setting or a key: never a sample)
-                     "smp_dup", "smp_crc32_more", "smp_user_drop", "smp_user_count", "smp_wt_count", "smp_card_cuts"],   # (the samples page's, the boot's)
+                     "smp_dup", "smp_crc32_more", "smp_user_drop", "smp_user_count", "smp_wt_count", "smp_card_cuts"],
     "dsp/digisophie.c": ["ds_voice_init"],
     "../base/lib/cards/cstream.c": ["cs_stop", "cs_start", "cs_loop_exit", "cs_head_win"],
     "../base/lib/cards/dd4enc.c": ["cs_dd_put"],   # (offline SD card WAV->DD4 packing on main loop; never audio render)
@@ -137,9 +137,10 @@ COLD = {
                       # (a step's notes, a list's, a chord's and its name: once a step, a key or a screen)
                       "note_at", "note_once", "note_del", "note_list", "notes_pack", "notes_unpack", "step_notes",
                       "step_put", "step_add_note", "step_shift", "chord_find", "chord_of",
+                      # (the UI's edits, a recording's lanes, a step's weave)
                       # (once a note, a block, a setting or a key: never a sample)
                       "meter_fit", "meter_len", "pat_hold", "mod_lane_pg", "mod_lane_pgw", "lens_get", "step_tune",
-                      "step_tune_own", "cond_ab", "tp_len_set"],   # (the UI's edits, a recording's lanes, a step's weave)
+                      "step_tune_own", "cond_ab", "tp_len_set"],
     "seq/seq.c": ["fire_notes", "key_in", "seq_init", "bar_end", "do_start", "emit_drum", "rec_key_off",
                   "rec_key_on", "restart", "track_reset", "seq_rec_pos", "deg_to_note", "seq_cue_pattern",
                   "arp_stop", "keys_all_off", "seq_bar_go", "scene_read", "jump_set", "arp_fire", "kit_group",
@@ -187,7 +188,9 @@ COLD_OPT = {
 # Per-chunk functions compiled at -Os (optsize + nooutline, NOT minsize): keeps tiny hot helpers
 # (PL, pfl, glide_to, v_sounding) inlined and loops fast while avoiding -O2 code bloat and XIP pressure.
 OPTSIZE = {
-    "dsp/synth.c": ["voice_chunk"],
+    # (cane's and tartan's loops: no slower on the FM-1 2026-12-25, five dense songs and a chord on every engine. Slower
+    #  there, so left at -O2: voice_samples and the loops with it, tulle's, the 303, the kits' models, the effects)
+    "dsp/synth.c": ["voice_chunk", "cn_run", "tt_run"],
     "dsp/efx.c": ["spu_tick_m"],
 }
 NOINLINE_FM = re.compile(
