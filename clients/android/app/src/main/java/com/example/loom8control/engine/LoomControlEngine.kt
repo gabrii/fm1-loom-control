@@ -1037,21 +1037,27 @@ class LoomControlEngine(
             // Side 1 / CLIP STOP (82): toggle Scenes mode <-> Home (FREE 4-row meters)
             82 -> actionToggleMode(PadMode.SCENES)
 
-            // Side 5 / SELECT (86): exclusive MiddleView toggle (PATTERNS <-> METERS)
+            // Side 5 / SELECT (86): exclusive MiddleView toggle (PATTERNS <-> METERS); Shift+Select = FM-1 SEL
             86 -> {
                 disarmConfirm(silent = true)
-                val next = if (middleView == MiddleView.PATTERNS) MiddleView.METERS else MiddleView.PATTERNS
-                if (middleView == MiddleView.TRACK_SEQ) {
-                    exitTrackSeq(next)
+                if (shift) {
+                    shiftUsed = true
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEL)
+                    footer = "SEL"
                 } else {
-                    middleView = next
+                    val next = if (middleView == MiddleView.PATTERNS) MiddleView.METERS else MiddleView.PATTERNS
+                    if (middleView == MiddleView.TRACK_SEQ) {
+                        exitTrackSeq(next)
+                    } else {
+                        middleView = next
+                    }
+                    footer = ""
                 }
-                footer = ""
                 padsDirty = true
                 uiDirty = true
             }
 
-            // Transport: Play (91); Stop All Clips (81 = pure Sequencer view toggle; Shift+81 = Panic)
+            // Transport: Play (91); Stop All Clips (81 = Sequencer view toggle; Shift+81 = FM-1 HOME)
             91 -> {
                 disarmConfirm(silent = false)
                 if (shift) shiftUsed = true
@@ -1067,12 +1073,8 @@ class LoomControlEngine(
                 disarmConfirm(silent = false)
                 if (shift) {
                     shiftUsed = true
-                    clearSustainedNotes()
-                    susState = SustainState.OFF
-                    releaseAllHeld(alsoSustain = true)
-                    drumFlash.clear()
-                    sendLcp(LcpConstants.CMD_PANIC)
-                    footer = "Panic"
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_HOME)
+                    footer = "Home"
                 } else if (middleView != MiddleView.TRACK_SEQ) {
                     enterTrackSeq()
                 } else {
@@ -2824,6 +2826,9 @@ class LoomControlEngine(
         padMode = nextMode
         if (nextMode != PadMode.DRUMS && middleView == MiddleView.DRUM_SEQ) {
             middleView = MiddleView.METERS
+        }
+        if (nextMode == PadMode.SCENES && r2Page != 0) {
+            sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_HOME)
         }
         footer = if (nextMode == PadMode.DRUMS && !isKitReady()) {
             "Drums disabled: T${cfg.kitTrack} is not a kit"

@@ -508,12 +508,39 @@ class LoomControlEngineTest {
         assertEquals(LcpConstants.CMD_PARAM_DELTA, encCmds[0][5].toInt() and 0xFF)
         assertEquals(0, encCmds[0][8].toInt() and 0xFF)
 
-        // Shift + STOP ALL CLIPS (81) -> sends PANIC
+        // Shift + SELECT (86) -> sends FM-1 SEL (UI_NAV_SEL = 0) without entering Patterns
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 86, 127), 1240L)
+        val selCmds = transport.drainLcpCommands()
+        assertEquals(1, selCmds.size)
+        assertEquals(LcpConstants.CMD_UI_NAV, selCmds[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_SEL, selCmds[0][7].toInt() and 0xFF)
+        assertEquals("SEL", engine.buildUiState().footerText)
+
+        // Shift + STOP ALL CLIPS (81) -> sends FM-1 HOME (UI_NAV_HOME = 3)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 81, 127), 1250L)
         val cmds = transport.drainLcpCommands()
         assertEquals(1, cmds.size)
-        assertEquals(LcpConstants.CMD_PANIC, cmds[0][5].toInt() and 0xFF)
-        assertEquals("Panic", engine.buildUiState().footerText)
+        assertEquals(LcpConstants.CMD_UI_NAV, cmds[0][5].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_HOME, cmds[0][7].toInt() and 0xFF)
+        assertEquals("Home", engine.buildUiState().footerText)
+
+        // Release Shift after Shift+Select/Stop All -> must NOT fire tap-to-cycle-view!
+        engine.onApcControlMessage(byteArrayOf(0x80.toByte(), 98, 0), 1280L)
+        assertTrue(transport.drainLcpCommands().isEmpty())
+
+        // Entering Scenes mode (CLIP STOP = 82) when not on Arrange (r2Page=10) sends UI_NAV_HOME;
+        // when already on Arrange (r2Page=0), does NOT toggle to Song!
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 82, 127), 1300L) // SCENES -> FREE
+        assertTrue(transport.drainLcpCommands().isEmpty())
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 82, 127), 1320L) // FREE -> SCENES (r2Page=10)
+        val sceneHomeCmds = transport.drainLcpCommands()
+        assertEquals(1, sceneHomeCmds.size)
+        assertEquals(LcpConstants.UI_NAV_HOME, sceneHomeCmds[0][7].toInt() and 0xFF)
+
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 0, 0, 0, 0), 1340L) // now on Arrange (0)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 82, 127), 1360L) // SCENES -> FREE
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 82, 127), 1380L) // FREE -> SCENES (r2Page=0)
+        assertTrue(transport.drainLcpCommands().isEmpty())
     }
 
     @Test

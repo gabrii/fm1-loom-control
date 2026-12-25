@@ -67,8 +67,10 @@ object LcpConstants {
     const val AUX_MOD = 13
 
     // LCP_CMD_UI_NAV (0x18) opcodes
+    const val UI_NAV_SEL = 0
     const val UI_NAV_VIEW_NEXT = 1
     const val UI_NAV_VIEW_PREV = 2
+    const val UI_NAV_HOME = 3
     const val UI_NAV_GLOBAL = 4
     const val UI_NAV_ARP = 5
     const val UI_NAV_EDIT = 6
