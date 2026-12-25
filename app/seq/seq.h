@@ -235,6 +235,7 @@ typedef struct {                      /* a player (per track; the arp's clock ru
                                        * their notes (a direct player's in held[], an arp's stay in it) till it is up */
     volatile uint8_t arp_chords;      /* the arp's KEYS (the UI's): 1 = each key gives it the strum's chord on that key
                                        * (chord_at: in the conductor's key and scale), not its one note (#50) */
+    uint8_t arp_as_is;                /* arp: the keys held came as a chord (KEY_CHORD): KEYS chords adds nothing */
     uint8_t sq[SNOTES], nsq;          /* arp: the step's notes, held with the keys for the step's length */
     uint32_t sq_to_off;               /* Q8, NEVER none */
     uint8_t sroll[SNOTES], nsroll;    /* strum: a step's chord in its order, rolled */
@@ -272,6 +273,7 @@ typedef struct {
     volatile uint8_t brain_link;      /* 0 off, 1..8 = instrument track t + 1 played from the brain's keys too */
     volatile uint16_t brain_route;    /* bit t = track t follows */
     uint32_t brain_phys[4];           /* the brain's keys down (bit note): the lowest is the chord's root */
+    uint8_t brain_on;                 /* (interrupt) the brain_link they went to: their release's too */
     volatile uint32_t brain_chord;    /* the active chord: up to SNOTES (8) MIDI notes, ascending, as a step's (pattern.h
                                        * notes_unpack), 0 = none. One aligned word, so the interrupt reads it whole */
     /* punch-in */
@@ -329,6 +331,7 @@ typedef struct {
                                        * conductor (by note % 32: its 27 keys differ), which its release ends; the
                                        * Slices page selects by it */
     uint8_t quiet;                    /* (interrupt) a key from MIDI in, or its player, is playing: no MIDI notes on */
+    uint8_t key_how;                  /* (interrupt) the key being played: KEY_CHORD, KEY_MORE */
     uint32_t six_to_next;             /* samples to the next sixteenth, Q8 */
     uint32_t bar_six;                 /* sixteenths since the bar count started */
     uint32_t bar_len;                 /* the bar in sixteenths (track 1's span, at least 16) */
@@ -426,7 +429,10 @@ uint32_t seq_step_q8(const seq_t *s, int trk);     /* a step of track trk in sam
 int seq_bar_step(const seq_t *s);                   /* the sixteenth of the bar, from 0 (UI, metronome) */
 uint32_t seq_bar_six(const patterns_t *P);          /* the time signature's bar in sixteenths */
 
-/* the keys (main loop): through the track's player and the brain, to the engine; tag = the key */
+/* the keys (main loop): through the track's player and the brain, to the engine; tag = the key. A chord pressed as one
+ * (a pad) comes note by note, ON with KEY_CHORD and, until its last, KEY_MORE: strum plays it once, the arp's KEYS
+ * chords takes it as it is, and the conductor's chord is set once, by all of it */
+enum { KEY_ON = 1, KEY_CHORD = 2, KEY_MORE = 4 };
 void seq_key(seq_t *s, int trk, int note, int on, int vel);
 /* a key that came in over MIDI: played and recorded as seq_key's, but nothing of it goes back out (its notes, and
  * what a player makes of it: a DAW monitoring the FM-1 would loop) */

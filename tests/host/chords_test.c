@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "chords.h"
+#include "padsets.h"
 
 static int fails;
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
@@ -179,6 +180,61 @@ int main(void)
                     unsigned m = CH_MASK[o - 1];
                     CHECK(o == q || ((m << r | m >> (12 - r)) & 0xFFFu) != CH_MASK[q - 1]);
                 }
+    }
+
+    {                                                /* the chord pads (padsets.h) are A22's sets, note for note: its types
+                                                      * and its sets as its own table has them (core/chordsets.c, MIT) */
+        enum { MAJ, MIN, DIM, AUG, SUS2, SUS4, DOM7, MAJ7, MIN7, MIN7B5, DIM7, SIX, MIN6, ADD9, MINADD9, MAJ9, MIN9, DOM9,
+               SUS7, MIN11 };
+        static const signed char TYPE[20][5] = {
+            {0, 4, 7, -1, -1}, {0, 3, 7, -1, -1}, {0, 3, 6, -1, -1}, {0, 4, 8, -1, -1}, {0, 2, 7, -1, -1},
+            {0, 5, 7, -1, -1}, {0, 4, 7, 10, -1}, {0, 4, 7, 11, -1}, {0, 3, 7, 10, -1}, {0, 3, 6, 10, -1},
+            {0, 3, 6, 9, -1}, {0, 4, 7, 9, -1}, {0, 3, 7, 9, -1}, {0, 4, 7, 14, -1}, {0, 3, 7, 14, -1},
+            {0, 4, 7, 11, 14}, {0, 3, 7, 10, 14}, {0, 4, 7, 10, 14}, {0, 5, 7, 10, -1}, {0, 3, 7, 10, 17}};
+        static const unsigned char SETS[24][8][2] = {
+            {{0, MAJ}, {7, MAJ}, {9, MIN}, {5, MAJ}, {2, MIN}, {4, MIN}, {5, ADD9}, {7, SUS4}},
+            {{0, ADD9}, {4, MIN7}, {9, MIN7}, {5, ADD9}, {2, MIN7}, {7, SUS4}, {7, MAJ}, {10, MAJ}},
+            {{0, MIN}, {8, MAJ}, {3, MAJ}, {10, MAJ}, {5, MIN}, {7, MIN}, {8, ADD9}, {10, SUS4}},
+            {{0, MAJ}, {4, MIN}, {5, MAJ7}, {7, SUS4}, {9, MIN7}, {2, MIN7}, {5, MIN6}, {7, MAJ}},
+            {{0, ADD9}, {9, MINADD9}, {5, MAJ9}, {7, SUS7}, {4, MIN7}, {4, DOM7}, {2, MIN9}, {5, SIX}},
+            {{0, MINADD9}, {3, MAJ7}, {8, MAJ7}, {10, SUS4}, {5, MIN7}, {7, SUS7}, {7, DOM7}, {8, ADD9}},
+            {{0, MAJ7}, {4, MIN7}, {9, MIN7}, {2, MIN9}, {5, MAJ7}, {7, DOM9}, {4, DOM7}, {8, MAJ7}},
+            {{0, SIX}, {9, DOM7}, {2, MIN7}, {7, DOM9}, {5, MAJ9}, {6, DIM7}, {4, MIN7}, {5, MIN6}},
+            {{0, MIN7}, {5, DOM9}, {8, MAJ7}, {7, DOM7}, {3, MAJ9}, {10, SIX}, {2, MIN7B5}, {5, MIN9}},
+            {{0, MAJ9}, {2, MIN9}, {4, MIN7}, {5, MAJ9}, {9, MIN9}, {7, SUS7}, {9, DOM7}, {5, MIN6}},
+            {{0, MIN9}, {5, MIN7}, {8, MAJ7}, {10, DOM7}, {3, MAJ7}, {2, MIN7B5}, {7, DOM7}, {1, MAJ7}},
+            {{0, MIN11}, {10, SIX}, {8, MAJ9}, {7, MIN7}, {5, MIN9}, {3, MAJ9}, {2, MIN7}, {1, MAJ9}},
+            {{2, MIN7}, {7, DOM9}, {0, MAJ9}, {9, DOM7}, {5, MAJ7}, {11, MIN7B5}, {4, DOM7}, {9, MIN7}},
+            {{0, MAJ7}, {3, DIM7}, {2, MIN9}, {1, DOM7}, {4, MIN7}, {10, DOM9}, {5, MIN6}, {8, MAJ7}},
+            {{2, MIN7B5}, {7, DOM7}, {0, MIN6}, {5, MIN7}, {10, DOM9}, {3, MAJ7}, {8, MAJ7}, {11, DIM7}},
+            {{0, MIN}, {8, MAJ}, {5, MIN}, {7, MAJ}, {3, MAJ}, {10, MAJ}, {1, MAJ}, {0, SUS2}},
+            {{0, SUS2}, {8, MAJ}, {10, MAJ}, {0, MAJ}, {5, MIN}, {3, MAJ}, {7, SUS4}, {2, MAJ}},
+            {{0, MINADD9}, {4, MAJ}, {8, MAJ7}, {3, AUG}, {5, MINADD9}, {1, MAJ7}, {6, MIN}, {7, SUS4}},
+            {{0, MIN7}, {3, MAJ7}, {5, MIN7}, {7, MIN7}, {8, MAJ7}, {10, SIX}, {0, MIN9}, {5, DOM9}},
+            {{0, MIN9}, {10, MIN9}, {8, MAJ9}, {7, MIN9}, {5, MIN9}, {3, MAJ9}, {2, MIN7}, {10, SUS7}},
+            {{0, MAJ7}, {2, MIN7}, {4, MIN7}, {5, MAJ7}, {7, SUS7}, {9, MIN7}, {5, SIX}, {10, MAJ7}},
+            {{0, MIN}, {1, MAJ}, {5, MIN}, {7, DIM}, {8, MAJ}, {3, MIN}, {6, MAJ}, {0, SUS2}},
+            {{0, MINADD9}, {6, DIM}, {8, MIN}, {1, MAJ7}, {5, MIN6}, {7, DOM7}, {11, DIM7}, {3, AUG}},
+            {{0, MIN7}, {10, MIN7}, {8, MAJ7}, {1, MAJ7}, {5, MIN11}, {6, MAJ7}, {3, MIN}, {7, SUS7}}};
+        int set, pad, key, low, k, n;
+        for (set = 0; set < NPADSET; set++)
+            for (pad = 0; pad < NPAD; pad++)
+                for (key = 0; key < 12; key++)
+                    for (low = 5; low <= 101; low += 12) {     /* the keys' first note, at each octave */
+                        const signed char *ty = TYPE[SETS[set][pad][1]];
+                        const int pc = (key + SETS[set][pad][0]) % 12;
+                        uint8_t nt[PAD_MAX];
+                        n = pad_notes(set, pad, key, low, nt);
+                        CHECK(pad_root(set, pad, key) == pc && nt[0] % 12 == pc && nt[0] >= low && nt[0] < low + 12);
+                        for (k = 0; k < 5 && ty[k] >= 0 && nt[0] + ty[k] < 128; k++)
+                            CHECK(k < n && nt[k] == nt[0] + ty[k]);
+                        CHECK(k == n);
+                        if (k == 5 || ty[k] < 0) {   /* (whole: its name is the one its notes give, but where two chords
+                                                      * are the same notes: from the lowest, chord_find takes that root) */
+                            const int q = chord_find(nt, n, &root);
+                            CHECK(q == pad_quality(set, pad) && root == pc);
+                        }
+                    }
     }
 
     if (fails) {
