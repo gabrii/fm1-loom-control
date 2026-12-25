@@ -585,6 +585,7 @@ static int undo_run(int kind, int trk, int n, int pt, uint32_t ms)   /* 1: the s
     undo.trk = (uint8_t)trk;
     undo.n = (uint8_t)n;
     undo.pt = (uint8_t)pt;
+    undo.rsv = 0;
     undo.valid = 1;
     undo.redo = 0;
     undo.t = now;
@@ -725,13 +726,21 @@ static void undo_master(void)
         return;
     memcpy(undo.u.master, proj.master, NMS);
 }
-static void undo_arr(void)                        /* before a change to the song, the scenes or the weave */
+static void undo_arr_run(uint32_t ms)
 {
-    if (undo_run(U_ARR, 0, 0, 0, UNDO_RUN_MS))
+    if (undo_run(U_ARR, 0, 0, 0, ms))
         return;
     undo.u.a.song = pats.song;
     memcpy(undo.u.a.scene, pats.scene, sizeof pats.scene);
     memcpy(undo.u.a.weave, pats.weave, sizeof pats.weave);
+}
+static void undo_arr(void) { undo_arr_run(UNDO_RUN_MS); }   /* before a change to the song, the scenes or the weave */
+static void undo_scene(int n)                     /* before scene n is written over or cleared: a stage of its own, its MOD
+                                                   * in it (undo.rsv: n + 1, undo.nl: its scene_mod) */
+{
+    undo_arr_run(0);
+    undo.rsv = (uint8_t)(n + 1);
+    undo.nl = pats.scene_mod[n];
 }
 /* ---- the Slices page (pages.c slices_on) */
 static void sl_select(int k)                      /* the slice selected (a key's: ui.sl_last after it) */
@@ -951,7 +960,11 @@ static __attribute__((noinline)) void do_undo(int redo)
         }
         swap_bytes(pats.scene, undo.u.a.scene, sizeof pats.scene);
         swap_bytes(pats.weave, undo.u.a.weave, sizeof pats.weave);
-        {                                        /* the scene playing keeps its patterns and mutes: they are live */
+        if (undo.rsv)
+            swap_bytes(&pats.scene_mod[undo.rsv - 1], &undo.nl, 1);
+        if (undo.rsv == cur_scene() + 1)         /* (the scene playing was the one written over: all of it back) */
+            engine_scene(cur_scene(), playing() ? SCENE_BAR : SCENE_NOW);
+        else {                                   /* the scene playing keeps its patterns and mutes: they are live */
             scene_t *c = &pats.scene[cur_scene()];
             memcpy(c->pat, live.pat, sizeof c->pat);
             c->mute = live.mute;
@@ -3350,6 +3363,17 @@ static void pattern_octave(int t, int d)
     trk_pat(a, t, cur_pat(t));
     say_bs(d > 0 ? S_OCTAVE_UP : S_OCTAVE_DOWN, a);
 }
+/* the pattern shown N steps long (KNOB 2 on Steps and MOD, the controller's bars), the bar shown still one of its */
+static void len_put(int trk, int n)
+{
+    if (trk == AUX_MOD) {
+        md_len_set(&pats.mod[mod_pat_now()], n);
+        seq.mod_edit = 1;
+    } else
+        tp_len_set(tpat(trk), n);
+    if (ui.bar * 16 >= n)
+        ui.bar = (uint8_t)((n - 1) / 16);
+}
 static void steps_knob(int k, int32_t e, int32_t clicks)
 {
     int trk = sel_trk();
@@ -3380,11 +3404,9 @@ static void steps_knob(int k, int32_t e, int32_t clicks)
     if (pat_none(trk))                           /* (no pattern: nothing else to set) */
         return;
     undo_keep();
-    if (k == 1) {
-        tp_len_set(tp, len_turn(tp_len(tp), e, clicks));
-        if (ui.bar * 16 >= tp_len(tp))
-            ui.bar = (uint8_t)((tp_len(tp) - 1) / 16);
-    } else if (k == 2)
+    if (k == 1)
+        len_put(trk, len_turn(tp_len(tp), e, clicks));
+    else if (k == 2)
         tp->scale = (uint8_t)(clampi((int)TP_SC(tp) + e, 0, NTS - 1) | (int)TP_DIR(tp) << 4);
     else                                         /* the play direction (#76; GROOVE is Feel's KNOB 1) */
         tp->scale = (uint8_t)(TP_SC(tp) | (uint32_t)clampi((int)TP_DIR(tp) + (e > 0 ? 1 : -1), 0, NDIR - 1) << 4);
@@ -3824,10 +3846,7 @@ static void mod_knob(int k, int32_t e, int32_t clicks)
         break;
     }
     case 1:
-        md_len_set(mp, len_turn(md_len(mp), e, clicks));
-        if (ui.bar * 16 >= md_len(mp))
-            ui.bar = (uint8_t)((md_len(mp) - 1) / 16);
-        seq.mod_edit = 1;
+        len_put(AUX_MOD, len_turn(md_len(mp), e, clicks));
         break;
     case 2:
         mp->scale = (uint8_t)clampi(mp->scale + (e > 0 ? 1 : -1), TS_1, NTS - 1);
@@ -5287,25 +5306,25 @@ static int pat_copy_lanes(int st, int sp, int dt, int dp)
         }
     return full;
 }
-/* PASTE: the pattern copied, its steps and its lanes (locks, motion, a kit's tunes) over this one's */
-static void act_paste_pat(void)
+/* PASTE: the pattern copied, its steps and its lanes (locks, motion, a kit's tunes) over pattern pt of track trk (SEL's:
+ * the one shown; the controller's: any). 1: some locks found no room */
+static int paste_pat(int trk, int pt)
 {
-    int trk = sel_trk(), pt = cur_pat(trk), full;
-    if (clip_trk == trk && clip_pat == pt) {
-        say_bb(S_PASTED, S_PATTERN_2);
-        return;
+    int full = 0;
+    if (clip_trk != trk || clip_pat != pt) {
+        if (pat_kind(clip_trk) != pat_kind(trk)) {
+            say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_PATTERN : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
+            return 0;
+        }
+        undo_pat(trk, pt, 0);
+        full = pat_copy_lanes(clip_trk, clip_pat, trk, pt);
+        mark_dirty();
     }
-    if (pat_kind(clip_trk) != pat_kind(trk)) {
-        say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_PATTERN : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
-        return;
-    }
-    undo_keep();
-    full = pat_copy_lanes(clip_trk, clip_pat, trk, pt);
-    mark_dirty();
     if (full)
         say_no_bb(S_PASTED_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
     else
         say_bb(S_PASTED, S_PATTERN_2);
+    return full;
 }
 /* N steps of the copied pattern from FROM in place of this pattern's AT, with their locks; locks_only: the locks and
  * motion alone (not a kit's tunes: they are notes). Returns 0 when a lock found no lane free */
@@ -5326,32 +5345,32 @@ static int paste_steps(int trk, int pt, int at, int from, int n, int locks_only)
     }
     return ok;
 }
-/* PASTE BAR (onto the bar shown, the pattern made long enough), PASTE STEP (onto each step held), PASTE LOCKS ONLY
- * (what was copied, its locks alone: a pattern's all of them) */
-static void act_paste(int locks_only)
+/* PASTE BAR (onto a bar of pattern pt, made long enough), PASTE STEP (onto each step held), PASTE LOCKS ONLY (what was
+ * copied, its locks alone: a pattern's all of them). 0: some locks found no room */
+static int paste_bar(int trk, int pt, int bar, int locks_only)
 {
-    int trk = sel_trk(), pt = cur_pat(trk), ok = 1;
+    int ok = 1;
     ui.held_used = 1;                            /* (a step held: its release writes nothing) */
     if (pat_kind(clip_trk) != pat_kind(trk)) {
         say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_STEPS : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
-        return;
+        return 1;
     }
     if (clip_kind == CK_STEP && !locks_only && mv_begin(1, 0xFF)) {   /* added to what is there; OCT-/OCT+ then
                                                   * moves what was pasted alone */
         mv_said(mv_put(0), "PASTED", "step");
-        return;
+        return 1;
     }
-    undo_keep();
+    undo_pat(trk, pt, clip_kind == CK_BAR ? 0 : UNDO_RUN_MS);
     if (clip_kind == CK_STEP) {                  /* (its locks alone; or a pattern with no undo: pasted as a bar is) */
         for (int i = 0; i < 16; i++)
             if (ui.held >> i & 1u)
                 ok &= paste_steps(trk, pt, step_shown(i), clip_from, 1, locks_only);
         ui.held_used = 1;
     } else if (clip_kind == CK_BAR) {
-        tpat_t *tp = tpat(trk);
-        ok = paste_steps(trk, pt, ui.bar * 16, clip_from, 16, locks_only);
-        if (!locks_only && tp_len(tp) < (ui.bar + 1) * 16)
-            tp_len_set(tp, ((ui.bar + 1) * 16));
+        tpat_t *tp = &pats.pat[trk][pt];
+        ok = paste_steps(trk, pt, bar * 16, clip_from, 16, locks_only);
+        if (!locks_only && tp_len(tp) < (bar + 1) * 16)
+            tp_len_set(tp, (bar + 1) * 16);
     } else
         ok = paste_steps(trk, pt, 0, 0, NSTEP, 1);
     mark_dirty();
@@ -5359,7 +5378,9 @@ static void act_paste(int locks_only)
         say_no_bb(S_PASTED_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
     else
         say_bb(S_PASTED, locks_only ? S_LOCKS : clip_kind == CK_BAR ? S_BAR_3 : S_STEP_2);
+    return ok;
 }
+static void act_paste(int locks_only) { paste_bar(sel_trk(), cur_pat(sel_trk()), ui.bar, locks_only); }
 /* a track's weave into the sequencer (pages.c wv_*), and a change to it: -1 leaves a value as it is */
 static void weave_apply(int t)
 {
@@ -5522,19 +5543,20 @@ static void act_paste_key(void)
     mark_dirty();
     say_bs(S_PASTED, DL_SOUND_NAME[sk]);
 }
-/* PASTE SCENE: the scene copied (its patterns, mutes, the conductor's key, the weave) onto the scene playing, heard at
- * the next bar while playing */
-static void act_paste_scene(void)
+/* PASTE SCENE: the scene copied (its patterns, mutes, the conductor's key, the weave) onto scene n (SEL's: the one
+ * playing, heard at the next bar while playing; the controller's: any) */
+static void paste_scene(int n)
 {
-    int n = cur_scene(), src = scene_clip - 1;
+    int src = scene_clip - 1;
     char t[8];
     if (src < 0 || src >= NSCENE || src == n || !pats.scene[src].used)
         return;
-    undo_arr();
+    undo_scene(n);
     pats.scene[n] = pats.scene[src];
     pats.scene[n].used = 1;
     pats.scene_mod[n] = pats.scene_mod[src];
-    engine_scene(n, playing() ? SCENE_BAR : SCENE_NOW);
+    if (n == cur_scene())
+        engine_scene(n, playing() ? SCENE_BAR : SCENE_NOW);
     mark_dirty();
     s_num(t, "S", (uint32_t)src + 1u);
     say_bs(S_PASTED, t);
@@ -6073,7 +6095,7 @@ static void act_clear_scene(void)
 {
     int n = ui.ask_arg % NSCENE, to = -1;
     char t[16];
-    undo_arr();
+    undo_scene(n);
     if (seq.cue == n)
         engine_scene(cur_scene(), SCENE_BAR);    /* (cued: the cue is off) */
     if (n == cur_scene()) {
@@ -6759,7 +6781,7 @@ static void action_run(int a)
         ui.held_used = 1;
         say_bb(S_COPIED, a == A_COPY_PAT ? S_PATTERN_2 : a == A_COPY_BAR ? S_BAR_3 : S_STEP_2);
         break;
-    case A_PASTE_PAT: act_paste_pat(); break;
+    case A_PASTE_PAT: paste_pat(sel_trk(), cur_pat(sel_trk())); break;
     case A_SL_ADD: case A_SL_REMOVE: sl_edit(a == A_SL_ADD ? CE_ADD : CE_REMOVE, 0); break;
 #if FM1B_MAPPS
     case A_REC_SAMPLE: act_rec_sample(); return;
@@ -6796,7 +6818,7 @@ static void action_run(int a)
         else if (clip_kind == CK_BAR)
             act_paste(0);
         else
-            act_paste_pat();
+            paste_pat(sel_trk(), cur_pat(sel_trk()));
         break;
     case A_COPY_EMPTY: act_copy_empty(); break;
     case A_COPY_SOUND: snd_clip = (uint8_t)(sel_trk() + 1); say_bb(S_COPIED, is_drum(sel_trk()) ? S_KIT_2 : S_SOUND_2); break;
@@ -6814,7 +6836,7 @@ static void action_run(int a)
         say_bs(S_COPIED, t);
         break;
     }
-    case A_PASTE_SCENE: act_paste_scene(); break;
+    case A_PASTE_SCENE: paste_scene(cur_scene()); break;
     case A_DUP_SLOT: case A_INSERT_SLOT: case A_DELETE_SLOT:
         if (!song_slot_edit(a))
             return;

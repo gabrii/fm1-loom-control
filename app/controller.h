@@ -27,7 +27,8 @@
 #define LCP_CAP_PATSONG   (1u << 4)  /* pattern & song progress notifications */
 #define LCP_CAP_SHIFT_PRM (1u << 5)  /* legacy bit (retired: Row 1 is always Top 4 encoders) */
 #define LCP_CAP_PRESETCAT (1u << 6)  /* firmware supports GET_PRESETS / PRESET_LOAD */
-#define LCP_CAP_ALL       0x7Fu
+#define LCP_CAP_MENU      (1u << 7)  /* the SEL lists and questions mirrored (LCP_MSG_MENU / MENU_ROW) */
+#define LCP_CAP_ALL       0xFFu
 
 /* Controller -> Firmware commands (0x01..0x3F) */
 enum {
@@ -54,11 +55,16 @@ enum {
     LCP_CMD_DRUM_STEP_TOGGLE = 0x15,  /* req, trk (0..7), sound (0..10), step_lo, step_hi */
     LCP_CMD_SCENE_CLEAR      = 0x16,  /* req, scene (0..31) */
     LCP_CMD_PATTERN_CLEAR    = 0x17,  /* req, trk (0..9,12,13 or 0x7F), pat (0..7) */
-    LCP_CMD_UI_NAV           = 0x18,  /* req, op (0=B_SEL,1=next,2=prev,3=HOME,4=GLO,5=ARP,6=EDIT,7=SEQ,8=rec_on,9=rec_off,10=mv_l,11=mv_r,12=eng+,13=eng-,14=GLO_MIX,15=FX_SENDS,16=ENV,17=LFO) */
+    LCP_CMD_UI_NAV           = 0x18,  /* req, op (0=B_SEL,1=next,2=prev,3=HOME,4=GLO,5=ARP,6=EDIT,7=SEQ,8=rec_on,9=rec_off,10=mv_l,11=mv_r,12=eng+,13=eng-,14=GLO_MIX,15=FX_SENDS,16=ENV,17=LFO,18=undo) */
     LCP_CMD_PATTERN_CLONE    = 0x19,  /* req, trk (0..9,12,13 or 0x7F), src_pat (0..7), dst_pat (0..7)[, flags] */
     LCP_CMD_TRACK_STEPS_GET  = 0x1A,  /* req, trk (0..9,12,13 or 0x7F), page (0..15, 0x7F=cur bar, 0x7E=unwatch) */
     LCP_CMD_STEP_PAD         = 0x1B,  /* req, trk (0..9,12,13 or 0x7F), page (0..15 or 0x7F), step (0..15), down (0/1) */
-    LCP_CMD_BRAIN_KEY        = 0x1C   /* req, note (1..127), on (0/1) — Conductor chord/degree key (+ hear link) */
+    LCP_CMD_BRAIN_KEY        = 0x1C,  /* req, note (1..127), on (0/1) — Conductor chord/degree key (+ hear link) */
+    LCP_CMD_CLIP_PASTE       = 0x1D,  /* req, kind (0=pattern,1=bar,2=scene), src_trk, src_pat, src_idx, dst_trk, dst_pat,
+                                       * dst_idx[, flags] — idx: the bar (0..15) or scene (0..31); flags bit0=go to dst,
+                                       * bit1=write over a pattern or scene in use */
+    LCP_CMD_PATTERN_LEN      = 0x1E,  /* req, trk (0..9,12,13 or 0x7F), len_lo, len_hi (1..256; WEAVE 64) */
+    LCP_CMD_MENU_ROW         = 0x1F   /* req, gen, row, delta (0=SEL on it, else signed 7-bit: its value turned) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -82,7 +88,10 @@ enum {
     LCP_MSG_DRUM_STEPS       = 0x50,  /* rev, trk, sound (0..10 or 0x7F=all 11x3B), page, len2, mask... */
     LCP_MSG_PLAYHEAD         = 0x51,  /* trk, step_lo, step_hi (0x7F,0x7F=stopped) */
     LCP_MSG_TRACK_STEPS      = 0x52,  /* rev, trk, page, len2, step_m3, tail_m3, held_m3 */
-    LCP_MSG_AUX_PATTERN_STATE = 0x53  /* rev, p0..p3, c0..c3, u0..u4 (32-bit used mask for COND, THROW, WEAVE, MOD) */
+    LCP_MSG_AUX_PATTERN_STATE = 0x53, /* rev, p0..p3, c0..c3, u0..u4 (32-bit used mask for COND, THROW, WEAVE, MOD) */
+    LCP_MSG_MENU             = 0x54,  /* flags (LCP_MF_*), gen, depth, n, sel, first_lo, first_hi, total_lo, total_hi,
+                                       * nlen, title... */
+    LCP_MSG_MENU_ROW         = 0x55   /* gen, row, type (LCP_MR_*), nlen, name..., vlen, val... */
 };
 
 /* ACK / ERROR status codes */
@@ -92,8 +101,28 @@ enum {
     LCP_ERR_UNSUP  = 2,
     LCP_ERR_STATE  = 3,
     LCP_ERR_EMPTY  = 4,
-    LCP_ERR_FORMAT = 5
+    LCP_ERR_FORMAT = 5,
+    LCP_ERR_KIND   = 6,                /* CLIP_PASTE: a kit's onto a synth, another aux track's, ... */
+    LCP_ERR_PART   = 7                 /* pasted, some locks left out (no lane free) */
 };
+
+/* What CLIP_PASTE carries */
+enum { LCP_CLIP_PATTERN, LCP_CLIP_BAR, LCP_CLIP_SCENE };
+
+/* The menu on the screen: flags, and a row's type */
+#define LCP_MF_OPEN   (1u << 0)  /* a list is open */
+#define LCP_MF_ASK    (1u << 1)  /* a yes/no question (the title): UI_NAV 0 yes, 3 no */
+#define LCP_MF_FILES  (1u << 2)  /* the card's files: rows are a window of total, from first */
+enum {
+    LCP_MR_NOTE,                       /* a line that says something */
+    LCP_MR_HEAD,                       /* a section's name */
+    LCP_MR_ACTION,                     /* SEL does it */
+    LCP_MR_MENU,                       /* SEL opens it */
+    LCP_MR_VALUE,                      /* a value, turned at once */
+    LCP_MR_CHOICE                      /* a value to pick, then SEL does it */
+};
+#define LCP_MR_OFF    (1u << 3)  /* there, not usable now */
+#define LCP_MR_OPENS  (1u << 4)  /* a value SEL opens a list for */
 
 /* Logical parameter IDs: Row 1 = FM-1 Top 4 Encoders, Row 2 = Screen-mirrored K1..K4 */
 enum {

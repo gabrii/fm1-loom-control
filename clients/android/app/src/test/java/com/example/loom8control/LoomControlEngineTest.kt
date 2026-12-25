@@ -3,7 +3,6 @@ package com.example.loom8control
 import com.example.loom8control.engine.LinkStatus
 import com.example.loom8control.engine.LoomConfig
 import com.example.loom8control.engine.LoomControlEngine
-import com.example.loom8control.engine.MidiTransportSink
 import com.example.loom8control.engine.TrackStatusKind
 import com.example.loom8control.protocol.LcpConstants
 import org.junit.Assert.assertEquals
@@ -12,101 +11,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoomControlEngineTest {
-
-    private class FakeTransport : MidiTransportSink {
-        var fm1Ready: Boolean = true
-        val txFm1 = mutableListOf<ByteArray>()
-        val txApc = mutableListOf<ByteArray>()
-        val apcPads = mutableMapOf<Int, Pair<Int, Int>>() // padNote -> (mode, color)
-        val apcBtns = mutableMapOf<Int, Int>() // btnNote -> velocity
-
-        override fun sendToApcControl(message: ByteArray) {
-            txApc.add(message.copyOf())
-            if (message.size == 3 && (message[0].toInt() and 0xF0) == 0x90) {
-                val mode = message[0].toInt() and 0x0F
-                val note = message[1].toInt() and 0x7F
-                val vel = message[2].toInt() and 0x7F
-                if (note < 40) {
-                    apcPads[note] = mode to vel
-                } else {
-                    apcBtns[note] = vel
-                }
-            }
-        }
-
-        override fun sendToApcControlBatch(messages: ByteArray) {
-            var i = 0
-            while (i + 3 <= messages.size) {
-                sendToApcControl(byteArrayOf(messages[i], messages[i + 1], messages[i + 2]))
-                i += 3
-            }
-        }
-
-        override fun sendToFm1(message: ByteArray) {
-            txFm1.add(message.copyOf())
-        }
-
-        override fun isFm1TransportReady(): Boolean = fm1Ready
-
-        fun drainLcpCommands(): List<ByteArray> {
-            val cmds = txFm1.filter { it.isNotEmpty() && (it[0].toInt() and 0xFF) == 0xF0 }
-            txFm1.removeAll { it.isNotEmpty() && (it[0].toInt() and 0xFF) == 0xF0 }
-            return cmds
-        }
-
-        fun drainMidiNotes(): List<ByteArray> {
-            val notes = txFm1.filter { it.isNotEmpty() && (it[0].toInt() and 0xFF) != 0xF0 }
-            txFm1.removeAll { it.isNotEmpty() && (it[0].toInt() and 0xFF) != 0xF0 }
-            return notes
-        }
-    }
-
-    private fun lcpFrame(mtype: Int, vararg payload: Int): ByteArray {
-        val out = ByteArray(7 + payload.size)
-        out[0] = 0xF0.toByte()
-        out[1] = LcpConstants.H0.toByte()
-        out[2] = LcpConstants.H1.toByte()
-        out[3] = LcpConstants.H2.toByte()
-        out[4] = LcpConstants.VER.toByte()
-        out[5] = mtype.toByte()
-        for (i in payload.indices) out[6 + i] = (payload[i] and 0x7F).toByte()
-        out[out.lastIndex] = 0xF7.toByte()
-        return out
-    }
-
-    private fun bootLinkedSession(engine: LoomControlEngine, transport: FakeTransport, t0: Long = 1000L) {
-        engine.onFm1TransportConnected(t0)
-        val hellos = transport.drainLcpCommands()
-        assertEquals(1, hellos.size)
-        assertEquals(LcpConstants.CMD_HELLO, hellos[0][5].toInt() and 0xFF)
-
-        val caps = LcpConstants.CAP_STATE or LcpConstants.CAP_METERS or
-            LcpConstants.CAP_DRUM_HITS or LcpConstants.CAP_AUTO_SNAP or
-            LcpConstants.CAP_PATSONG or LcpConstants.CAP_SHIFT_PRM
-        // HELLO_REPLY: req, ver, fw_maj, fw_min, caps_lo, caps_hi, ntrk, nscene, kit0, gen, slot, rev
-        engine.onFm1MidiMessage(
-            lcpFrame(
-                LcpConstants.MSG_HELLO_REPLY,
-                1, 1, 0, 34, caps and 0x7F, (caps ushr 7) and 0x7F, 8, 32, 36, 1, 0, 1,
-            ),
-            t0 + 10,
-        )
-        // STATE_BOUNDARY begin
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_STATE_BOUNDARY, 0, 1, 1, 0, 1), t0 + 20)
-        // SCENE_MASK: S1 exists (bit 0)
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_SCENE_MASK, 1, 1, 0, 0, 0, 0), t0 + 25)
-        // SCENE_STATE: active=0, cued=0x7F, policy=0, page=0, theme=2 (b/w)
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_SCENE_STATE, 1, 0, 0x7F, 0, 0, 2), t0 + 30)
-        // TRANSPORT_STATE: stop, rec=0, bpm=120.0 (1200)
-        engine.onFm1MidiMessage(
-            lcpFrame(LcpConstants.MSG_TRANSPORT_STATE, 1, 0, 0, 0, 0, 0, 0, 1200 and 0x7F, (1200 ushr 7) and 0x7F),
-            t0 + 35,
-        )
-        // TRACK_SELECTED: ui=0, inst=0, dsound=0, r2Page=10 (Envelope)
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 1, 0, 0, 0, 10), t0 + 40)
-        // STATE_BOUNDARY end
-        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_STATE_BOUNDARY, 1, 1, 1, 0, 1), t0 + 50)
-    }
 
     @Test
     fun bootHandshakeLightsExactBwTrackColorsAndScenesMode() {
@@ -136,7 +40,7 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun scenesGreenCreateAndThreeSecondRedDeleteGuardsWorkExactly() {
+    fun scenesGreenCreateAndTwoSecondRedDeleteGuardsWorkExactly() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
@@ -159,9 +63,11 @@ class LoomControlEngineTest {
         // Simulate firmware reporting S2 exists now
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_SCENE_MASK, 2, 0b11, 0, 0, 0, 0), 2150L)
 
-        // Hold filled S2 for 3000 ms -> arms solid RED delete guard
+        // Hold filled S2 for 2000 ms -> arms solid RED delete guard
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), padS2.toByte(), 127), 3000L)
-        engine.tick(6050L)
+        engine.tick(4950L)
+        assertEquals(LcpConstants.PAD_WHITE, transport.apcPads[padS2]?.second)
+        engine.tick(5000L)
         assertEquals(6 to LcpConstants.PAD_RED, transport.apcPads[padS2])
         assertTrue(transport.drainLcpCommands().isEmpty())
 
@@ -1160,11 +1066,11 @@ class LoomControlEngineTest {
         )
         transport.drainLcpCommands()
 
-        // Hold step 15 (index 31) -> ◀/▶ light solid white (STEP_MOVE) and send UI_NAV 11 / 10
+        // Hold step 15 (index 31) -> ◀/▶ blink (STEP_MOVE) and send UI_NAV 11 / 10
         val pad15 = LoomControlEngine.indexToPad(31)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), pad15.toByte(), 127), 1200L)
-        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[66])
-        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[67])
+        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[66])
+        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[67])
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 67, 127), 1220L) // ▶ move right
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 66, 127), 1240L) // ◀ move left
         val mvCmds = transport.drainLcpCommands()

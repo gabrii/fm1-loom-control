@@ -62,6 +62,7 @@ class LoomControlEngine(
     private var susBlinkOn: Boolean = true
     private var susBlinkMs: Long = 0L
     private var pendingMuteReqId: Int = 0
+    private var undoReqId: Int = 0
     private var muteHoldoffUntilMs: Long = 0L
 
     // --- Track & page selection (1-based 1..8 matching Lua semantics) ---
@@ -166,21 +167,19 @@ class LoomControlEngine(
     // --- Exclusive Middle-2-Row view (Rows 3-4) & Create/Delete guards ---
     private var middleView: MiddleView = MiddleView.METERS
 
-    private enum class ConfirmKind { CREATE_SCENE, DELETE_SCENE, CREATE_PAT, DELETE_PAT }
+    /** Pattern, bar and scene pads: picking, creating, deleting and copying ([SlotClipboard]). */
+    private val slots = SlotClipboard()
 
-    private data class ConfirmAction(val kind: ConfirmKind, val idx: Int, val trk0: Int = 0)
-    private data class LongHold(
-        val pad: Int,
-        val isScene: Boolean,
-        val idx: Int,
-        val trk0: Int,
-        val downMs: Long,
-        var armed: Boolean = false,
-        val canDelete: Boolean = true,
-    )
+    /** The upper pads' mode to go back to when the sequencer (which shows the bars there) is left. */
+    private var padModeBeforeSeq: PadMode? = null
 
-    private var confirmAction: ConfirmAction? = null
-    private var longHold: LongHold? = null
+    // --- What just happened, over the footer for a moment ---
+    private var notice: String = ""
+    private var noticeUntilMs: Long = 0L
+
+    // --- The SEL list the FM-1 has open, mirrored ---
+    private var menu: MenuUi? = null
+    private var menuClosing: Int = 0
 
     // --- Hold-SOLO / Hold-MUTE / Hold-REC modifiers & Shift tap-to-cycle ---
     private var soloHeld: Boolean = false
@@ -303,7 +302,7 @@ class LoomControlEngine(
     fun selectTrack(trackNumber1: Int, nowMs: Long) {
         if (trackNumber1 !in 1..8) return
         if (!sink.isFm1TransportReady()) return
-        disarmConfirm(silent = true)
+        slots.leave(nowMs)
         pendingDirectTrackSelect0 = trackNumber1 - 1
         when (middleView) {
             MiddleView.DRUM_SEQ -> {
@@ -329,6 +328,92 @@ class LoomControlEngine(
         }
     }
 
+    // --- The FM-1's SEL list, tapped on the app's screen instead of turned and pressed on the FM-1 ---
+
+    /** SEL on a row: open it, do it, or pick it. Plain values have only [menuTurn]: SEL would close the list on them. */
+    fun menuTap(row: Int) {
+        val m = menu ?: return
+        val r = m.rows.getOrNull(row) ?: return
+        val pressable = when (r.kind) {
+            MenuRowKind.ACTION, MenuRowKind.MENU, MenuRowKind.CHOICE -> true
+            MenuRowKind.VALUE -> r.opens
+            MenuRowKind.NOTE, MenuRowKind.HEAD -> false
+        }
+        if (pressable && !r.isOff) sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0)
+    }
+
+    /** Turn a row's value by [delta]; in the file window, scroll by it. */
+    fun menuTurn(row: Int, delta: Int) {
+        val m = menu ?: return
+        val r = m.rows.getOrNull(row)
+        if (delta == 0 || (!m.isFiles && (r == null || r.isOff))) return
+        sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, s7(delta.coerceIn(-63, 63)))
+    }
+
+    /** One level up; at the top, or on a question ("no"), out of it. */
+    fun menuBack() {
+        if (menu != null) sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_HOME)
+    }
+
+    /** All the way out: one level now, the rest as each one is reported closed. */
+    fun menuClose() {
+        val m = menu ?: return
+        menuClosing = m.depth
+        menuBack()
+    }
+
+    fun menuConfirm() {
+        if (menu?.isQuestion == true) sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEL)
+    }
+
+    private fun onMenu(msg: ByteArray) {
+        if (msg.size < 17) return
+        val flags = b(msg, 6)
+        val gen = b(msg, 7)
+        val n = b(msg, 9)
+        uiDirty = true
+        if (!flagHas(flags, LcpConstants.MF_OPEN) && !flagHas(flags, LcpConstants.MF_ASK)) {
+            menu = null
+            menuClosing = 0
+            return
+        }
+        val prev = menu
+        val depth = b(msg, 8)
+        menu = MenuUi(
+            gen = gen,
+            title = readStr(msg, 15).first,
+            depth = depth,
+            selected = b(msg, 10),
+            rows = List(n) { i -> if (prev?.gen == gen) prev.rows.getOrNull(i) else null },
+            isQuestion = flagHas(flags, LcpConstants.MF_ASK),
+            isFiles = flagHas(flags, LcpConstants.MF_FILES),
+            first = u14(b(msg, 11), b(msg, 12)),
+            total = u14(b(msg, 13), b(msg, 14)),
+        )
+        if (menuClosing > 0 && prev != null && depth < prev.depth) {
+            menuClosing--
+            menuBack()
+        }
+    }
+
+    private fun onMenuRow(msg: ByteArray) {
+        val m = menu ?: return
+        val row = b(msg, 7)
+        if (msg.size < 12 || b(msg, 6) != m.gen || row !in m.rows.indices) return
+        val type = b(msg, 8)
+        val (name, next) = readStr(msg, 9)
+        val item = MenuRowUi(
+            index = row,
+            kind = MenuRowKind.entries.getOrElse(type and 7) { MenuRowKind.NOTE },
+            name = name.trim(),
+            value = readStr(msg, next).first.trim(),
+            isOff = flagHas(type, LcpConstants.MR_OFF),
+            opens = flagHas(type, LcpConstants.MR_OPENS),
+        )
+        menu = m.copy(rows = m.rows.toMutableList().also { it[row] = item })
+        uiDirty = true
+    }
+
     /** Toggle mute on an instrument track (1..8) directly from the companion sidebar. */
     fun toggleTrackMute(trackNumber1: Int, nowMs: Long) {
         if (trackNumber1 !in 1..8) return
@@ -345,7 +430,7 @@ class LoomControlEngine(
     fun selectAuxTrack(trackId0: Int, nowMs: Long) {
         if (trackId0 !in 0..LcpConstants.AUX_MOD) return
         if (!sink.isFm1TransportReady()) return
-        disarmConfirm(silent = true)
+        slots.leave(nowMs)
         pendingParamDelta.fill(0)
         knobTouchedUntilMs.fill(0L)
         pendingDirectTrackSelect0 = trackId0
@@ -408,7 +493,7 @@ class LoomControlEngine(
     fun isActivelyAnimating(): Boolean {
         if (play == 1) return true
         if (susState == SustainState.ARMED) return true
-        if (longHold != null && !longHold!!.armed) return true
+        if (slots.isTiming || notice.isNotEmpty()) return true
         if (recHoldBtn != 0 && !recHoldActive) return true
         if (drumFlash.isNotEmpty()) return true
         for (pid in 0 until 16) {
@@ -452,21 +537,14 @@ class LoomControlEngine(
             }
         }
 
-        // 3. 3-second long hold -> arm solid RED delete confirmation
-        val lh = longHold
-        if (lh != null && !lh.armed && nowMs - lh.downMs >= cfg.deleteHoldMs) {
-            lh.armed = true
-            if (lh.isScene) {
-                confirmAction = ConfirmAction(ConfirmKind.DELETE_SCENE, lh.idx)
-                footer = "Tap S${lh.idx + 1} again to DELETE"
-                padsDirty = true
-                uiDirty = true
-            } else if (lh.canDelete) {
-                confirmAction = ConfirmAction(ConfirmKind.DELETE_PAT, lh.idx, lh.trk0)
-                footer = "Tap P${lh.idx + 1} again to DELETE"
-                padsDirty = true
-                uiDirty = true
-            }
+        // 3. Long hold -> solid RED delete confirmation; a copy carried for too long is put down
+        if (slots.tick(nowMs, cfg.deleteHoldMs)) {
+            padsDirty = true
+            uiDirty = true
+        }
+        if (notice.isNotEmpty() && nowMs >= noticeUntilMs) {
+            notice = ""
+            uiDirty = true
         }
 
         // 3b. Hold REC / REC ARM >= 220 ms -> mirror FM-1 Record Settings (CLICK/COUNT/QUANT/MODE) onto K5–K8
@@ -657,10 +735,19 @@ class LoomControlEngine(
                 val wasShift = shift
                 shift = false
                 if (wasShift && !shiftUsed && nowMs - shiftDownMs < LcpConstants.TAP_HOLD_THRESHOLD_MS) {
-                    disarmConfirm(silent = false)
-                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_VIEW_NEXT)
+                    if (slots.drop()) {
+                        say("Copy cancelled", nowMs)
+                        padsDirty = true
+                    } else {
+                        disarmConfirm(silent = false)
+                        sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_VIEW_NEXT)
+                    }
                 }
                 uiDirty = true
+                if (padsDirty) {
+                    padsDirty = false
+                    drawAllHardware(nowMs)
+                }
             }
             return
         }
@@ -670,10 +757,13 @@ class LoomControlEngine(
 
         // Record buttons (85 = REC ARM, 93 = REC): hold to mirror & tweak FM-1 Record Settings (K5–K8),
         // short tap on release to arm/toggle recording (never records when held or used to tweak knobs).
+        // Shift + either one undoes instead (on press; its release does nothing).
         if ((n == 85 || n == 93) && (down || up)) {
             if (down) {
                 disarmConfirm(silent = false)
-                if (recHoldBtn == 0) {
+                if (shift) {
+                    actionUndo(nowMs)
+                } else if (recHoldBtn == 0) {
                     recHoldBtn = n
                     recHoldDownMs = nowMs
                     recHoldActive = false
@@ -719,7 +809,7 @@ class LoomControlEngine(
         // short tap release = toggle Drums mode <-> Home (FREE).
         if (n == 83 && (down || up)) {
             if (down) {
-                disarmConfirm(silent = false)
+                slots.leave(nowMs)
                 soloHeld = true
                 soloUsed = false
                 padsDirty = true
@@ -753,7 +843,7 @@ class LoomControlEngine(
         if (down) {
             handleApcControlDown(n, nowMs)
         } else if (up) {
-            handleApcControlUp(n)
+            handleApcControlUp(n, nowMs)
         }
 
         if (padsDirty) {
@@ -769,7 +859,7 @@ class LoomControlEngine(
             when {
                 i >= 32 -> {
                     // Row 5: Track selector (or Lime Pad 8 aux alias) / Hold-SOLO / Hold-MUTE
-                    disarmConfirm(silent = false)
+                    if (soloHeld || muteHeld) disarmConfirm(silent = false) else slots.leave(nowMs)
                     val t = i - 31
                     val aux8 = if (t == 8) pad8AuxTrack0 else null
                     if (aux8 != null) {
@@ -873,7 +963,10 @@ class LoomControlEngine(
 
                 else -> {
                     when (padMode) {
-                        PadMode.FREE -> disarmConfirm(silent = false)
+                        PadMode.FREE -> {
+                            if (isBarRowVisible()) handleBarPadDown(n, i, nowMs) else disarmConfirm(silent = false)
+                        }
+
                         PadMode.SCENES -> handleScenePadDown(n, scenePage * 16 + i, nowMs)
                         PadMode.DRUMS -> {
                             disarmConfirm(silent = false)
@@ -910,8 +1003,8 @@ class LoomControlEngine(
         // where available (Track Seq / Drum Seq / Scenes); Shift + Left/Right steps FM-1 views.
         when (n) {
             66 -> {
-                disarmConfirm(silent = false)
                 val am = arrowMode()
+                if (shift || am == ArrowMode.STEP_MOVE) disarmConfirm(silent = false) else slots.leave(nowMs)
                 when {
                     shift -> {
                         shiftUsed = true
@@ -931,8 +1024,8 @@ class LoomControlEngine(
             }
 
             67 -> {
-                disarmConfirm(silent = false)
                 val am = arrowMode()
+                if (shift || am == ArrowMode.STEP_MOVE) disarmConfirm(silent = false) else slots.leave(nowMs)
                 when {
                     shift -> {
                         shiftUsed = true
@@ -1035,16 +1128,20 @@ class LoomControlEngine(
             }
 
             // Side 1 / CLIP STOP (82): toggle Scenes mode <-> Home (FREE 4-row meters)
-            82 -> actionToggleMode(PadMode.SCENES)
+            82 -> {
+                slots.leave(nowMs)
+                actionToggleMode(PadMode.SCENES)
+            }
 
             // Side 5 / SELECT (86): exclusive MiddleView toggle (PATTERNS <-> METERS); Shift+Select = FM-1 SEL
             86 -> {
-                disarmConfirm(silent = true)
                 if (shift) {
+                    disarmConfirm(silent = true)
                     shiftUsed = true
                     sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEL)
                     footer = "SEL"
                 } else {
+                    slots.leave(nowMs)
                     val next = if (middleView == MiddleView.PATTERNS) MiddleView.METERS else MiddleView.PATTERNS
                     if (middleView == MiddleView.TRACK_SEQ) {
                         exitTrackSeq(next)
@@ -1070,7 +1167,7 @@ class LoomControlEngine(
             }
 
             81 -> {
-                disarmConfirm(silent = false)
+                if (shift) disarmConfirm(silent = false) else slots.leave(nowMs)
                 if (shift) {
                     shiftUsed = true
                     sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_HOME)
@@ -1087,24 +1184,8 @@ class LoomControlEngine(
         }
     }
 
-    private fun handleApcControlUp(n: Int) {
-        val lh = longHold
-        if (lh != null && lh.pad == n) {
-            longHold = null
-            if (!lh.armed) {
-                if (lh.isScene) {
-                    sendLcp(LcpConstants.CMD_SCENE_SELECT, lh.idx, 0)
-                    footer = ""
-                } else {
-                    drumPage = 0
-                    drumFollowPlayhead = true
-                    sendLcp(LcpConstants.CMD_PATTERN_SELECT, lh.trk0, lh.idx)
-                    footer = "${trackLabel(lh.trk0)} · Pattern P${lh.idx + 1}"
-                }
-                padsDirty = true
-                uiDirty = true
-            }
-        }
+    private fun handleApcControlUp(n: Int, nowMs: Long) {
+        onSlotEvent(slots.release(n), nowMs)
 
         val heldStep = heldStepPads.remove(n)
         if (heldStep != null) {
@@ -1203,13 +1284,27 @@ class LoomControlEngine(
                 if (st != 0 && cmd == LcpConstants.CMD_PRESET_STEP && st == 2) {
                     footer = "Preset step unavailable on MIDI track"
                     uiDirty = true
-                } else if (st != 0 && cmd == LcpConstants.CMD_PATTERN_CLONE) {
-                    footer = if (st == 2) {
-                        "Pattern clone needs FM-1 firmware update"
-                    } else {
-                        "Pattern clone failed (err $st)"
+                } else if (cmd == LcpConstants.CMD_CLIP_PASTE || cmd == LcpConstants.CMD_PATTERN_LEN ||
+                    cmd == LcpConstants.CMD_PATTERN_CLONE
+                ) {
+                    when (st) {
+                        LcpConstants.ERR_OK -> Unit
+                        LcpConstants.ERR_PART -> say("Pasted, but some locks didn't fit", nowMs)
+                        LcpConstants.ERR_KIND -> say(KIND_MISMATCH, nowMs)
+                        LcpConstants.ERR_EMPTY -> say("Nothing there to copy", nowMs)
+                        LcpConstants.ERR_UNSUP -> say(NEEDS_FIRMWARE, nowMs)
+                        else -> say("FM-1 refused that (err $st)", nowMs)
                     }
-                    uiDirty = true
+                } else if (ackReq == undoReqId && cmd == LcpConstants.CMD_UI_NAV) {
+                    undoReqId = 0
+                    say(
+                        when (st) {
+                            LcpConstants.ERR_OK -> "Undone"
+                            LcpConstants.ERR_EMPTY -> "Nothing left to undo"
+                            else -> NEEDS_FIRMWARE
+                        },
+                        nowMs,
+                    )
                 } else if (st != 0 && cmd == LcpConstants.CMD_UI_NAV) {
                     footer = "Global / Arp shortcut needs FM-1 firmware update"
                     uiDirty = true
@@ -1313,6 +1408,7 @@ class LoomControlEngine(
                             }
                         }
                         drawTrackSeqRows()
+                        if (isBarRowVisible()) drawUpperPads(nowMs)
                         flushApcBatch()
                     }
                 }
@@ -1320,7 +1416,12 @@ class LoomControlEngine(
             }
         }
 
-        // Remaining notifications carry `rev` at msg[6]
+        // The mirrored list's messages carry no `rev`; the remaining notifications have it at msg[6]
+        if (mtype == LcpConstants.MSG_MENU || mtype == LcpConstants.MSG_MENU_ROW) {
+            lastSyncRxMs = nowMs
+            if (mtype == LcpConstants.MSG_MENU) onMenu(msg) else onMenuRow(msg)
+            return
+        }
         rev = b(msg, 6)
         lastSyncRxMs = nowMs
 
@@ -1374,11 +1475,7 @@ class LoomControlEngine(
                         }
                     }
                     if (activePatternTrack0() != prevPatTrk0) {
-                        val ca = confirmAction
-                        if (ca != null && (ca.kind == ConfirmKind.CREATE_PAT || ca.kind == ConfirmKind.DELETE_PAT)) {
-                            confirmAction = null
-                            longHold = null
-                        }
+                        slots.leave(nowMs)
                     }
                 }
                 padsDirty = true
@@ -1583,6 +1680,7 @@ class LoomControlEngine(
             LcpConstants.MSG_PATTERN_STATE -> {
                 if (len < 24) return
                 val prevKitPat = pats[cfg.kitTrack - 1]
+                val prevBarPat = patOf(activeSeqTrack0())
                 val prevInstPat = pats[instTrack - 1]
                 for (t in 0 until 8) {
                     pats[t] = b(msg, 7 + t)
@@ -1600,6 +1698,7 @@ class LoomControlEngine(
                         patUsed[t] = m
                     }
                 }
+                if (isBarRowVisible() && patOf(activeSeqTrack0()) != prevBarPat) slots.leave(nowMs)
                 if (pats[cfg.kitTrack - 1] != prevKitPat) {
                     drumPage = 0
                     drumFollowPlayhead = true
@@ -1739,6 +1838,7 @@ class LoomControlEngine(
         }
 
         val modePill = when {
+            slots.source != null -> HeaderPillUi("COPY", th.text, th.bg)
             middleView == MiddleView.TRACK_SEQ -> HeaderPillUi("SEQ", th.panel2, th.text)
             middleView == MiddleView.PATTERNS -> HeaderPillUi("PAT", th.panel2, th.text)
             padMode == PadMode.DRUMS -> HeaderPillUi("DRMS", th.panel2, if (isKitReady()) th.text else th.rec)
@@ -1907,8 +2007,11 @@ class LoomControlEngine(
         val row1Knobs = (1..4).map(::buildKnob)
         val row2Knobs = (5..8).map(::buildKnob)
 
+        val prompt = slotPrompt()
         val resolvedFooter = when {
-            confirmAction != null && footer.isNotEmpty() -> footer
+            slots.ask != null -> prompt
+            notice.isNotEmpty() -> notice
+            prompt.isNotEmpty() -> prompt
             middleView == MiddleView.TRACK_SEQ -> {
                 val seqT0 = activeSeqTrack0()
                 val curP = patOf(seqT0)
@@ -1918,9 +2021,9 @@ class LoomControlEngine(
                     val s0 = trackSeqPage * 16 + 1
                     val s1 = min(trackPatLen, s0 + 15)
                     val mp = trackMaxPage() + 1
-                    val pgHint = if (mp > 1) "  ·  ◀ ▶ page" else ""
+                    val pgHint = if (isBarRowVisible()) "  ·  Hold a bar to copy" else if (mp > 1) "  ·  ◀ ▶ page" else ""
                     val pTag = if (curP in 0..7) " P${curP + 1}" else ""
-                    "SEQ  ·  ${trackLabel(seqT0)}$pTag  ·  Steps $s0–$s1 (Pg ${trackSeqPage + 1}/$mp)$pgHint"
+                    "SEQ  ·  ${trackLabel(seqT0)}$pTag  ·  Steps $s0–$s1 (Bar ${trackSeqPage + 1}/$mp)$pgHint"
                 }
             }
 
@@ -1938,7 +2041,7 @@ class LoomControlEngine(
             middleView == MiddleView.PATTERNS -> {
                 val patT0 = activePatternTrack0()
                 val pTag = patOf(patT0).let { if (it in 0..7) "P${it + 1}" else "—" }
-                "PATTERNS  ·  ${trackLabel(patT0)} $pTag  ·  Hold+tap empty clone  ·  Hold 3s delete"
+                "PATTERNS  ·  ${trackLabel(patT0)} $pTag  ·  Hold + tap copies  ·  Hold ${holdText()} deletes"
             }
 
             link == LinkStatus.LINKED -> {
@@ -1987,6 +2090,8 @@ class LoomControlEngine(
             row1Knobs = row1Knobs,
             row2Knobs = row2Knobs,
             footerText = resolvedFooter,
+            footerProminent = slots.ask != null || notice.isNotEmpty() || prompt.isNotEmpty(),
+            menu = menu,
         )
     }
 
@@ -2085,22 +2190,52 @@ class LoomControlEngine(
         val col = if (t0 in 0..7) tracks[t0].apc else auxApcColor()
         val curP = patOf(t0)
         val cuedP = patCuedOf(t0)
-        val ca = confirmAction
         for (p in 0 until 8) {
-            val pad = indexToPad(24 + p)
-            when {
-                link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> setPadLed(pad, 0, 0)
-                ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk0 == t0 && ca.idx == p ->
-                    setPadLed(pad, LcpConstants.PAD_RED, 6)
+            drawSlotPad(
+                pad = indexToPad(24 + p),
+                slot = patternSlot(t0, p),
+                color = col,
+                fill = patternFill(t0, p),
+                isCurrent = p == curP,
+                isNext = cuedP != null && cuedP == p && p != curP,
+                filledMode = 1,
+            )
+        }
+    }
 
-                ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk0 == t0 && ca.idx == p ->
-                    setPadLed(pad, LcpConstants.PAD_GREEN, 6)
+    /** One pattern, bar or scene pad: the same colors mean the same thing on all three. */
+    private fun drawSlotPad(
+        pad: Int,
+        slot: Slot,
+        color: Int,
+        fill: SlotFill,
+        isCurrent: Boolean,
+        isNext: Boolean,
+        filledMode: Int,
+    ) {
+        val ask = slots.ask
+        val src = slots.source
+        val carried = slots.carried
+        when {
+            link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> setPadLed(pad, 0, 0)
+            ask != null && ask.slot == slot -> setPadLed(
+                pad,
+                when (ask.kind) {
+                    SlotAskKind.CREATE -> LcpConstants.PAD_GREEN
+                    SlotAskKind.DELETE -> LcpConstants.PAD_RED
+                    SlotAskKind.OVERWRITE -> LcpConstants.PAD_ORANGE
+                },
+                6,
+            )
 
-                cuedP != null && cuedP == p && p != curP -> setPadLed(pad, col, 9)
-                p == curP -> setPadLed(pad, col, 6)
-                isPatUsed0(t0, p) -> setPadLed(pad, col, 1)
-                else -> setPadLed(pad, LcpConstants.PAD_WHITE, 0)
-            }
+            src == slot -> setPadLed(pad, color, LcpConstants.PAD_BLINK)
+            isNext -> setPadLed(pad, color, 9)
+            isCurrent -> setPadLed(pad, color, 6)
+            fill == SlotFill.FILLED -> setPadLed(pad, color, filledMode)
+            carried != null && carried.kind == slot.kind && canPaste(carried, slot) ->
+                setPadLed(pad, LcpConstants.PAD_GREEN, 1)
+
+            else -> setPadLed(pad, LcpConstants.PAD_WHITE, 0)
         }
     }
 
@@ -2308,32 +2443,26 @@ class LoomControlEngine(
         when (padMode) {
             PadMode.FREE -> {
                 // In Home + METERS, Rows 1–2 are driven by drawTrackColumn(); clear cleanly in PATTERNS/DRUM_SEQ.
-                if (middleView != MiddleView.METERS) {
+                if (isBarRowVisible()) {
+                    drawBarPads()
+                } else if (middleView != MiddleView.METERS) {
                     for (i in 0 until 16) setPadLed(indexToPad(i), 0, 0)
                 }
             }
 
             PadMode.SCENES -> {
                 val base = scenePage * 16
-                val ca = confirmAction
                 for (i in 0 until 16) {
-                    val p = indexToPad(i)
                     val sc = base + i
-                    when {
-                        link != LinkStatus.LINKED && link != LinkStatus.SYNCING -> setPadLed(p, 0, 0)
-                        ca != null && ca.kind == ConfirmKind.DELETE_SCENE && ca.idx == sc ->
-                            setPadLed(p, LcpConstants.PAD_RED, 6)
-
-                        ca != null && ca.kind == ConfirmKind.CREATE_SCENE && ca.idx == sc ->
-                            setPadLed(p, LcpConstants.PAD_GREEN, 6)
-
-                        !bitTestLong(sceneMask, sc) -> setPadLed(p, LcpConstants.PAD_WHITE, 0)
-                        sceneCued != null && sc == sceneCued && sc != sceneActive ->
-                            setPadLed(p, LcpConstants.PAD_WHITE, 9)
-
-                        sc == sceneActive -> setPadLed(p, LcpConstants.PAD_WHITE, 6)
-                        else -> setPadLed(p, LcpConstants.PAD_WHITE, 2)
-                    }
+                    drawSlotPad(
+                        pad = indexToPad(i),
+                        slot = Slot(SlotKind.SCENE, sc),
+                        color = LcpConstants.PAD_WHITE,
+                        fill = if (bitTestLong(sceneMask, sc)) SlotFill.FILLED else SlotFill.EMPTY,
+                        isCurrent = sc == sceneActive && bitTestLong(sceneMask, sc),
+                        isNext = sceneCued != null && sc == sceneCued && sc != sceneActive && bitTestLong(sceneMask, sc),
+                        filledMode = 2,
+                    )
                 }
             }
 
@@ -2405,8 +2534,8 @@ class LoomControlEngine(
 
         when (arrowMode()) {
             ArrowMode.STEP_MOVE -> {
-                setBtnLed(66, LcpConstants.BTN_WHITE)
-                setBtnLed(67, LcpConstants.BTN_WHITE)
+                setBtnLed(66, LcpConstants.BTN_BLINK)
+                setBtnLed(67, LcpConstants.BTN_BLINK)
             }
 
             ArrowMode.TRACK_PAGE -> {
@@ -2503,7 +2632,8 @@ class LoomControlEngine(
         var reqCaps = LcpConstants.CAP_STATE or
             LcpConstants.CAP_METERS or
             LcpConstants.CAP_DRUM_HITS or
-            LcpConstants.CAP_PATSONG
+            LcpConstants.CAP_PATSONG or
+            LcpConstants.CAP_MENU
         if (autoSnap) reqCaps = reqCaps or LcpConstants.CAP_AUTO_SNAP
         lastHelloMs = nowMs
         val sentReq = sendLcp(
@@ -2547,9 +2677,7 @@ class LoomControlEngine(
     }
 
     private fun disarmConfirm(silent: Boolean) {
-        val changed = confirmAction != null || longHold != null
-        confirmAction = null
-        longHold = null
+        val changed = slots.disarm()
         if (changed && !silent) {
             footer = ""
             padsDirty = true
@@ -2618,7 +2746,7 @@ class LoomControlEngine(
         recHoldBtn = 0
         recHoldActive = false
         recHoldUsed = false
-        longHold = null
+        slots.disarm()
         soloHeld = false
         soloUsed = false
         muteHeld = false
@@ -2656,8 +2784,11 @@ class LoomControlEngine(
         recHoldBtn = 0
         recHoldActive = false
         recHoldUsed = false
-        confirmAction = null
-        longHold = null
+        slots.drop()
+        notice = ""
+        undoReqId = 0
+        menu = null
+        menuClosing = 0
         for (t in 0 until 8) {
             meters[t] = 0.0
         }
@@ -2822,6 +2953,7 @@ class LoomControlEngine(
     private fun actionToggleMode(m: PadMode) {
         disarmConfirm(silent = true)
         releaseDrumPads()
+        padModeBeforeSeq = null
         val nextMode = if (padMode == m) PadMode.FREE else m
         padMode = nextMode
         if (nextMode != PadMode.DRUMS && middleView == MiddleView.DRUM_SEQ) {
@@ -2922,7 +3054,9 @@ class LoomControlEngine(
         sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEQ)
         val seqT0 = activeSeqTrack0()
         if (seqT0 in 0..7 || isAuxPad8Track(seqT0)) {
+            if (middleView != MiddleView.TRACK_SEQ) padModeBeforeSeq = padMode
             middleView = MiddleView.TRACK_SEQ
+            padMode = PadMode.FREE
             trackFollowPlayhead = true
             sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, seqT0, trackSeqPage)
         }
@@ -2935,6 +3069,8 @@ class LoomControlEngine(
             sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, LcpConstants.NONE7, 0x7E)
         }
         middleView = nextView
+        padModeBeforeSeq?.let { padMode = it }
+        padModeBeforeSeq = null
         trackHeldMask = 0
     }
 
@@ -2955,16 +3091,18 @@ class LoomControlEngine(
         if (middleView != MiddleView.TRACK_SEQ) return
         val mp = trackMaxPage()
         val np = (trackSeqPage + dir).coerceIn(0, mp)
-        if (np != trackSeqPage) {
-            releaseHeldStepPads()
-            trackSeqPage = np
-            if (play == 1 && trackPlayStep >= 0) {
-                trackFollowPlayhead = np == trackPlayStep / 16
-            }
-            sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, activeSeqTrack0(), trackSeqPage)
-            padsDirty = true
-            uiDirty = true
+        if (np != trackSeqPage) showTrackSeqPage(np)
+    }
+
+    private fun showTrackSeqPage(page: Int) {
+        releaseHeldStepPads()
+        trackSeqPage = page
+        if (play == 1 && trackPlayStep >= 0) {
+            trackFollowPlayhead = page == trackPlayStep / 16
         }
+        sendLcp(LcpConstants.CMD_TRACK_STEPS_GET, activeSeqTrack0(), page)
+        padsDirty = true
+        uiDirty = true
     }
 
     private fun actionDrumSeqPage(dir: Int) {
@@ -3010,97 +3148,241 @@ class LoomControlEngine(
         padsDirty = true
     }
 
-    private fun handleScenePadDown(padNote: Int, sc: Int, nowMs: Long) {
-        val ca = confirmAction
-        if (ca != null && ca.kind == ConfirmKind.CREATE_SCENE && ca.idx == sc) {
-            confirmAction = null
-            longHold = null
-            sendLcp(LcpConstants.CMD_SCENE_CREATE, sc, 1)
-            footer = "Created Scene S${sc + 1}"
-            padsDirty = true
-            uiDirty = true
-            return
-        }
-        if (ca != null && ca.kind == ConfirmKind.DELETE_SCENE && ca.idx == sc) {
-            confirmAction = null
-            longHold = null
-            sendLcp(LcpConstants.CMD_SCENE_CLEAR, sc)
-            footer = "Deleted Scene S${sc + 1}"
-            padsDirty = true
-            uiDirty = true
-            return
-        }
-        confirmAction = null
-        longHold = null
+    // --- Patterns, bars and scenes: one set of rules (SlotClipboard), done over LCP here ---
 
-        val exists = bitTestLong(sceneMask, sc)
-        if (!exists) {
-            confirmAction = ConfirmAction(ConfirmKind.CREATE_SCENE, sc)
-            footer = "Tap S${sc + 1} again to CREATE"
-        } else {
-            longHold = LongHold(pad = padNote, isScene = true, idx = sc, trk0 = 0, downMs = nowMs)
+    private fun hasClip(): Boolean = flagHas(caps, LcpConstants.CAP_MENU)
+
+    private fun say(text: String, nowMs: Long) {
+        notice = text
+        noticeUntilMs = nowMs + NOTICE_MS
+        uiDirty = true
+    }
+
+    private fun patternSlot(trk0: Int, p: Int) = Slot(SlotKind.PATTERN, p, trk0, p)
+
+    private fun patternFill(trk0: Int, p: Int): SlotFill = when {
+        isPatUsed0(trk0, p) -> SlotFill.FILLED
+        p == patOf(trk0) -> SlotFill.BLANK
+        else -> SlotFill.EMPTY
+    }
+
+    /** As the firmware's pat_kind(): kits among kits, synths among synths, an aux track's only on itself. */
+    private fun canPaste(from: Slot, to: Slot): Boolean = from.kind == to.kind && when {
+        from.kind == SlotKind.SCENE || from.trk0 == to.trk0 -> true
+        from.trk0 !in 0..7 || to.trk0 !in 0..7 -> false
+        else -> (tracks[from.trk0].eng == LcpConstants.EG_KIT) == (tracks[to.trk0].eng == LcpConstants.EG_KIT)
+    }
+
+    private fun slotLabel(s: Slot): String = when (s.kind) {
+        SlotKind.PATTERN -> "${trackLabel(s.trk0)} P${s.idx + 1}"
+        SlotKind.BAR -> "${trackLabel(s.trk0)} P${s.pat + 1} bar ${s.idx + 1}"
+        SlotKind.SCENE -> "S${s.idx + 1}"
+    }
+
+    /** What the pads are waiting for, or "". */
+    private fun slotPrompt(): String {
+        val ask = slots.ask
+        val carried = slots.carried
+        return when {
+            ask?.kind == SlotAskKind.CREATE && ask.slot.kind == SlotKind.BAR ->
+                "Tap bar ${ask.slot.idx + 1} again to EXTEND to ${(ask.slot.idx + 1) * 16} steps"
+
+            ask?.kind == SlotAskKind.CREATE -> "Tap ${slotLabel(ask.slot)} again to CREATE"
+            ask?.kind == SlotAskKind.DELETE -> "Tap ${slotLabel(ask.slot)} again to DELETE"
+            ask != null -> "Tap ${slotLabel(ask.slot)} again to REPLACE it with ${slotLabel(ask.from!!)}"
+            carried != null -> {
+                val what = when (carried.kind) {
+                    SlotKind.PATTERN -> "a pattern"
+                    SlotKind.BAR -> "a bar"
+                    SlotKind.SCENE -> "a scene"
+                }
+                "Copying ${slotLabel(carried)}  ·  Tap $what to paste  ·  Tap Shift to cancel"
+            }
+
+            else -> ""
+        }
+    }
+
+    private fun holdText(): String =
+        if (cfg.deleteHoldMs % 1000L == 0L) "${cfg.deleteHoldMs / 1000L}s" else "${cfg.deleteHoldMs / 1000.0}s"
+
+    private fun handleScenePadDown(padNote: Int, sc: Int, nowMs: Long) {
+        val fill = if (bitTestLong(sceneMask, sc)) SlotFill.FILLED else SlotFill.EMPTY
+        pressSlot(padNote, Slot(SlotKind.SCENE, sc), fill, nowMs)
+    }
+
+    private fun handlePatternPadDown(padNote: Int, p: Int, nowMs: Long) {
+        val t0 = activePatternTrack0()
+        pressSlot(padNote, patternSlot(t0, p), patternFill(t0, p), nowMs)
+    }
+
+    /**
+     * The bars over the steps. While playing, a pattern picked is only cued: a bar in hand then goes to that one ([sure]
+     * false: its length isn't known yet, so every bar counts as filled and asks first), not to the one still playing.
+     */
+    private class BarRow(val trk0: Int, val pat: Int, val count: Int, val shown: Int, val sure: Boolean)
+
+    private fun barRow(): BarRow? {
+        val t0 = activeSeqTrack0()
+        val cued = patCuedOf(t0)
+        val max = if (t0 == LcpConstants.AUX_WEAVE) LcpConstants.MAX_BARS_WEAVE else LcpConstants.MAX_BARS
+        if (slots.carried?.kind == SlotKind.BAR && cued != null && cued != patOf(t0)) {
+            return BarRow(t0, cued, min(max, 8), min(max, 8), sure = false)
+        }
+        if (!hasActiveSeqPattern() || trackPatLen <= 0) return null
+        val count = trackMaxPage() + 1
+        return BarRow(t0, patOf(t0), count, min(max, if (count >= 8) 16 else 8), sure = true)
+    }
+
+    private fun drawBarPads() {
+        val row = barRow()
+        val ask = slots.ask
+        val growTo = if (ask?.kind == SlotAskKind.CREATE && ask.slot.kind == SlotKind.BAR) ask.slot.idx else -1
+        val playing = if (play == 1 && trackPlayStep >= 0) trackPlayStep / 16 else -1
+        for (i in 0 until 16) {
+            val pad = indexToPad(i)
+            when {
+                row == null || i >= row.shown -> setPadLed(pad, 0, 0)
+                i in row.count..growTo -> setPadLed(pad, LcpConstants.PAD_GREEN, 6)
+                else -> drawSlotPad(
+                    pad = pad,
+                    slot = Slot(SlotKind.BAR, i, row.trk0, row.pat),
+                    color = LcpConstants.PAD_WHITE,
+                    fill = if (i < row.count) SlotFill.FILLED else SlotFill.EMPTY,
+                    isCurrent = row.sure && i == trackSeqPage,
+                    isNext = row.sure && i == playing && i != trackSeqPage,
+                    filledMode = 2,
+                )
+            }
+        }
+    }
+
+    private fun handleBarPadDown(padNote: Int, i: Int, nowMs: Long) {
+        val row = barRow()
+        if (row == null || i >= row.shown) {
+            disarmConfirm(silent = false)
+            if (row == null) say("No pattern in this scene", nowMs)
+            return
+        }
+        val fill = if (i < row.count) SlotFill.FILLED else SlotFill.EMPTY
+        if (fill == SlotFill.EMPTY && !hasClip()) {
+            say(NEEDS_FIRMWARE, nowMs)
+            return
+        }
+        pressSlot(padNote, Slot(SlotKind.BAR, i, row.trk0, row.pat), fill, nowMs)
+    }
+
+    private fun pressSlot(padNote: Int, slot: Slot, fill: SlotFill, nowMs: Long) {
+        footer = ""
+        notice = ""
+        onSlotEvent(slots.press(padNote, slot, fill, nowMs, ::canPaste), nowMs)
+        padsDirty = true
+        uiDirty = true
+    }
+
+    private fun onSlotEvent(ev: SlotEvent, nowMs: Long) {
+        when (ev) {
+            SlotEvent.None -> return
+            SlotEvent.Dropped -> say("Copy cancelled", nowMs)
+            is SlotEvent.Blocked -> say(KIND_MISMATCH, nowMs)
+            is SlotEvent.Copy -> copySlot(ev.from, ev.to, ev.overwrite, nowMs)
+            is SlotEvent.Select -> when (ev.slot.kind) {
+                SlotKind.PATTERN -> pickPattern(ev.slot)
+                SlotKind.BAR -> showTrackSeqPage(ev.slot.idx)
+                SlotKind.SCENE -> sendLcp(LcpConstants.CMD_SCENE_SELECT, ev.slot.idx, 0)
+            }
+
+            is SlotEvent.Create -> when (ev.slot.kind) {
+                SlotKind.PATTERN -> {
+                    pickPattern(ev.slot)
+                    say("Created ${slotLabel(ev.slot)}", nowMs)
+                }
+
+                SlotKind.BAR -> {
+                    val steps = (ev.slot.idx + 1) * 16
+                    sendLcp(LcpConstants.CMD_PATTERN_LEN, ev.slot.trk0, steps and 0x7F, steps ushr 7)
+                    trackPatLen = steps
+                    showTrackSeqPage(ev.slot.idx)
+                    say("Extended to $steps steps", nowMs)
+                }
+
+                SlotKind.SCENE -> {
+                    sendLcp(LcpConstants.CMD_SCENE_CREATE, ev.slot.idx, 1)
+                    say("Created scene ${slotLabel(ev.slot)}", nowMs)
+                }
+            }
+
+            is SlotEvent.Delete -> {
+                when (ev.slot.kind) {
+                    SlotKind.PATTERN -> sendLcp(LcpConstants.CMD_PATTERN_CLEAR, ev.slot.trk0, ev.slot.idx)
+                    SlotKind.SCENE -> sendLcp(LcpConstants.CMD_SCENE_CLEAR, ev.slot.idx)
+                    SlotKind.BAR -> return
+                }
+                say("Deleted ${slotLabel(ev.slot)}", nowMs)
+            }
         }
         padsDirty = true
         uiDirty = true
     }
 
-    private fun handlePatternPadDown(padNote: Int, p: Int, nowMs: Long) {
-        val t0 = activePatternTrack0()
-        val lbl = trackLabel(t0)
-        val lh = longHold
-        if (lh != null && !lh.isScene && lh.trk0 == t0 && lh.canDelete && lh.idx != p && !isPatUsed0(t0, p)) {
-            // Hold existing filled pattern + tap empty slot -> clone pattern (src -> dst)
-            longHold = null
-            confirmAction = null
-            drumPage = 0
-            drumFollowPlayhead = true
-            sendLcp(LcpConstants.CMD_PATTERN_CLONE, t0, lh.idx, p, 1)
-            footer = "Cloned $lbl P${lh.idx + 1} → P${p + 1}"
-            padsDirty = true
-            uiDirty = true
-            return
+    private fun pickPattern(slot: Slot) {
+        drumPage = 0
+        drumFollowPlayhead = true
+        sendLcp(LcpConstants.CMD_PATTERN_SELECT, slot.trk0, slot.idx)
+        footer = "${trackLabel(slot.trk0)} · Pattern P${slot.idx + 1}"
+        if (slots.carried?.kind == SlotKind.BAR) {
+            // A bar in hand: straight to this pattern's bars. While playing the pick is only cued, and the FM-1 says so
+            // a moment from now: until then a press must not reach the pattern still playing
+            if (play == 1 && slot.idx != patOf(slot.trk0)) {
+                val ai = auxIndexFor(slot.trk0)
+                if (ai >= 0) auxPatCued[ai] = slot.idx else patCued[slot.trk0] = slot.idx
+            }
+            trackSeqPage = 0
+            enterTrackSeq()
         }
-        val ca = confirmAction
-        if (ca != null && ca.kind == ConfirmKind.CREATE_PAT && ca.trk0 == t0 && ca.idx == p) {
-            confirmAction = null
-            longHold = null
-            drumPage = 0
-            drumFollowPlayhead = true
-            sendLcp(LcpConstants.CMD_PATTERN_SELECT, t0, p)
-            footer = "Created $lbl P${p + 1}"
-            padsDirty = true
-            uiDirty = true
-            return
-        }
-        if (ca != null && ca.kind == ConfirmKind.DELETE_PAT && ca.trk0 == t0 && ca.idx == p) {
-            confirmAction = null
-            longHold = null
-            sendLcp(LcpConstants.CMD_PATTERN_CLEAR, t0, p)
-            footer = "Deleted $lbl P${p + 1}"
-            padsDirty = true
-            uiDirty = true
-            return
-        }
-        confirmAction = null
-        longHold = null
+    }
 
-        val filled = isPatUsed0(t0, p)
-        val isCur = p == patOf(t0)
-        if (!filled && !isCur) {
-            confirmAction = ConfirmAction(ConfirmKind.CREATE_PAT, p, t0)
-            footer = "Tap P${p + 1} again to CREATE"
+    private fun copySlot(from: Slot, to: Slot, overwrite: Boolean, nowMs: Long) {
+        if (!hasClip()) {
+            if (from.kind != SlotKind.PATTERN || from.trk0 != to.trk0 || overwrite) {
+                say(NEEDS_FIRMWARE, nowMs)
+                return
+            }
+            sendLcp(LcpConstants.CMD_PATTERN_CLONE, from.trk0, from.idx, to.idx, 1)
         } else {
-            longHold = LongHold(
-                pad = padNote,
-                isScene = false,
-                idx = p,
-                trk0 = t0,
-                downMs = nowMs,
-                canDelete = filled,
+            val kind = when (from.kind) {
+                SlotKind.PATTERN -> LcpConstants.CLIP_PATTERN
+                SlotKind.BAR -> LcpConstants.CLIP_BAR
+                SlotKind.SCENE -> LcpConstants.CLIP_SCENE
+            }
+            val flags = LcpConstants.CLIP_GO_TO or if (overwrite) LcpConstants.CLIP_OVERWRITE else 0
+            sendLcp(
+                LcpConstants.CMD_CLIP_PASTE,
+                kind, from.trk0, from.pat, from.idx, to.trk0, to.pat, to.idx, flags,
             )
         }
-        padsDirty = true
-        uiDirty = true
+        when (to.kind) {
+            SlotKind.PATTERN -> {
+                drumPage = 0
+                drumFollowPlayhead = true
+            }
+
+            SlotKind.BAR -> if (to.pat == patOf(to.trk0)) {
+                trackPatLen = max(trackPatLen, (to.idx + 1) * 16)
+                showTrackSeqPage(to.idx)
+            }
+
+            SlotKind.SCENE -> Unit
+        }
+        say("Copied ${slotLabel(from)} → ${slotLabel(to)}", nowMs)
+    }
+
+    private fun actionUndo(nowMs: Long) {
+        if (hasClip()) {
+            undoReqId = sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_UNDO)
+        } else {
+            say(NEEDS_FIRMWARE, nowMs)
+        }
     }
 
     private fun requestAllDrumSteps() {
@@ -3124,6 +3406,8 @@ class LoomControlEngine(
         padMode == PadMode.SCENES -> ArrowMode.SCENE_PAGE
         else -> ArrowMode.NONE
     }
+
+    private fun isBarRowVisible(): Boolean = middleView == MiddleView.TRACK_SEQ && padMode == PadMode.FREE
 
     private fun trackMaxPage(): Int = (max(1, trackPatLen) - 1) / 16
 
@@ -3233,6 +3517,9 @@ class LoomControlEngine(
 
     companion object {
         private const val PARAM_DELTA_MIN_INTERVAL_MS = 18L
+        private const val NOTICE_MS = 2500L
+        private const val NEEDS_FIRMWARE = "That needs a newer LOOM-8 Control firmware on the FM-1"
+        private const val KIND_MISMATCH = "Can't paste there: kits only go to kits, synths to synths"
 
         fun padIndex(p: Int): Int = (4 - p / 8) * 8 + (p % 8)
         fun indexToPad(i: Int): Int = (4 - i / 8) * 8 + (i % 8)
