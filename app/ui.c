@@ -7276,6 +7276,13 @@ static uint32_t kit_held_keys(uint32_t off)
             m |= 1u << WHITE_K[i];
     return m;
 }
+/* EDIT's, ENV's, FX's, LFO's and ARP's pages, where the keys only play: they show the notes the track holds. Not
+ * Throws and Weave, whose keys choose */
+static int play_keys_page(void)
+{
+    const int g = page_group(ui.page);
+    return g >= G_EDIT && g < G_GLO && ui.page != P_THROWS && ui.page != P_WEAVE;
+}
 static void leds(void)
 {
     uint32_t b = 0, k = 0, dim = 0, mid = 0, i;
@@ -7368,9 +7375,8 @@ static void leds(void)
             k |= kit_held_keys(mix_keys(ui.knote[mkh] & 0x7F)) | 1u << mkh;
         } else {
             const uint32_t held_k = ui.keys | ctl_ext_keys_mask(trk);
-            const int players_pg = ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3;
             const int play_keys = !mixk && ui.page != P_THROWS && ui.page != P_WEAVE && !glo_mutes();
-            if (play_keys && trk < NTRK && !is_drum(trk) && (players_pg || held_k)) {
+            if (play_keys && trk < NTRK && !is_drum(trk) && (play_keys_page() || held_k)) {
                 const int base = KEY_BASE + ui.oct * 12;   /* sounding/snapped pitches full, pressed keys glow */
                 for (i = 0; i < 27; i++) {
                     const int n = base + (int)i;

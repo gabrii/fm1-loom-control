@@ -22,6 +22,7 @@ Personal tweaks added directly to the base LOOM-8 firmware on this fork (not spe
 
 - **Switch-style list-knob indicators (`app/pages.c`, mirrored in Android `KnobValueBar`)**: Discrete choice/list knobs render as a pill sliding inside a same-sized `6 px` rounded track with a `1.5 px` sub-pixel feathered outline (`K_LINE` border, `col_mix(K_LINE, K_PANEL, 8u)` inset, transparent `K_PANEL` interior) — proportional with shared end-circle overlap for `<= 5` options (so 2-option toggles look like hardware switches) and a minimum `2:1` pill (`12 × 6 px`) for `> 5` options.
 - **LOOM-8 Control boot splash (`app/app.c`)**: Two-strip boot splash displaying `CONTROL <version>` beneath the woven tracks so fork builds and versions are visually distinct at power-on.
+- **Playing notes on the keys (`app/ui.c`)**: The keys light the notes the selected track plays on EDIT, ENV, FX and LFO as on Players, hands off them too; not on Throws, Mix, the steps or Arrange, whose keys show something else. *(Also proposed upstream.)*
 - **Conductor-snap key LEDs (`app/ui.c`)**: Lights sounding/Conductor-snapped pitches full and pressed keys dim via `play_m` across all melodic pages (not just Players), including Steps while freeplay or external keys are held.
 
 ---
