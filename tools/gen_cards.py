@@ -131,6 +131,7 @@ ACTIONS = [
     'SPLIT SLICE', 'MERGE SLICE', 'EVEN SLICES', "USE SAMPLE'S SLICES", 'MIDI CHANNEL',
     'LOOP LEAD-IN', 'RISER', 'RISER TAIL', 'DELETE BAR', 'CLEAR STEP',
     'AUDITION', 'TIME SIGNATURE', 'CLEAR SOUND', 'FIRST NOTE', 'SYNC', 'LOOP BAR',
+    'INPUT',
 ]
 ACTION_USB_DRIVE = 'CARD'
 
@@ -236,6 +237,7 @@ STRS_CORE = [
     ('S_CHANNEL', 'channel '),
     ('S_CHOOSE', 'choose'),
     ('S_CHOOSE_A_PAGE_AND_A_KNOB', 'choose a page and a knob'),
+    ('S_CHOOSE_HEAR_TO_LISTEN', 'Choose HEAR to listen'),
     ('S_CHOOSE_ONE_AND_PRESS_SEL', 'choose one and press SEL'),
     ('S_CHOOSE_ONE_ON_EDIT_FIRST', 'choose one on EDIT first'),
     ('S_CHORD', 'chord: '),
@@ -500,6 +502,7 @@ STRS_CORE = [
     ('S_N_64_KEEPS_A_BAND_FLAT', '64 keeps a band flat'),
     ('S_N_64_SLOTS_AT_MOST', '64 slots at most'),
     ('S_N_6_IN_1_OCT', '6 in 1 oct'),
+    ('S_N_8_NOTES_IN_2_OCTAVES', '8 notes in 2 octaves'),
     ('S_N_909_CYMBALS', '909 cymbals'),
     ('S_N_96_LOCKS_AND_LANES_AT_MOST', '96 locks and lanes at most'),
     ('S_OCTAVE', 'OCTAVE'),
@@ -576,6 +579,7 @@ STRS_CORE = [
     ('S_PRESS_A_WHITE_KEY_TO_ADD_SCENE_1_16', 'Press a white key to add scene 1-16'),
     ('S_PRESS_BLACK_KEYS_1_TO_8_TO_ROUTE_TRACKS', 'press black keys 1 to 8 to route tracks'),
     ('S_ONE_KEY_STRUMS_THE_CHORD_SEVERAL_SET_IT', 'one key strums the chord, several set it'),
+    ('S_PRESS_WHITE_KEYS_1_TO_8_TO_PLAY_CHORDS', 'press white keys 1 to 8 to play chords'),
     ('S_PRESS_REC_TO_STOP', 'press REC to stop'),
     ('S_PRESS_SELECT_FOR_WEAVE', 'Press SELECT for Weave.'),
     ('S_PRESS_SEL_TO_ADD_ONE', 'Press SEL to add one'),
@@ -769,6 +773,11 @@ STRS_CORE = [
     ('S_WET_ONLY', 'WET ONLY'),
     ('S_WHERE_IT_LEFT', 'where it left'),
     ('S_WHILE_HELD', 'while held'),
+    ('S_LEADS_THE_CHORDS', ' leads the chords'),
+    ('S_WHITE_1_8_CHOOSE_CHORD_OCT_SHIFT_OCTAV', 'WHITE 1-8 choose chord|OCT shift octave'),
+    ('S_WHITE_1_8_CHOOSE_CHORD_SEQ_EXIT', 'WHITE 1-8 choose chord|SEQ exit'),
+    ('S_WHITE_1_8_PLAY_CHORDS_SEQ_WRITE_ON_STEPS', 'WHITE 1-8 play chords|SEQ write on steps'),
+    ('S_WHITE_STEPS_OCT_BARS_SEQ_HOLD_FOR_PADS', 'WHITE steps|OCT bars|SEQ hold for pads'),
     ('S_WHITE_1_10_WEAVE_A_TRACK_REC_RECORD', 'WHITE 1-10 weave a track|REC record'),
     ('S_WHITE_ADD_A_VALUE_HOLD_TO_SET_IT_PRESET', 'WHITE add a value|hold to set it|PRESET shape|OCT bar'),
     ('S_WHITE_ADD_SCENE_PLAY_SONG_OCT_1_16_17_32', 'WHITE add scene|PLAY song|OCT 1-16, 17-32'),

@@ -10,7 +10,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 
 screen() {                                          # the COND Engine line from a speakdump
-    grep 'SCREEN	Engine, page 1 of 3. COND' "$1" | head -1
+    grep 'SCREEN	Engine, page 1 of 4. COND' "$1" | head -1
 }
 
 cat > "$OUT/cm.xy" <<'EOF'

@@ -56,17 +56,25 @@ SIZE_FILES = ["app/ui.c", "app/pages.c", "app/project.c", "app/lz.c", "app/sampl
 COLD = {
     "dsp/drumline.c": ["start", "control", "knob", "drumline_filter", "drumline_hit", "reso_set", "drumline_init",
                        # (2026-11-26: the x models' and sophie's set-up at a hit, a choke: once a hit)
-                       "x_start", "sophie_start", "drumline_choke"],
+                       "x_start", "sophie_start", "drumline_choke",
+                       # (once a note, a block, a setting or a key: never a sample)
+                       "drumline_release", "slot_leave", "key_secs", "drumline_sounding", "fade_out", "holds",
+                       "dec_k", "drumline_cs"],
     "dsp/fx.c": ["fx_derive", "eq_coefs", "fx_filter", "master_set", "master_init", "comp_coefs",
                  "fx_set", "fx_init", "fx_delay_halves", "slot_set", "master_room", "biq_shelf",
                  "fx_clear", "master_clear", "coef_ms", "master_pump_ms", "fx_pick_slot",
                  "master_memory", "fx_lags", "master_filter_hz", "master_filter_db",
                  "biq_peak", "fx_need",   # (2026-12-13: an EQ band's numbers, as a knob moves; the memory an effect needs, once a block)
-                 "mf_plan", "mf_coefs", "master_filters_block"],
+                 "mf_plan", "mf_coefs", "master_filters_block",
+                 # (once a note, a block, a setting or a key: never a sample)
+                 "fx_fading", "fx_tempo", "fx_room", "slot_mode", "fx_regrow", "master_regrow", "master_clip_depth",
+                 "master_key"],
     "dsp/sample.c": ["smp_user_scan", "fact_init", "smp_bank_crc", "smp_name",
                      "smp_entry", "smp_user_bytes", "smp_user_attach", "cuts_ok",
                      "cuts_edit", "smp_from", "cuts_valid", "smp_get", "smp_cut_at",
-                     "smp_check", "smp_wt", "smp_reg_of", "smp_crc32"],   # (the samples page's, the boot's)
+                     "smp_check", "smp_wt", "smp_reg_of", "smp_crc32",   # (the samples page's, the boot's)
+                     # (once a note, a block, a setting or a key: never a sample)
+                     "smp_dup", "smp_crc32_more", "smp_user_drop", "smp_user_count", "smp_wt_count", "smp_card_cuts"],
     "dsp/digisophie.c": ["ds_voice_init"],
     "../base/lib/cards/cstream.c": ["cs_stop", "cs_start", "cs_loop_exit", "cs_head_win"],
     "../base/lib/cards/dd4enc.c": ["cs_dd_put"],   # (offline SD card WAV->DD4 packing on main loop; never audio render)
@@ -99,7 +107,12 @@ COLD = {
                     # (once a note/steal/block/knob lookup: never per-sample; synth_note_on keeps its -O2 .ram clone)
                     "voice_steal", "voice_start", "dknob_of", "synth_bus_reset", "slc_find",
                     # (voice_chunk rare/change-only helpers: pitch/prep refresh on moved!=0, env exp on knob move)
-                    "voice_pitch", "env_seconds", "env_coef"],
+                    "voice_pitch", "env_seconds", "env_coef",
+                    # (once a note, a block, a setting or a key: never a sample)
+                    "synth_voice_cost", "lparam_mod", "lparam_midi", "synth_voices_used", "synth_bus_joins",
+                    "lfo_ext", "lfo_target_at", "slc_choice", "synth_trk_held", "synth_choke_all", "smp_xf_free",
+                    "synth_midi_lfo", "synth_lock", "synth_slot_nb", "slc_start", "synth_lock_value", "dfe_defaults",
+                    "acid_note"],
     # (the effects' coefficients, when a knob moves; the pages' pictures and texts)
     "dsp/efx.c": ["efx_gate_levels", "lu_moving", "efx_char_coefs", "efx_char_picture", "efx_char_hz", "efx_knob_name", "efx_list_name", "ch_lp_hz",
                   "ch_pivot_hz", "ch_alpha", "ch_tape_hz", "ch_smp_hz", "ch_smp_rate", "efx_send_nums", "efx_nums",
@@ -109,7 +122,9 @@ COLD = {
                   "slot_moving", "efx_slot_run", "rb_gate",
                   # (and the memory's and the lines' bookkeeping, a block's or a change's at most)
                   "rv_reset", "efx_rumble_secs", "efx_meets", "efx_send_reset", "efx_delay_width", "efx_mark", "efx_need",
-                  "spu_top", "spu_derive", "efx_send_awake", "efx_big_awake"],
+                  "spu_top", "spu_derive", "efx_send_awake", "efx_big_awake",
+                  # (once a note, a block, a setting or a key: never a sample)
+                  "dl_reset", "lu_places", "ins_nums", "efx_fit", "efx_clear_step"],
     "seq/pattern.c": ["pattern_init", "patterns_init", "lane_alloc", "lane_clear", "lane_count", "lane_pool_set",
                       "lane_pool_free", "step_clear_locks", "pattern_clear_locks", "step_set_notes",
                       "step_toggle_note", "kit_set", "kit_toggle", "kit_add", "pattern_woven", "weave_step",
@@ -118,7 +133,14 @@ COLD = {
                       "modpats_init", "mod_lanes", "mod_lane_find", "mod_lane_add",
                       # (2026-12-04: the step pages: taken, freed, copied, counted; a write, never a read)
                       "pat_stw", "pat_page_new", "pat_free", "pat_copy", "pat_pages_free", "pages_used",
-                      "mod_lane_drop", "mod_lane_retarget"],   # (the pages', a pool's)   # (the UI's edits, a recording's lanes, a step's weave)
+                      "mod_lane_drop", "mod_lane_retarget",   # (the pages', a pool's)
+                      # (a step's notes, a list's, a chord's and its name: once a step, a key or a screen)
+                      "note_at", "note_once", "note_del", "note_list", "notes_pack", "notes_unpack", "step_notes",
+                      "step_put", "step_add_note", "step_shift", "chord_find", "chord_of",
+                      # (the UI's edits, a recording's lanes, a step's weave)
+                      # (once a note, a block, a setting or a key: never a sample)
+                      "meter_fit", "meter_len", "pat_hold", "mod_lane_pg", "mod_lane_pgw", "lens_get", "step_tune",
+                      "step_tune_own", "cond_ab", "tp_len_set"],
     "seq/seq.c": ["fire_notes", "key_in", "seq_init", "bar_end", "do_start", "emit_drum", "rec_key_off",
                   "rec_key_on", "restart", "track_reset", "seq_rec_pos", "deg_to_note", "seq_cue_pattern",
                   "arp_stop", "keys_all_off", "seq_bar_go", "scene_read", "jump_set", "arp_fire", "kit_group",
@@ -152,7 +174,11 @@ COLD = {
                   # (2026-12-13: a drum's own length: a step's)
                   "drum_at", "grid_go", "lock_step",
                   "fire_fills", "weave_tick", "riser_plan", "pedal_set", "cond_plays",
-                  "cl_plan", "seq_keys_live", "arp_line", "note_to_deg"],
+                  "cl_plan", "seq_keys_live", "arp_line", "note_to_deg",
+                  # (once a note, a block, a setting or a key: never a sample)
+                  "seq_ext_clock", "six_q8", "seq_rec_knob", "key_queue", "mod_owner", "seq_cue_scene",
+                  "seq_mod_value", "trk_off", "seq_punch_key", "seq_loop_change", "seq_ext_start",
+                  "seq_midi_notes_off"],
 }
 # Optional build-variant (e.g. FM1B_SD card-only) non-per-sample functions marked cold when present
 COLD_OPT = {
@@ -162,7 +188,9 @@ COLD_OPT = {
 # Per-chunk functions compiled at -Os (optsize + nooutline, NOT minsize): keeps tiny hot helpers
 # (PL, pfl, glide_to, v_sounding) inlined and loops fast while avoiding -O2 code bloat and XIP pressure.
 OPTSIZE = {
-    "dsp/synth.c": ["voice_chunk"],
+    # (cane's and tartan's loops: no slower on the FM-1 2026-12-25, five dense songs and a chord on every engine. Slower
+    #  there, so left at -O2: voice_samples and the loops with it, tulle's, the 303, the kits' models, the effects)
+    "dsp/synth.c": ["voice_chunk", "cn_run", "tt_run"],
     "dsp/efx.c": ["spu_tick_m"],
 }
 NOINLINE_FM = re.compile(
