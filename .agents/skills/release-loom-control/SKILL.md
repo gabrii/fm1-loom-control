@@ -11,19 +11,20 @@ description: >-
 
 Follow this runbook to publish a complete **LOOM-8 Control** release (firmware + Android APK + GitHub Release + Web Installers).
 
-> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+> **Execution, Review & Release Ownership:** Delegate mechanical builds, APK compiles, checksums, and flashing to **fresh single-use cheaper subagents** *(Antigravity: `flash`; Claude Code: **Haiku** for builds/verification/flashing, **Sonnet** for routine edits)*. The main/stronger model *(Antigravity main model; Claude Code **Opus**)* reviews all build sizes/checksums and authors the release notes. Whenever restoring FM-1 backups over USB, use `tools/perf/verify_hw.py` (`FM1B_AUTO_RESTORE=1` restorer, zero physical `SEL` presses — never enable `FM1B_AUTO_RESTORE` in release builds).
 
 ## Naming & Tag Convention
 
-- **Version string:** `<upstream_ver>` (e.g. `0.38`) or `<upstream_ver>-rc<N>` for pre-releases (e.g. `0.38-rc1`).
-- **Git tag:** **`lc-<version>`** (e.g. `lc-0.38-rc1`).
+- **Version string:** `<upstream_ver>` (e.g. `0.43`) or `<upstream_ver>-rc<N>` for pre-releases (e.g. `0.43-rc1`).
+- **Git tag:** **`lc-<version>`** (e.g. `lc-0.43`).
   - **Never** use a `v*` tag on `gabrii/fm1-loom-control` — `v[0-9]*` triggers upstream's `.github/workflows/release.yml`.
 - **Release title:** `LOOM-8 Control <version>`.
-- Always pass the exact `<version>` string to `./build.sh --release <version>` because `<version>` is embedded inside `loom.bin` (`VERSION 0.38-RC1`).
+- Always pass the exact `<version>` string to `./build.sh --release <version>` because `<version>` is embedded inside `loom.bin` (`VERSION 0.43`).
 
 ## Environment Defaults
 
 ```sh
+export PATH="/Users/gab/.pyenv/versions/3.11.5/bin:$PATH"
 export PYTHON=/Users/gab/.pyenv/versions/3.11.5/bin/python
 export AC79_SDK=/Users/gab/side/fm1-loom-controller/base/.toolchain/ac79-sdk
 export UPKR="$HOME/.cargo/bin/upkr"
@@ -37,17 +38,17 @@ export HW_PY=/Users/gab/g22/base/.venv/bin/python
 ```sh
 cd /Users/gab/side/fm1-loom-controller
 git checkout loom-control
+git pull --ff-only origin loom-control
 git status --short   # must be clean
 git push origin loom-control
 ```
 
 ### 2. Build Both Release Firmware Packages (SD Card + Standard)
 
-Save/restore `firmware.json` around release builds so the working tree stays clean:
+Restore `app/web/install/firmware.json` & `app/web/install/card/firmware.json` around release builds so the working tree stays clean:
 
 ```sh
-VER="0.38-rc1"   # replace with target version
-cp firmware.json /tmp/firmware.json.bak
+VER="0.43"   # replace with target version
 
 ./build.sh --card --release "$VER"
 UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
@@ -55,19 +56,19 @@ UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
 ./build.sh --release "$VER"
 UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
 
-mv /tmp/firmware.json.bak firmware.json
+git checkout -- app/web/install/firmware.json app/web/install/card/firmware.json 2>/dev/null || true
 ```
 
-Verify the 4 firmware outputs exist and record their identities (`FM-1_1000XXXX`, `FM-1_1600XXXX`) and `FM1B_BUILD` ID from the build logs:
+Verify the 4 firmware outputs exist and record their identities (`FM-1_1000XXXX`, `FM-1_1600XXXX`), Flash/SRAM sizes, and `FM1B_BUILD` ID from the build logs:
 - `app/build/loom-$VER.fwsc` + `app/build/loom-$VER-res.bin`
 - `app/build/loom-card-$VER.fwsc` + `app/build/loom-card-$VER-res.bin`
 
-### 3. Obtain & Verify the Signed Android Release APK
+### 3. Build, Sign & Verify the Android Release APK
 
-Follow the `build-android-apk` skill (or locate the freshly built signed release APK, e.g. `/Users/gab/android_app/app/build/outputs/apk/release/app-release.apk`). Before packaging, verify:
+Follow the `build-android-apk` skill (`clients/android/app/build/outputs/apk/release/app-release.apk`). Before packaging, verify:
 - File timestamp is newer than the latest Kotlin edits.
+- `apksigner verify --print-certs` succeeds.
 - `shasum -a 256 <apk>` differs from the previous release's APK.
-- Spot-check any new expected strings inside `classes.dex` via `zipfile`.
 
 ### 4. Publish Minimal GitHub Pages Web Installers (`gh-pages`)
 
@@ -81,7 +82,7 @@ Updates both `https://gabrii.github.io/fm1-loom-control/install/` (Standard) and
 
 ```sh
 REL_DIR="/tmp/loom-release-$VER"
-APK_PATH="/Users/gab/android_app/app/build/outputs/apk/release/app-release.apk"
+APK_PATH="clients/android/app/build/outputs/apk/release/app-release.apk"
 
 rm -rf "$REL_DIR" && mkdir -p "$REL_DIR"
 cp "app/build/loom-$VER.fwsc" "$REL_DIR/"
@@ -103,7 +104,6 @@ git push origin "lc-$VER"
 gh release create "lc-$VER" \
   -R gabrii/fm1-loom-control \
   --verify-tag \
-  --prerelease \
   --title "LOOM-8 Control $VER" \
   --notes "<release notes covering upstream changes, LCP adaptations, Android changes, and asset list>" \
   "$REL_DIR/loom-$VER.fwsc" \
@@ -126,7 +126,9 @@ gh release view "lc-$VER" -R gabrii/fm1-loom-control --json tagName,name,isPrere
 ### 6. Optional: Flash & Sanity-Check Attached FM-1
 
 ```sh
+"$HW_PY" base/tools/fm1_install.py --info
 "$HW_PY" base/tools/fm1_install.py --yes "app/build/loom-$VER.fwsc"
+"$HW_PY" base/tools/fm1_remote.py crashes   # expect: crashes: none saved
 ```
 
-After reboot, send an LCP v1 `HELLO` (`F0 7D 4C 50 01 01 01 01 00 43 F7`) and clean `BYE` (`F0 7D 4C 50 01 13 02 F7`) over USB-MIDI to verify `HELLO_REPLY` reports the expected firmware version and detaches cleanly.
+After reboot, send a non-destructive LCP v1 `HELLO` (`F0 7D 4C 50 01 01 01 1F 00 43 F7`) and clean `BYE` (`F0 7D 4C 50 01 13 02 F7`) over USB-MIDI to verify `HELLO_REPLY` reports the expected firmware version and detaches cleanly.

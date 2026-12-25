@@ -4,19 +4,21 @@ description: >-
   Build, test, verify, sign, and install the LOOM-8 Control Android companion app APK
   (clients/android/) directly from the CLI without needing Android Studio. Use when
   making Kotlin/Compose changes alongside firmware changes, running Android unit tests,
-  or building debug/release APKs.
+  installing over ADB, or building debug/release APKs.
 ---
 
-# Build & Sign the LOOM-8 Control Android APK
+# Build, Sign & Install the LOOM-8 Control Android APK
 
-The Android companion app lives in `clients/android/` and builds completely from the CLI with Gradle, OpenJDK 21, and the installed Android SDK — allowing one agent session to edit both firmware (`app/controller.c`) and Android (`clients/android/`) together in lockstep.
+The Android companion app lives in `clients/android/` (the single source of truth) and builds completely from the CLI with Gradle, OpenJDK 21, and the installed Android SDK — allowing one agent session to edit both firmware (`app/controller.c`) and Android (`clients/android/`) together in lockstep.
 
-> **Execution & Delegation:** The main agent only coordinates, diagnoses, and reviews. Delegate builds, test sweeps, APK compiles, flashing, and git/PR mechanics to fresh single-use `flash` subagents (`Model="flash"`). Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs).
+> **Execution & Delegation:** Delegate routine APK builds, unit-test runs, and `adb install` deploys to **fresh single-use cheaper subagents** *(Antigravity: `flash`; Claude Code: **Haiku** for builds/tests/installs, **Sonnet** for routine Kotlin edits)*. Keep complex engine state-machine design, final diff review, and PR authoring on the main/stronger model *(Antigravity main model; Claude Code **Opus**)*.
 
 ## Environment Defaults
 
 ```sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"
+export ANDROID_ADB_SERVER_PORT=5038
+export ADB="$ANDROID_HOME/platform-tools/adb"
 export APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
 export ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name zipalign | sort -V | tail -n 1)"
 ```
@@ -29,38 +31,49 @@ Always run JVM unit tests after modifying protocol constants (`LcpConstants.kt`)
 
 ```sh
 cd /Users/gab/side/fm1-loom-controller/clients/android
-ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew testDebugUnitTest
+ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew testDebugUnitTest --console=plain
 ```
 
-## 2. Build Debug APK (Auto-Signed, Ready for `adb install`)
+## 2. Build Debug APK & Install Over Wireless / TLS mDNS ADB
 
 ```sh
 cd /Users/gab/side/fm1-loom-controller/clients/android
-ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew assembleDebug
+ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew assembleDebug --console=plain
 # Output (~30 MB, signed with ~/.android/debug.keystore):
 # clients/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Install directly onto a connected Android phone:
+Wireless ADB ports can rotate on the phone, while the paired **TLS mDNS** device (`adb-..._adb-tls-connect._tcp`) on `ANDROID_ADB_SERVER_PORT=5038` stays reliably connected. Always query `"$ADB" devices` and install to the active serial:
 
 ```sh
-"$ANDROID_HOME/platform-tools/adb" install -r app/build/outputs/apk/debug/app-debug.apk
+export ANDROID_ADB_SERVER_PORT=5038
+ADB=/Users/gab/Library/Android/sdk/platform-tools/adb
+"$ADB" devices -l
+SERIAL=$("$ADB" devices | awk '$2=="device"{print $1; exit}')
+"$ADB" -s "$SERIAL" install -r clients/android/app/build/outputs/apk/debug/app-debug.apk
+"$ADB" -s "$SERIAL" shell am start -n com.example.loom8control/.MainActivity
 ```
+
+*(If the user provides an explicit IP:port instead, run `"$ADB" connect <ip>:<port>` first, then install to `<ip>:<port>`.)*
 
 ## 3. Build & Sign Release APK (R8-Shrunk, ~2.5 MB)
 
-Before a release, bump `versionCode` and `versionName` in `clients/android/app/build.gradle.kts` if desired, then build the R8-minified release APK:
+Before a release or milestone bump, update **both**:
+1. `versionCode` and `versionName` in `clients/android/app/build.gradle.kts`
+2. The matching footer version string in `clients/android/app/src/main/java/com/example/loom8control/ui/ConnectionSettingsSheet.kt`
+
+Then build the R8-minified release APK:
 
 ```sh
 cd /Users/gab/side/fm1-loom-controller/clients/android
-ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew assembleRelease
+ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew assembleRelease --console=plain
 # Output (~2.5 MB, R8-minified, unsigned unless a signingConfig is configured):
 # clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 ### Signing for Distribution (`loom-control-<ver>.apk`)
 
-`clients/android/app/build.gradle.kts` intentionally commits no keystore credentials. Sign `app-release-unsigned.apk` locally with `zipalign` + `apksigner` using your personal release keystore (e.g. `~/Untitled.jks`, cert SHA-256 `d597f88d...`) — **never commit keystores or passwords**:
+`clients/android/app/build.gradle.kts` intentionally commits no keystore credentials. Sign `app-release-unsigned.apk` locally with `zipalign` + `apksigner` using your personal release keystore (e.g. `~/Untitled.jks`) — **never commit keystores or passwords**:
 
 ```sh
 UNSIGNED=app/build/outputs/apk/release/app-release-unsigned.apk
@@ -75,8 +88,6 @@ SIGNED=app/build/outputs/apk/release/app-release.apk
 # (Pass --ks-key-alias <alias> and --ks-pass env:LOOM_KS_PASS for non-interactive signing,
 # or sign via Android Studio: Build -> Generate Signed App Bundle / APK.)
 ```
-
-*(If you still keep an external working copy at `/Users/gab/android_app`, treat `clients/android/` as the source of truth and copy changed files there only if needed.)*
 
 ## 4. Verify Before Publishing a Release
 
