@@ -156,6 +156,10 @@ static int ordinal(const uint8_t *t, int n, int k)
             return i;
     return -1;
 }
+static __attribute__((noinline)) int pad_of(int k)   /* the pad key k is now, -1 none */
+{
+    return pads_on() ? ordinal(WHITE_K, NPAD, k) : -1;
+}
 static int key_note(int k) { return KEY_BASE + k + ui.oct * 12; }
 /* a drum track's keys: the 11 keys on the black keys, spread over the white keys too (a key is note 1..11,
  * as the steps hold it) */
@@ -2021,11 +2025,8 @@ static void pad_set_to(int v)                    /* the project's chord bank (Pa
 }
 static void chord_add(int note)
 {
-    for (int i = 0; i < ui.nchord; i++)
-        if (ui.chord[i] == note)
-            return;
     if (ui.nchord < 8)
-        ui.chord[ui.nchord++] = (uint8_t)note;
+        ui.nchord = (uint8_t)note_once(ui.chord, ui.nchord, note);
 }
 static void chord_remember(int note)   /* the key's note into the chord down, and the chord is what a step writes next */
 {
@@ -2036,13 +2037,7 @@ static void chord_remember(int note)   /* the key's note into the chord down, an
 }
 static void chord_del(int note)
 {
-    for (int i = 0; i < ui.nchord; i++)
-        if (ui.chord[i] == note) {
-            for (int j = i; j + 1 < ui.nchord; j++)
-                ui.chord[j] = ui.chord[j + 1];
-            ui.nchord--;
-            return;
-        }
+    ui.nchord = (uint8_t)note_del(ui.chord, ui.nchord, note);
 }
 /* the throws on the keys (Throws, the THROW track): the lower octave the drums', the upper the melodic tracks'. White
  * 16 throws at both: held, for the throws under the hand (one held already gets the other group too); tapped, until it
@@ -2185,10 +2180,8 @@ static void track_select(int t)
         t = (t % NALLTRK + NALLTRK) % NALLTRK;
     if (t == proj.trk_sel)
         return;
+    pad_up();                                    /* (COND's: HEAR's track plays it, not let go here) */
     engine_keys_off(sel_trk());
-    if (ui.pad_trk == AUX_BRAIN)                 /* (COND's pad: HEAR's track plays it, not let go above) */
-        pad_up();
-    ui.pad_key = 0;
     ui.pad_in = 0;
     ui.sl_keys = 0;
     ui.nchord = 0;
@@ -2306,7 +2299,7 @@ static int free_keys(void)   /* free play on Steps, SEQ not held and not recordi
 static void keyboard_down(int k)
 {
     int trk = sel_trk(), b = ordinal(BLACK_K, 11, k), srec = ui.rec_armed && !playing();
-    const int pw = pads_on() ? ordinal(WHITE_K, NPAD, k) : -1;
+    const int pw = pad_of(k);
     if (pw >= 0) {                               /* (the chord pads: key_plays leaves these keys to the main loop) */
         pad_down(k, pw, KM_PLAY);
         return;
@@ -2467,24 +2460,26 @@ static void tk_settle(int k)
  * step record, the chord editor). One pad sounds at a time: another takes over from it, and its own release, late, does
  * nothing. A pitch is the last press's: a pad's release leaves one a key pressed since plays, and a key a pad took one
  * from lets go of nothing */
+static int pad_rival(int k)                      /* the note a key held plays by itself, 0 none */
+{
+    return ui.kmode[k] == KM_PLAY || ui.kmode[k] == KM_BRAIN ? ui.knote[k] : 0;
+}
 static int pad_kept(int note)                    /* a key held plays the pad's pitch now (the tick's press too, not yet read) */
 {
     for (int k = 0; k < NKEYS; k++)
-        if (((ui.kmode[k] == KM_PLAY || ui.kmode[k] == KM_BRAIN) && ui.knote[k] == note) ||
+        if (pad_rival(k) == note ||
             ((tk_keys >> k & 1u) && tk_on[k] == TK_PACK(ui.pad_trk, note)))
             return 1;
     return 0;
 }
 static void pad_up(void)
 {
-    uint8_t off[PAD_MAX];
-    int n = 0;
     if (!ui.pad_key)
         return;
     ui.pad_key = 0;
     for (int i = 0; i < ui.pad_n; i++) {
         if (!pad_kept(ui.pad_nt[i])) {
-            off[n++] = ui.pad_nt[i];
+            engine_chord(ui.pad_trk, &ui.pad_nt[i], 1, 0);
             chord_del(ui.pad_nt[i]);
         }
         if (ui.pad_how == KM_STEPCHORD)
@@ -2492,7 +2487,6 @@ static void pad_up(void)
         else if (ui.rec_armed && !playing())
             step_rec_key_up();
     }
-    engine_chord(ui.pad_trk, off, n, 0);
 }
 static void pad_down(int k, int w, int how)      /* how: KM_PLAY, or KM_STEPCHORD (the chord editor's) */
 {
@@ -2503,12 +2497,11 @@ static void pad_down(int k, int w, int how)      /* how: KM_PLAY, or KM_STEPCHOR
     ui.pad_how = (uint8_t)how;
     ui.pad_sel = (uint8_t)(w + 1);
     for (int j = 0; j < NKEYS; j++)
-        for (int i = 0; i < ui.pad_n; i++)
-            if ((ui.kmode[j] == KM_PLAY || ui.kmode[j] == KM_BRAIN) && ui.knote[j] == ui.pad_nt[i]) {
-                ui.kmode[j] = KM_TAKEN;
-                tk_on[j] = 0;                    /* (the tick sends no off for it either) */
-                tk_mine &= ~(1u << j);
-            }
+        if (note_at(ui.pad_nt, ui.pad_n, pad_rival(j)) < ui.pad_n) {
+            ui.kmode[j] = KM_TAKEN;
+            tk_on[j] = 0;                        /* (the tick sends no off for it either) */
+            tk_mine &= ~(1u << j);
+        }
     ui.kmode[k] = KM_PAD;
     ui.pad_key = (uint8_t)(k + 1);
     engine_chord(trk, ui.pad_nt, ui.pad_n, 1);
@@ -2522,8 +2515,7 @@ static void pad_down(int k, int w, int how)      /* how: KM_PLAY, or KM_STEPCHOR
         }
     if (ann_on()) {                              /* (the screen reader: the chord; its notes and the track's, asked) */
         char t[24];
-        s_cat(s_cat(s_cat(s_num(t, "pad ", (uint32_t)w + 1u), " "), NOTE_NAME[pad_root(pad_set(), w, seq.brain_key % 12)]),
-              CH_SUF[pad_quality(pad_set(), w) - 1]);
+        pad_name(s_cat(s_num(t, "pad ", (uint32_t)w + 1u), " "), w, CH_SUF);
         ann_later(t, 0, 150u, plat_ms());
     }
 }
@@ -2751,7 +2743,7 @@ static void key_down(int k)
         }
         if (p == P_STEPS && ui.chordmode && !is_drum(trk)) {   /* chord mode: a key writes the chord */
             int note = key_note(k);
-            if (w >= 0 && w < NPAD && pads_on()) {
+            if (pad_of(k) >= 0) {
                 pad_down(k, w, KM_STEPCHORD);
                 return;
             }
@@ -2930,7 +2922,7 @@ static int key_plays(int k, int *tr, int *nt)
         }
     }
     /* keyboard_down */
-    if (trk == AUX_BRAIN || trk == AUX_WEAVE || trk == AUX_PUNCH || (w >= 0 && w < NPAD && pads_on()))
+    if (trk == AUX_BRAIN || trk == AUX_WEAVE || trk == AUX_PUNCH || pad_of(k) >= 0)
         return 0;
     if (ui.rec_armed && !playing())             /* (step record: the main loop's) */
         return 0;
@@ -3038,16 +3030,14 @@ static void key_up(int k)
     case KM_BRAIN:
         engine_brain_key(ui.knote[k], 0);
         chord_del(ui.knote[k]);
+        /* fall through */
+    case KM_TAKEN:                               /* (a pad plays its note: only step record's chord has one key less) */
         if (ui.rec_armed && !playing())
             step_rec_key_up();
         break;
     case KM_PAD:
         if (ui.pad_key == k + 1)                 /* (another pad has taken over: nothing) */
             pad_up();
-        break;
-    case KM_TAKEN:                               /* (a pad plays its note: only step record's chord has one key less) */
-        if (ui.rec_armed && !playing())
-            step_rec_key_up();
         break;
     case KM_SOUND:
         engine_key(trk, ui.knote[k], 0, 0);
@@ -4788,13 +4778,10 @@ static void presets(int32_t e)
         break;
     case P_THROWS: case P_WEAVE:
         break;
-    case P_PADS: {                               /* the next bank, round */
-        knob_t kk[4];
+    case P_PADS:                                 /* the next bank, round */
         pad_set_to((pad_set() + d + NPADSET) % NPADSET);
-        page_knobs(kk);
-        say("CHORD SET", kk[0].val);
+        say("CHORD SET", pad_set_name());
         break;
-    }
     case P_MOD: {                                /* the lane picked: its next shape (round: step, linear, ease in,
                                                   * ease out, smooth) */
         const int l = mod_lane_now();
@@ -7298,8 +7285,7 @@ static void leds(void)
     if (proj.lights) {
         if (pads_shown() && pads_ok(trk)) {      /* the chord pads: the glow, the one pressed last brighter, lit while it
                                                   * sounds; and the other keys down */
-            for (i = 0; i < NPAD; i++)
-                dim |= 1u << WHITE_K[i];
+            dim |= 0x1AD5u;                      /* (WHITE_K's first eight) */
             if (ui.pad_sel)
                 mid |= 1u << WHITE_K[ui.pad_sel - 1];
             k |= ui.keys;
@@ -7723,6 +7709,17 @@ static void sp_state(void)
     sp_bi(S_TEMPO, (int)(proj.tempo_x10 / 10u));
     sp_bi(S_SCENE_3, cur_scene() + 1);
 }
+static __attribute__((noinline)) void sp_pitches(const uint8_t *nt, int nn)   /* notes, or "none" */
+{
+    int n = 0;
+    while (n < nn) {
+        char b[8];
+        note_name(nt[n], b);
+        sp_item(&n, b);
+    }
+    if (!n)
+        sp_cat("none");
+}
 static void sp_main(void)
 {
     int trk = sel_trk();
@@ -7797,55 +7794,33 @@ static void sp_main(void)
                 sp_item(&n, t == MOD_BIT ? "MOD" : TRACK_NAME[t]);
         if (!n)
             sp_cat("none");
-    } else if (ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3 && sel_trk() < NTRK && !is_drum(sel_trk())) {
-        int n = 0;                               /* on request: the pitches held now, not every arp tick */
-        if (is_midi(sel_trk()))
-            sp_cat("sent ");
-        for (int i = 0; i < 128; i++)
-            if (play_m[i >> 5] >> (i & 31) & 1u) {
-                char b[8];
-                note_name(i, b);
-                sp_item(&n, b);
-            }
-        if (!n)
-            sp_cat("none");
-    } else if (ui.page == P_PADS) {              /* the pad pressed last, its notes; what the track that plays them holds */
-        const int to = pads_heard(), src = trk == AUX_BRAIN ? proj.trk[AUX_BRAIN].par[TP_E1] % 9 : 0;
-        char b[24];
-        int n = 0;
-        if (ui.pad_sel) {
-            const int w = (ui.pad_sel - 1) % NPAD;
-            uint8_t nt[PAD_MAX];
-            const int m = pad_get(w, nt);
-            sp_cat("pad ");
-            sp_int(w + 1);
-            s_cat2(s_cat(s_cat(b, " "), NOTE_NAME[pad_root(pad_set(), w, seq.brain_key % 12)]), CH_SUF[pad_quality(pad_set(), w) - 1], ": ");
-            sp_cat(b);
-            for (int i = 0; i < m; i++) {
-                note_name(nt[i], b);
-                sp_item(&n, b);
-            }
-        } else
-            sp_cat_b(S_PRESS_WHITE_KEYS_1_TO_8_TO_PLAY_CHORDS);
-        sp_cat(". ");
-        if (src) {
-            sp_cat(TRACK_NAME[src - 1]);
-            sp_cat_b(S_LEADS_THE_CHORDS);
+    } else if (ui.page == P_PADS || (ui.page >= P_PLAYERS && ui.page <= P_PLAYERS3 && sel_trk() < NTRK && !is_drum(sel_trk()))) {
+        uint8_t nt[128];
+        const int to = pads_heard();             /* on request: the pitches held now, not every arp tick */
+        if (ui.page == P_PADS) {                 /* the pad pressed last, its notes; what the track that plays them holds */
+            char b[40];
+            if (ui.pad_sel) {
+                s_cat(pad_name(s_cat(s_num(b, "pad ", ui.pad_sel), " "), ui.pad_sel - 1, CH_SUF), ": ");
+                sp_cat(b);
+                sp_pitches(nt, pad_get(ui.pad_sel - 1, nt));
+            } else
+                sp_cat_b(S_PRESS_WHITE_KEYS_1_TO_8_TO_PLAY_CHORDS);
             sp_cat(". ");
+            if (pads_lead(b)) {
+                sp_cat(b);
+                sp_cat(". ");
+            }
+            if (to < 0)
+                sp_cat_b(S_CHOOSE_HEAR_TO_LISTEN);
+            else {
+                sp_cat(TRACK_NAME[to]);
+                sp_cat(is_midi(to) ? " " : " held ");
+            }
         }
-        if (to < 0)
-            sp_cat_b(S_CHOOSE_HEAR_TO_LISTEN);
-        else {
-            sp_cat(TRACK_NAME[to]);
-            sp_cat(is_midi(to) ? " sent " : " held ");
-            n = 0;
-            for (int i = 0; i < 128; i++)
-                if (play_m[i >> 5] >> (i & 31) & 1u) {
-                    note_name(i, b);
-                    sp_item(&n, b);
-                }
-            if (!n)
-                sp_cat("none");
+        if (to >= 0) {
+            if (is_midi(to))
+                sp_cat("sent ");
+            sp_pitches(nt, note_list(play_m, nt, 128));
         }
     } else if (sl_page()) {
         sl_t v;

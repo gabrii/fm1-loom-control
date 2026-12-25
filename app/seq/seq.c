@@ -697,24 +697,25 @@ static int brain_follows(const seq_t *s, int t) { return t < NTRK && s->par[t][T
 
 /* ------------------------------------------------------- the chord --- */
 /* the active chord is up to SNOTES notes packed in one word, ascending, 0 = none (seq.h brain_chord) */
+static __attribute__((noinline)) void notes_sort(uint8_t *at, int n)   /* ascending */
+{
+    for (int i = 1; i < n; i++) {
+        const uint8_t v = at[i];
+        int j = i;
+        for (; j > 0 && at[j - 1] > v; j--)
+            at[j] = at[j - 1];
+        at[j] = v;
+    }
+}
 static uint32_t chord_word(const uint8_t *nt, int n)   /* ascending, no duplicates, packed (a write's whole value) */
 {
     uint8_t t[SNOTES];
-    int m = 0, k = 0;
+    int k = 0;
     uint32_t w = 0;
-    for (int i = 0; i < n && m < SNOTES; i++)
+    for (int i = 0; i < n && k < SNOTES; i++)
         if (nt[i])
-            t[m++] = nt[i];
-    for (int i = 1; i < m; i++) {
-        uint8_t v = t[i];
-        int j = i;
-        while (j > 0 && t[j - 1] > v)
-            t[j] = t[j - 1], j--;
-        t[j] = v;
-    }
-    for (int i = 0; i < m; i++)
-        if (!k || t[i] != t[k - 1])
-            t[k++] = t[i];
+            k = note_once(t, k, nt[i]);
+    notes_sort(t, k);
     while (k && !(w = notes_pack(t, k)))      /* (five or more past two octaves: without the highest) */
         k--;
     return w;
@@ -838,12 +839,8 @@ static void brain_set_near(seq_t *s, int root)
 /* the lowest SNOTES keys of a held set (bit note), ascending: what a held chord plays */
 static int held_notes(const uint32_t *phys, uint8_t *out)
 {
-    int n = 0;
-    for (int w = 0; w < 4 && n < SNOTES; w++)
-        for (int i = 0; i < 32 && n < SNOTES; i++)
-            if (phys[w] >> i & 1u)
-                out[n++] = (uint8_t)(w * 32 + i);
-    return n;
+    const int n = note_list(phys, out, SNOTES);
+    return n < SNOTES ? n : SNOTES;
 }
 
 /* an event that sets the chord from a root or from the notes played: the degree stays the lowest note's */
@@ -1161,12 +1158,7 @@ static void skip_clear(seq_trk_t *tr)
 }
 static int skip_has(const seq_trk_t *tr, int p, int note)
 {
-    if (tr->skip_pos != p)
-        return 0;
-    for (int i = 0; i < SNOTES; i++)
-        if (tr->skip_note[i] == note)
-            return 1;
-    return 0;
+    return tr->skip_pos == p && note_at(tr->skip_note, SNOTES, note) < SNOTES;
 }
 static void skip_add(seq_trk_t *tr, int pos, int note, int kit)
 {
@@ -3153,24 +3145,13 @@ static void arp_stop(seq_t *s, int t, const seq_sink_t *o)
 
 static void held_add(player_t *pl, int note)
 {
-    int i;
-    for (i = 0; i < pl->nheld; i++)
-        if (pl->held[i] == note)
-            return;
     if (pl->nheld < 16)
-        pl->held[pl->nheld++] = (uint8_t)note;
+        pl->nheld = (uint8_t)note_once(pl->held, pl->nheld, note);
 }
 
 static void held_remove(player_t *pl, int note)
 {
-    int i, j;
-    for (i = 0; i < pl->nheld; i++)
-        if (pl->held[i] == note) {
-            for (j = i; j < pl->nheld - 1; j++)
-                pl->held[j] = pl->held[j + 1];
-            pl->nheld--;
-            return;
-        }
+    pl->nheld = (uint8_t)note_del(pl->held, pl->nheld, note);
 }
 
 /* the arp's rate (P1) */
@@ -3270,7 +3251,7 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
     uint32_t P = arp_period(s, t), carry = pl->arp_to_next < SEQ_DUE ? pl->arp_to_next : 0, gate;
     uint8_t list[32], ch[SNOTES];
     const uint32_t to_off = pl->arp_to_off;
-    int n = 0, i, j, oct = s_pp(s, t, TP_P3), range, pat = s_pp(s, t, TP_P2), idx, note, total, cyc, style,
+    int n = 0, i, oct = s_pp(s, t, TP_P3), range, pat = s_pp(s, t, TP_P2), idx, note, total, cyc, style,
         len = s_pp(s, t, TP_AP1), glide = s_pp(s, t, TP_AP3), stereo = s_pp(s, t, TP_AP4);
     for (i = 0; i < pl->nheld + pl->nsq; i++) {   /* the keys through the brain, then the step's notes (through it
                                                    * already); KEYS chords: the strum's chord on each key, and on a
@@ -3281,11 +3262,13 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
         if (pl->arp_chords && pl->nchord && (key ? !pl->arp_as_is : pl->nsq == 1))
             m = chord_at(s, pl->chord, pl->nchord, own, ch);
         for (k = 0; k < m; k++) {
-            const uint8_t v = key ? (uint8_t)clamp_note(brain_note(s, t, ch[k])) : ch[k];
-            for (j = 0; j < n && (list[j] != v || (key && !pl->arp_chords)); j++)
-                ;                     /* (plain keys: each its own turn, as ever) */
-            if (j == n && n < (int)sizeof list)
-                list[n++] = v;
+            const int v = key ? clamp_note(brain_note(s, t, ch[k])) : ch[k];
+            if (n == (int)sizeof list)
+                break;
+            if (key && !pl->arp_chords)
+                list[n++] = (uint8_t)v;   /* (plain keys: each its own turn, as ever) */
+            else
+                n = note_once(list, n, v);
         }
     }
     if (!n) {
@@ -3295,12 +3278,7 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
     }
     range = oct < 1 ? 1 : oct > 4 ? 4 : oct;
     if (pat != 4)                     /* sorted, unless as played */
-        for (i = 1; i < n; i++) {
-            uint8_t v = list[i];
-            for (j = i; j > 0 && list[j - 1] > v; j--)
-                list[j] = list[j - 1];
-            list[j] = v;
-        }
+        notes_sort(list, n);
     total = n * range;
     style = s_pp(s, t, TP_AP2) > 6 ? 0 : s_pp(s, t, TP_AP2);
     if (pat == 5)                     /* random: the style has nothing to reorder */
@@ -3380,12 +3358,11 @@ static int chord_shape(const seq_t *s, int shape, int key, uint8_t *at)
         const int m = notes_unpack(w, at);
         int n = 0;
         for (int i = 0; i < m; i++) {
-            const uint8_t v = (uint8_t)clamp_note(key + mod12(at[i] - key));
-            int j = w & NOTES_WIDE ? 0 : n;       /* (five notes and more: one an octave from another once) */
-            while (j < n && at[j] != v)
-                j++;
-            if (j == n)
-                at[n++] = v;
+            const int v = clamp_note(key + mod12(at[i] - key));
+            if (w & NOTES_WIDE)
+                n = note_once(at, n, v);          /* (five notes and more: one an octave from another once) */
+            else
+                at[n++] = (uint8_t)v;
         }
         if (n)
             return n;
@@ -3407,32 +3384,32 @@ static int chord_shape(const seq_t *s, int shape, int key, uint8_t *at)
         return c[0];
     }
 }
-/* strum: AT's n notes played from ROOT, in PATTERN's direction, spread by ROLL */
-static void strum_go(seq_t *s, int t, const uint8_t *at, int n, int root, int vel, const seq_sink_t *o)
+/* strum: a chord's n notes in PATTERN's direction */
+static __attribute__((noinline)) void strum_order(seq_t *s, int t, uint8_t *list, int n)
 {
-    player_t *pl = &s->player[t];
-    int i, j, pat = s_pp(s, t, TP_P2), roll = s_pp(s, t, TP_P1), down;
-    uint8_t list[SNOTES];
-    for (i = 0; i < n; i++) {         /* sorted up */
-        uint8_t v = at[i];
-        for (j = i; j > 0 && list[j - 1] > v; j--)
-            list[j] = list[j - 1];
-        list[j] = v;
-    }
-    down = pat == 1 || (pat == 2 && !(pl->arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u));   /* up-down: up first */
-    if (down)
+    const int pat = s_pp(s, t, TP_P2);
+    int i;
+    notes_sort(list, n);
+    if (pat == 1 || (pat == 2 && !(s->player[t].arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u)))   /* up-down: up first */
         for (i = 0; i < n / 2; i++) {
             uint8_t v = list[i];
             list[i] = list[n - 1 - i];
             list[n - 1 - i] = v;
         }
+}
+/* its n notes played from ROOT, spread by ROLL */
+static void strum_go(seq_t *s, int t, uint8_t *list, int n, int root, int vel, const seq_sink_t *o)
+{
+    player_t *pl = &s->player[t];
+    int i;
+    strum_order(s, t, list, n);
     for (i = 0; i < n; i++)
         pl->roll[i] = list[i];
     pl->nroll = (uint8_t)n;
     pl->roll_i = 0;
     pl->roll_vel = (uint8_t)vel;
     pl->maestro_root = (uint8_t)root;
-    if (!roll) {
+    if (!s_pp(s, t, TP_P1)) {
         for (i = 0; i < n; i++) {
             player_note_on(s, t, list[i], vel, 0, TAG_PLAYER | list[i], o);
             sounding_add(pl, list[i]);
@@ -3465,22 +3442,14 @@ static void maestro_play(seq_t *s, int t, int key, int vel, const seq_sink_t *o)
 static void strum_learn(seq_t *s, int t, int raw, int vel, int strum, const seq_sink_t *o)
 {
     player_t *pl = &s->player[t];
-    int n = 0, note;
+    const int n = held_notes(pl->phys, pl->chord);
     sounding_off(s, t, o);
-    for (note = 0; note < 128 && n < SNOTES; note++)
-        if (pl->phys[note >> 5] >> (note & 31) & 1u)
-            pl->chord[n++] = (uint8_t)note;
     pl->nchord = (uint8_t)n;
     if (strum) {
         uint8_t at[SNOTES];
-        int m = 0, j;
-        for (int i = 0; i < n; i++) { /* (a note once: following in harmony, two can meet) */
-            const uint8_t sh = raw ? pl->chord[i] : (uint8_t)clamp_note(brain_note(s, t, pl->chord[i]));
-            for (j = 0; j < m && at[j] != sh; j++)
-                ;
-            if (j == m)
-                at[m++] = sh;
-        }
+        int m = 0;
+        for (int i = 0; i < n; i++)   /* (a note once: following in harmony, two can meet) */
+            m = note_once(at, m, raw ? pl->chord[i] : clamp_note(brain_note(s, t, pl->chord[i])));
         strum_go(s, t, at, m, pl->chord[0], vel, o);
         return;
     }
@@ -3551,7 +3520,7 @@ static void step_strum(seq_t *s, int t, const uint8_t *nt, int n, int vel, uint3
                        const seq_sink_t *o)
 {
     player_t *pl = &s->player[t];
-    int i, j, m = 0, pat = s_pp(s, t, TP_P2), roll = s_pp(s, t, TP_P1), down;
+    int i, m = 0;
     uint8_t list[SNOTES];
     const int shape = s_pp(s, t, TP_P3);
     if (n == 1 && shape > CH_HELD && shape < NCHORD)   /* a step's one note: KNOB 4's shape on it, as a key plays it */
@@ -3561,20 +3530,8 @@ static void step_strum(seq_t *s, int t, const uint8_t *nt, int n, int vel, uint3
     else
         for (i = 0; i < n && m < SNOTES; i++)
             list[m++] = nt[i];
-    for (i = 1; i < m; i++) {         /* sorted up */
-        uint8_t v = list[i];
-        for (j = i; j > 0 && list[j - 1] > v; j--)
-            list[j] = list[j - 1];
-        list[j] = v;
-    }
-    down = pat == 1 || (pat == 2 && !(pl->arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u));
-    if (down)
-        for (i = 0; i < m / 2; i++) {
-            uint8_t v = list[i];
-            list[i] = list[m - 1 - i];
-            list[m - 1 - i] = v;
-        }
-    if (roll <= 0) {
+    strum_order(s, t, list, m);
+    if (s_pp(s, t, TP_P1) <= 0) {
         for (i = 0; i < m; i++)
             emit_note(s, t, list[i], vel, 0, tag + (uint32_t)i, len_q8, o);
         pl->nsroll = 0;
@@ -3885,6 +3842,19 @@ static void rec_count_in(seq_t *s, int t, int note, int vel)
     rec_step1(s, t, note, vel, ticks < -12 ? -12 : ticks);
 }
 
+/* a key pressed while recording: the note it starts a take with, comes just before one with, or adds to it */
+static __attribute__((noinline)) void rec_key(seq_t *s, int t, int note, int vel, const seq_sink_t *o)
+{
+    if (!s->rec || !s->playing)
+        return;
+    if (!s->count_in) {
+        if (s->rec_wait)
+            rec_go(s, t, note, vel, o);
+        else
+            rec_key_on(s, t, note, vel);
+    } else if (!s->rec_wait)
+        rec_count_in(s, t, note, vel);
+}
 /* a key on an instrument track, inside the interrupt; raw = not through the brain (the link track) */
 static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const seq_sink_t *o)
 {
@@ -3902,17 +3872,10 @@ static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const se
         phys_set(pl->phys, &pl->nphys, note, 0);
         return;
     }
-    if (on && raw && (s->key_how & KEY_CHORD))
-        ;                             /* (a conductor's pad, heard here: recorded on its own track only) */
-    else if (on && s->rec && s->playing && !s->count_in) {
-        if (s->rec_wait)
-            rec_go(s, t, note, vel, o);
-        else
-            rec_key_on(s, t, note, vel);
-    } else if (on && s->rec && s->playing && s->count_in && !s->rec_wait) {
-        rec_count_in(s, t, note, vel);
-    } else if (!on)
+    if (!on)
         rec_key_off(s, t, note);      /* (a no-op unless the key was recorded) */
+    else if (!raw || !(s->key_how & KEY_CHORD))   /* (a conductor's pad, heard here: recorded on its own track only) */
+        rec_key(s, t, note, vel, o);
     if (on ? is_drum(s, t) : !(pl->phys[note >> 5] >> (note & 31) & 1u) &&
                              (is_drum(s, t) || (note <= NDRUM && pl->drums_down >> (note - 1) & 1u))) {
                                       /* a sound is held while its key is down, and let go as it was pressed: a kit's
@@ -4081,15 +4044,11 @@ static void brain_key_in(seq_t *s, int note, int on, const seq_sink_t *o)
         s->brain_on = s->brain_link;
     }
     phys_set(s->brain_phys, 0, note, on);
-    if (on && (s->key_how & KEY_CHORD) && s->rec && s->playing && (s->count_in || s->rec_wait)) {
-        if (!s->count_in)                     /* (a pad starts a take that waits for a note, and may come just before its
-                                               * first step, as an instrument's keys: key_in) */
-            rec_go(s, AUX_BRAIN, note, 100, o);
-        else if (!s->rec_wait)
-            rec_count_in(s, AUX_BRAIN, note, 100);
-    } else if (s->rec && s->playing && !s->count_in && !s->rec_wait) {   /* live record: the chords go on its steps */
+    if ((on && (s->key_how & KEY_CHORD)) ||   /* (a pad starts a take that waits for a note, and may come just before its
+                                               * first step, as an instrument's keys) */
+        (s->rec && s->playing && !s->count_in && !s->rec_wait)) {   /* live record: the chords go on its steps */
         if (on)
-            rec_key_on(s, AUX_BRAIN, note, 100);
+            rec_key(s, AUX_BRAIN, note, 100, o);
         else
             rec_key_off(s, AUX_BRAIN, note);
     }

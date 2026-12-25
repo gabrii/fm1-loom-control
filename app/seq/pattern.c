@@ -457,6 +457,38 @@ void cond_ab(int k, int *a, int *b)
 }
 
 /* ----------------------------------------------------------------- steps --- */
+int note_at(const uint8_t *nt, int n, int v)
+{
+    int i = 0;
+    while (i < n && nt[i] != v)
+        i++;
+    return i;
+}
+int note_once(uint8_t *nt, int n, int v)
+{
+    if (note_at(nt, n, v) == n)
+        nt[n++] = (uint8_t)v;
+    return n;
+}
+int note_del(uint8_t *nt, int n, int v)
+{
+    int i = note_at(nt, n, v);
+    if (i < n)
+        for (n--; i < n; i++)
+            nt[i] = nt[i + 1];
+    return n;
+}
+int note_list(const uint32_t *m, uint8_t *nt, int max)
+{
+    int n = 0;
+    for (int i = 0; i < 128; i++)
+        if (m[i >> 5] >> (i & 31) & 1u) {
+            if (n < max)
+                nt[n] = (uint8_t)i;
+            n++;
+        }
+    return n;
+}
 uint32_t notes_pack(const uint8_t *nt, int n)
 {
     uint32_t w = 0;
@@ -518,11 +550,8 @@ int step_add_note(step_t *st, int note, int most)
 {
     uint8_t nt[SNOTES + 1];
     const uint32_t f = pat_lock();    /* (the interrupt records onto steps too: read and written as one) */
-    int n = step_notes(st, nt), r = 0, i = 0;
-    while (i < n && nt[i] != note)
-        i++;
-    if (i == n) {
-        nt[n++] = (uint8_t)note;
+    int was = step_notes(st, nt), n = note_once(nt, was, note), r = 0;
+    if (n > was) {
         r = n <= most && step_put(st, nt, n) ? 1 : -1;
     }
     pat_unlock(f);
@@ -556,7 +585,7 @@ void step_toggle_note(step_t *st, int note)
 {
     uint8_t nt[SNOTES];
     uint32_t f;
-    int i, n;
+    int n;
     if (note <= 0 || note > 127)
         return;
     f = pat_lock();
@@ -564,11 +593,7 @@ void step_toggle_note(step_t *st, int note)
         if (!st->vel)
             st->vel = 100;
     } else {                          /* there: remove it, close the gap */
-        n = step_notes(st, nt);
-        for (i = 0; i < n && nt[i] != note; i++)
-            ;
-        for (n--; i < n; i++)
-            nt[i] = nt[i + 1];
+        n = note_del(nt, step_notes(st, nt), note);
         step_put(st, nt, n);
     }
     pat_unlock(f);

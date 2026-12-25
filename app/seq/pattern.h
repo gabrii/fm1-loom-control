@@ -100,6 +100,12 @@ typedef struct {
  * the bytes it was, so the project's format is too; a firmware before this reads a packed step as other notes */
 #define NOTES_WIDE 0x80000000u
 #define NOTES_SPAN 24
+/* lists of notes: where v is among n (n: it is not); v added unless it is there, or taken out: how many now; a set's (a bit
+ * a note, m[4]) from the lowest, the first max of them: how many it has */
+int note_at(const uint8_t *nt, int n, int v);
+int note_once(uint8_t *nt, int n, int v);
+int note_del(uint8_t *nt, int n, int v);
+int note_list(const uint32_t *m, uint8_t *nt, int max);
 uint32_t notes_pack(const uint8_t *nt, int n);    /* n different notes: their word; 0: none, or they don't fit */
 int notes_unpack(uint32_t w, uint8_t *out);       /* out[SNOTES]: the notes (any word is safe to read), how many */
 static inline uint32_t step_word(const step_t *st)

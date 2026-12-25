@@ -341,7 +341,7 @@ void engine_chord(int trk, const uint8_t *nt, int n, int on)
 {
     const uint32_t f = plat_lock();   /* (all of it in one block) */
     for (int i = 0; i < n; i++) {
-        const uint32_t how = !on ? 0u : i + 1 < n ? KEY_ON | KEY_CHORD | KEY_MORE : KEY_ON | KEY_CHORD;
+        const uint32_t how = on ? KEY_ON | KEY_CHORD | (uint32_t)(i + 1 < n) * KEY_MORE : 0u;
         if (trk == AUX_BRAIN)
             cq_put(C_BRAIN_KEY, nt[i], how, 0);
         else

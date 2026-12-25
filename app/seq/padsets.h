@@ -8,6 +8,7 @@
 #ifndef LOOM_PADSETS_H
 #define LOOM_PADSETS_H
 #include "chords.h"
+#include "pattern.h"
 
 #define NPAD 8                                       /* a set's chords: white keys 1 to 8 */
 #define NPADSET 24
@@ -15,7 +16,7 @@
 #define PAD(r, q) ((uint8_t)((CQ_##q - 1 - (CQ_##q > CQ_5 ? 2 : 0)) * 12 + (r)))   /* (mMaj7 and 5: in no set, and with them a
                                                       * byte would not do) */
 /* the sets: eight families of three */
-static const char *const PADFAM_N[NPADSET / 3] = {"pop ", "ballad ", "soul ", "lofi ", "jazz ", "cinema ", "house ", "dark "};
+static const char PADFAM_N[NPADSET / 3][8] = {"pop ", "ballad ", "soul ", "lofi ", "jazz ", "cinema ", "house ", "dark "};
 static const uint8_t PADSETS[NPADSET][NPAD] = {
     {PAD(0, MAJ), PAD(7, MAJ), PAD(9, MIN), PAD(5, MAJ), PAD(2, MIN), PAD(4, MIN), PAD(5, ADD9), PAD(7, SUS4)},   /* pop 1 */
     {PAD(0, ADD9), PAD(4, M7), PAD(9, M7), PAD(5, ADD9), PAD(2, M7), PAD(7, SUS4), PAD(7, MAJ), PAD(10, MAJ)},   /* pop 2 */
@@ -48,18 +49,14 @@ static inline int pad_quality(int set, int pad)      /* CQ_* */
     const int q = PADSETS[set][pad] / 12 + 1;
     return q < CQ_MMAJ7 ? q : q + 2;
 }
-static inline int pad_root(int set, int pad, int key) { return (key + PADSETS[set][pad] % 12) % 12; }   /* its pitch class */
-/* a pad's notes from the lowest, on keys whose first is LOW; how many (what is past 127 is left out) */
+static inline int pad_root(int set, int pad, int key) { return (key + PADSETS[set][pad]) % 12; }   /* its pitch class */
+/* a pad's notes from the lowest, on keys whose first is LOW (1 to 116), as a step's packed ones (pattern.h NOTES_WIDE); how
+ * many (what is past 127 is left out) */
 static inline int pad_notes(int set, int pad, int key, int low, uint8_t *nt)
 {
-    const int q = pad_quality(set, pad), root = low + ((pad_root(set, pad, key) - low) % 12 + 12) % 12;
-    const int up = q == CQ_M11 ? 5 : q == CQ_ADD9 || q == CQ_MADD9 || q == CQ_9 || q == CQ_M9 || q == CQ_MAJ9 ? 2 : -1;
-    int n = 0;
-    for (int i = 0; i < 12; i++)
-        if ((CH_MASK[q - 1] >> i & 1u) && i != up && root + i < 128)
-            nt[n++] = (uint8_t)(root + i);
-    if (up >= 0 && root + 12 + up < 128)
-        nt[n++] = (uint8_t)(root + 12 + up);
-    return n;
+    const int q = pad_quality(set, pad);
+    const uint32_t ninth = 1u << CQ_ADD9 | 1u << CQ_MADD9 | 1u << CQ_9 | 1u << CQ_M9 | 1u << CQ_MAJ9;
+    const uint32_t m = CH_MASK[q - 1], up = q == CQ_M11 ? 1u << 5 : (ninth >> q & 1u) << 2;   /* (what goes up an octave) */
+    return notes_unpack(NOTES_WIDE | (uint32_t)(low + (pad_root(set, pad, key) + 120 - low) % 12) << 24 | (m ^ up ^ up << 12) >> 1, nt);
 }
 #endif
