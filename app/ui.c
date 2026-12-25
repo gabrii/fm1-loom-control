@@ -1384,6 +1384,9 @@ static void kit_pitch(int trk, int s, int e)
     else if (!alone)
         pats.lane[on].val[LV(s)] = (uint8_t)v;
 }
+/* the most notes a step of track trk takes (Throws: its effects), and what to say when one more doesn't fit */
+static int step_most(int trk) { return trk == AUX_PUNCH ? SN : SNOTES; }
+static void say_step_full(int trk) { say_no_bb(S_STEP_FULL, trk == AUX_PUNCH ? S_N_4_NOTES_AT_MOST : S_N_8_NOTES_IN_2_OCTAVES); }
 /* KNOB 4 on a held step: its pitch. A synth step's notes move together by semitones (a chord keeps its shape, and
  * stops at the keyboard's ends); a kit's, the sound shown's (kit_pitch) */
 static void step_pitch(int trk, int s, int e)
@@ -1393,12 +1396,7 @@ static void step_pitch(int trk, int s, int e)
         kit_pitch(trk, s, e);
         return;
     }
-    for (int i = 0; i < SN; i++)
-        if (st->note[i] && (st->note[i] + e < 1 || st->note[i] + e > 127))
-            return;
-    for (int i = 0; i < SN; i++)
-        if (st->note[i])
-            st->note[i] = (uint8_t)(st->note[i] + e);
+    step_shift(st, e, 1);
 }
 /* KNOB 1 on a held kit step: the velocity of the sound shown (ui.dsound). With other sounds on the step its own (a
  * LANE_VEL0 lane, only while it differs from the step's), alone (or not on the step) the step's */
@@ -1539,16 +1537,13 @@ static int step_add(int trk, int pt, int s, const step_t *a, const lane_t *L, in
     if (!is_drum(trk)) {
         if (step_empty(b))
             *b = *a;
-        else if (pl_type(trk) != PL_RAND)            /* (a random slot's note only sets its register) */
-            for (int i = 0; i < SN && a->note[i]; i++) {
-                int j = 0;
-                while (j < SN && b->note[j] && b->note[j] != a->note[i])
-                    j++;
-                if (j == SN)
+        else if (pl_type(trk) != PL_RAND) {          /* (a random slot's note only sets its register) */
+            uint8_t nt[SNOTES];
+            const int nn = step_notes(a, nt);
+            for (int i = 0; i < nn; i++)
+                if (step_add_note(b, nt[i], step_most(trk)) < 0)
                     r = ADD_FULL;
-                else
-                    b->note[j] = a->note[i];
-            }
+        }
     } else if (step_empty(a)) {
         if (step_empty(b))
             *b = *a;                                 /* (its jump) */
@@ -1651,7 +1646,7 @@ static int mv_put(int d)
 static void mv_said(int r, const char *did, const char *what)
 {
     if (r == ADD_FULL)
-        say_no_bb(S_STEP_FULL, S_N_4_NOTES_AT_MOST);
+        say_step_full(sel_trk());
     else if (r == ADD_LANES)
         say_no_bb(S_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
     else
@@ -1911,14 +1906,8 @@ static void step_rec_key(int v)
         if (!st->vel)
             st->vel = 100;
     } else {
-        int has = 0, k;
-        for (k = 0; k < SN; k++)
-            has |= st->note[k] == v;
-        for (k = 0; !has && k < SN; k++)
-            if (!st->note[k]) {
-                st->note[k] = (uint8_t)v;
-                break;
-            }
+        if (step_add_note(st, v, step_most(trk)) < 0)
+            say_step_full(trk);
         if (!st->vel)
             st->vel = 100;
     }
@@ -1990,18 +1979,12 @@ static void step_chord_key(int v)
     for (int i = 0; i < 16; i++)
         if (ui.chord_held >> i & 1u) {
             step_t *st = chord_step(trk, i);
-            int has = 0, k;
             if (!ui.chord_down)
-                memset(st->note, 0, sizeof st->note);
+                step_put(st, 0, 0);
             if (!st->vel)
                 st->vel = 100;
-            for (k = 0; k < SN; k++)
-                has |= st->note[k] == v;
-            for (k = 0; !has && k < SN; k++)
-                if (!st->note[k]) {
-                    st->note[k] = (uint8_t)v;
-                    break;
-                }
+            if (step_add_note(st, v, step_most(trk)) < 0)
+                say_step_full(trk);
         }
     ui.chord_down++;
     ui.held_used = 1;
@@ -2038,10 +2021,10 @@ static void chord_add(int note)
 }
 static void chord_remember(int note)   /* the key's note into the chord down, and the chord is what a step writes next */
 {
+    step_t st;                         /* (as a step will hold it: five or more from the lowest, those that fit) */
     chord_add(note);
-    for (int i = 0; i < SN && i < ui.nchord; i++)
-        ui.rem[i] = ui.chord[i];
-    ui.nrem = (uint8_t)(ui.nchord > SN ? SN : ui.nchord);
+    step_set_notes(&st, ui.chord, ui.nchord, 100);
+    ui.nrem = (uint8_t)step_notes(&st, ui.rem);
 }
 static void chord_del(int note)
 {
@@ -3328,16 +3311,14 @@ static int pattern_shift(int t, int n, uint32_t ms)
     }
     tp = &pats.pat[t][pt];
     for (int s = 0; s < NSTEP; s++)
-        for (int k = 0; k < SN; k++)
-            if (pst(tp, s)->note[k] && (pst(tp, s)->note[k] + n < 1 || pst(tp, s)->note[k] + n > 127)) {
-                say_no_bb(S_OUT_OF_RANGE, n > 0 ? S_A_NOTE_IS_TOO_HIGH : S_A_NOTE_IS_TOO_LOW);
-                return 0;
-            }
+        if (!step_empty(pst(tp, s)) && !step_shift(pstw(tp, s), n, 0)) {   /* (an empty step: no page taken for it) */
+            say_no_bb(S_OUT_OF_RANGE, n > 0 ? S_A_NOTE_IS_TOO_HIGH : S_A_NOTE_IS_TOO_LOW);
+            return 0;
+        }
     undo_pat(t, pt, ms);
     for (int s = 0; s < NSTEP; s++)
-        for (int k = 0; k < SN; k++)
-            if (pst(tp, s)->note[k])
-                pstw(tp, s)->note[k] = (uint8_t)(pst(tp, s)->note[k] + n);
+        if (!step_empty(pst(tp, s)))
+            step_shift(pstw(tp, s), n, 1);
     mark_dirty();
     return 1;
 }
@@ -6407,10 +6388,11 @@ static void act_remove_note(int row)             /* a step held: the row's note 
         say_bs(S_REMOVED, DL_SOUND_NAME[snd - 1]);
         return;
     }
-    if (row < 0 || row >= SN || !st->note[row])
+    uint8_t nt[SNOTES];
+    if (row < 0 || row >= step_notes(st, nt))
         return;
     undo_keep();
-    step_toggle_note(st, st->note[row]);
+    step_toggle_note(st, nt[row]);
     step_fresh_if_empty(st);
     ui.held_used = 1;
     mark_dirty();
@@ -7591,12 +7573,8 @@ static void sp_page(void)
         }
     if (sel_trk() == AUX_BRAIN && (ui.page == P_ENGINE || ui.page == P_PLAY || ui.page == P_SUB)) {
                                                      /* (as draw_brain: a named chord, else the key and scale, then the tones) */
-        uint8_t nt[SN];
-        int n = 0, root = 0, sh, i, key = seq.brain_key % 12, sc = seq.brain_scale % NBS;
-        uint32_t chord = seq.brain_chord;
-        for (i = 0; i < SN; i++)
-            if (chord >> (8 * i) & 0xFFu)
-                nt[n++] = (uint8_t)(chord >> (8 * i));
+        uint8_t nt[SNOTES];
+        int n = notes_unpack(seq.brain_chord, nt), root = 0, sh, i, key = seq.brain_key % 12, sc = seq.brain_scale % NBS;
         sh = brain_headline_shape(nt, n, &root);
         sp_cat(". ");
         if (sh) {
@@ -8063,7 +8041,7 @@ static void speak_dump(void)
         {"NOTHING TO REDO", 0}, {"COUNT-IN", "then recording"}, {"RECORDING", "press REC to stop"}, {"RECORDING", "play a note to start"}, {"SOLO", "T1"}, {"PLAY FROM BAR", "2"},
         {"SOLO OFF", 0}, {"RECORDING", "play to start"},
         {"RECORD OFF", 0}, {"STEP RECORD", "play to add notes"},
-        {"LENGTH", "to step 4"}, {"MOVED", "step 18"}, {"NOTHING TO MOVE", 0}, {"NOT ON THIS STEP", "snare"}, {"STEP FULL", "4 notes at most"},
+        {"LENGTH", "to step 4"}, {"MOVED", "step 18"}, {"NOTHING TO MOVE", 0}, {"NOT ON THIS STEP", "snare"}, {"STEP FULL", "4 notes at most"}, {"STEP FULL", "8 notes in 2 octaves"},
         {"CAN'T MOVE", "clear locks first"}, {"CAN'T MOVE", "NO ROOM"}, {"LOCKS FULL", "some locks left out"},
         {"NO LANE LEFT", "clear locks first"}, {"LOCKS CLEARED", 0}, {"NEW SCENE", "S3"}, {"MUTED", "T1"}, {"UNMUTED", "T1"},
         {"INSERTED", "S2"}, {"T3", 0}, {"SOUND", "snare"}, {"KEY", "snare"}, {"SCALE", "1/2"}, {"BAR", "2"}, {"CURSOR", "5"},

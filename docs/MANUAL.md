@@ -188,6 +188,8 @@ Press **SEQ** to write a track's patterns. The 16 cells are one bar, and the whi
 
 Hold **SEQ** and play the note or chord you want. Let go, and press white keys to write it on those steps. Press a step again to clear it. The line above the cells shows what a press will write. If you write past the end of the pattern, the pattern grows to fit.
 
+A step holds up to eight notes. With five or more, they have to sit within two octaves, lowest to highest. If they don't all fit, the step takes the ones that do, in the order you played them, and the line above the cells shows which. Four notes or fewer can be as far apart as you like. Most sounds play up to six notes at once on a track, and the lighter ones eight, so a bigger chord on a heavy sound leaves out some of its inner notes.
+
 On a drum track, press a black key to choose the sound, then press white keys.
 
 To play along without writing anything, tap **SEQ**. The keys now play the track while the steps stay on screen, and **SEQ** blinks. Tap it again to go back to writing steps.
@@ -406,7 +408,7 @@ While you record, the knobs you turn on a sound page are recorded too, as locks 
 
 ### Step by step
 
-With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
+With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord, up to eight notes, to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
 
 With no key held, press **OCT+** to skip a step or **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish.
 
@@ -535,7 +537,7 @@ Tartan plays a four-note chord from every key, so one finger gives you stabs and
 | Voices | WAVES sets the waves of the four voices, and SHAPE changes them. WIDTH spreads them left and right, and FM adds bells and metal |
 | Morph | MORPH and AMOUNT set how loud each voice is. PAN places them, and SWAY keeps them moving |
 
-The last two chords in the list follow the conductor. With "in key", each key plays the chord that belongs there in the scale. With "cond", every key plays the conductor's chord of the moment, starting from the note you press.
+The last two chords in the list follow the conductor. With "in key", each key plays the chord that belongs there in the scale. With "cond", every key plays the conductor's chord of the moment, starting from the note you press. Tartan has four voices, so from a bigger chord it takes the lowest four notes.
 
 A tartan track plays two chords at a time.
 
@@ -885,7 +887,7 @@ converge C G E C G E C G E C G E
 diverge  E G C E G C E G C E G C
 ```
 
-Converge works from the outside in and diverge from the middle out, which shows best with four or more notes. There are two more. "played" keeps the order you pressed the keys, and "random" has none. RATE sets the speed, and RANGE repeats the notes over up to four octaves.
+Converge works from the outside in and diverge from the middle out, which shows best with four or more notes. There are two more. "played" keeps the order you pressed the keys, and "random" has none. A step remembers that order for up to four notes; with five or more, "played" goes from the lowest up. RATE sets the speed, and RANGE repeats the notes over up to four octaves.
 
 On the third page, GATE sets how short the notes are, and STYLE changes the order within the pattern:
 
@@ -935,7 +937,7 @@ Turn **ALGORITHM** past T8 to COND and press **EDIT**. Set the key with **KNOB 1
 
 ### Write a progression
 
-Press **SEQ**. Write chords here as you would on any track: hold **SEQ**, play the chord, let go, and press a step. Each step lasts a beat, so a chord on steps 1, 5, 9 and 13 gives you a chord a bar.
+Press **SEQ**. Write chords here as you would on any track: hold **SEQ**, play the chord, let go, and press a step. Each step lasts a beat, so a chord on steps 1, 5, 9 and 13 gives you a chord a bar. A chord here can have up to eight notes too, so a ninth keeps its ninth, and the tracks that follow in harmony can land on it.
 
 ```steps
 #     1 . . . 5 . . . 9 . . . 13 . . .

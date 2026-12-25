@@ -374,7 +374,7 @@ static struct {
                                                       * (bar_cut: that bar as shown, 0xFF none): ui.c track_select */
     uint8_t dsound;                                  /* a drum track: the key shown 0..10 */
     int8_t oct;                                      /* the keys' octave -4..4 */
-    uint8_t rem[SN], nrem;                           /* the remembered notes (the last keys held together) */
+    uint8_t rem[SNOTES], nrem;                       /* the remembered notes (the last keys held together) */
     uint8_t rem_fx;                                  /* PUNCH: the remembered effect + 1 */
     uint8_t chord[8], nchord;                        /* the keys held together now (notes) */
     uint16_t held;                                   /* Steps: the white keys down as steps (bit = cell) */
@@ -2512,9 +2512,8 @@ static void step_knobs(knob_t *k)
         kv(&k[3], "PITCH", t, semi + TUNE_MAX, 2 * TUNE_MAX);
         k[3].ctr = 1;
     } else {                                          /* the step's (first) note */
-        int n = 0;
-        for (int i = 0; i < SN && !n; i++)
-            n = st->note[i];
+        uint8_t nt[SNOTES];
+        const int n = step_notes(st, nt) ? nt[0] : 0;
         if (n && pl_type(sel_trk()) == PL_RAND)
             s_cat(t, "on");                           /* (a random slot: its pitch is drawn) */
         else if (n)
@@ -3385,7 +3384,7 @@ static void page_tag(char *t)
         break;
     }
 }
-static void steps_head(int trk, char *nm, char *t);
+static void steps_head(int trk, char *nm, char *t, uint32_t ft, int32_t w);
 /* the pages SELECT turns now and the one shown, as the dots and the screen reader count them: the button's own (*n, *d as
  * they come), a held step's two, its tricks' one, its locks' (the module's: ui.c input), REC's settings one */
 static void pages_now(int *n, int *d)
@@ -3462,7 +3461,7 @@ static __attribute__((noinline)) void draw_tag(void)
     }
     if (st) {                                        /* large type, Steps: the sound and the bars here */
         const tpat_t *tp = tpat(sel_trk());
-        steps_head(sel_trk(), nm, hd);
+        steps_head(sel_trk(), nm, hd, FT_S, 138 - (n > 1 ? n * 9 + 5 : 0));   /* (left of the bars, 80, and the dots) */
         nb = (tp_len(tp) + 15) / 16;
         pb = playing() ? eng_step[sel_trk()] / 16 : -1;
         h = hash_u(h, (uint32_t)bar_loop(sel_trk()));
@@ -4946,14 +4945,16 @@ static void list_build(void)
                     list_add(rm[r++], 0, LK_ACTION, A_REMOVE_NOTE);
                 }
         } else {
-            for (int i = 0; i < SN && st->note[i]; i++) {
+            uint8_t nt[SNOTES];
+            const int nn = step_notes(st, nt);
+            for (int i = 0; i < nn; i++) {
                 char *e = bpe_cat(rm[i], S_REMOVE);
                 if (trk == AUX_PUNCH)
-                    s_cat(e, PX_VALID(st->note[i] - 1) ? PUNCH_NAME[(st->note[i] - 1) & 15] : "fx");
+                    s_cat(e, PX_VALID(nt[i] - 1) ? PUNCH_NAME[(nt[i] - 1) & 15] : "fx");
                 else if (pl_type(trk) == PL_RAND)
                     s_cat(e, "slot");
                 else
-                    note_name(st->note[i], e);
+                    note_name(nt[i], e);
                 list_add(rm[i], 0, LK_ACTION, A_REMOVE_NOTE);
             }
         }
@@ -5699,9 +5700,11 @@ static int step_on(const step_t *st, int trk)       /* the cell is "on" for the 
  * in full when that fits ("C", "Am", "G7", "Dm7", "Bdim7"), else by the short form ("CM7", "C+", "Co", "Ds2"):
  * draw_steps; the chord editor and the strum player name it in full (chord_name) */
 static const char *const CH_SUF[CQ_N - 1] = {"", "m", "7", "maj7", "m7", "dim", "aug", "sus2", "sus4", "dim7",
-                                             "m7b5", "6", "m6", "add9", "madd9", "7sus4", "mMaj7", "5", "9", "m9"};
+                                             "m7b5", "6", "m6", "add9", "madd9", "7sus4", "mMaj7", "5", "9", "m9",
+                                             "maj9", "m11"};
 static const char *const CH_SHORT[CQ_N - 1] = {"", "m", "7", "M7", "m7", "o", "+", "s2", "s4", "o7",
-                                               "m7b5", "6", "m6", "add9", "madd9", "7s4", "mM7", "5", "9", "m9"};
+                                               "m7b5", "6", "m6", "add9", "madd9", "7s4", "mM7", "5", "9", "m9",
+                                               "M9", "m11"};
 static int chord_shape(const uint8_t *notes, int n, int *root)
 {
     int sh;
@@ -5881,8 +5884,9 @@ static void draw_weave_steps(void)
     main_blit();
 }
 /* the Steps page's head: an instrument's name (nm) and what a step takes (t: its sound, or the notes held); an aux
- * track's in t alone ("fx: ...", "chord: ...") */
-static void steps_head(int trk, char *nm, char *t)
+ * track's in t alone ("fx: ...", "chord: ..."). t[48]; the notes that fit w px in font ft beside the shortest name,
+ * then "+N" */
+static void steps_head(int trk, char *nm, char *t, uint32_t ft, int32_t w)
 {
     char *e = t;
     nm[0] = t[0] = 0;
@@ -5912,13 +5916,9 @@ static void steps_head(int trk, char *nm, char *t)
             bpe_cat(e, S_PLAY_A_KEY_ON_EDIT_FIRST);
         return;
     } else
-        e = bpe_cat(t, S_CHORD);
-    for (int i = 0; i < ui.nrem && i < SN && (is_aux(trk) || pl_type(trk) != PL_RAND); i++) {   /* (the random
-                                                     * player: no notes held for its steps) */
-        if (i)
-            e = s_cat(e, " ");
-        e = note_name(ui.rem[i], e);
-    }
+        bpe_cat(t, S_CHORD);
+    if (is_aux(trk) || pl_type(trk) != PL_RAND)      /* (the random player: no notes held for its steps) */
+        chord_notes(t, ui.rem, ui.nrem, ui.nrem, ft, is_aux(trk) ? w : w - 32, 48);
 }
 static __attribute__((noinline)) void draw_steps_as(void);
 static void draw_steps(void)                         /* large type: the cells in today's faces (eight across) */
@@ -5952,14 +5952,13 @@ static __attribute__((noinline)) void draw_steps_as(void)
     const tpat_t *tp = tpat(trk);
     uint32_t h = hash_u(hash_tag(0x57u), (uint32_t)trk | (uint32_t)pt << 4 | (uint32_t)ui.bar << 8 |
                                           (uint32_t)ui.held << 10 | (uint32_t)ui.dsound << 26);
-    char t[40];
+    char t[48];
     h = hash_u(h, (uint32_t)ph | (uint32_t)playing() << 8 | (uint32_t)ui.rec_armed << 9 | (uint32_t)ui.cursor << 16 |
                       (uint32_t)ui.lockpg << 24 | (uint32_t)(seq.rec_wait != 0) << 30);
     h = hash_u(h, ui.trickpg | (uint32_t)(ui.px_mode & PXB_ON) << 8 | (uint32_t)ui.rem_fx << 16 | (uint32_t)(ui.frame / 8 & 1u) << 31);
     h = hash_pat(h, tp);
     h = hash_s(hash_u(h, proj.trk[trk].par[TP_ENGINE]), proj.trk[trk].name);   /* the sound's name, shown */
-    for (int i = 0; i < 4; i++)
-        h = hash_u(h, ui.rem[i]);
+    h = hash_u(hash_bytes(h, ui.rem, sizeof ui.rem), ui.nrem);
     h = hash_u(h, lane_count(pats.lane) | (uint32_t)slen << 8);
     if (is_seqt(trk))
         h = hash_u(h, (uint32_t)bar_loop(trk));
@@ -5979,7 +5978,7 @@ static __attribute__((noinline)) void draw_steps_as(void)
     if (!LARGE) {                         /* the sound and what a step takes (large type: on the tag) */
         char nm[NAME_LEN + 2];
         int32_t x = ST_X + 2;
-        steps_head(trk, nm, t);
+        steps_head(trk, nm, t, FT_XS, 168 - x);
         const int32_t lim = nm[0] && !LARGE ? 168 : 232, tw = t[0] ? text_w(&FONT_XS, t) + 8 : 0;   /* (the note whole,
                                                       * the name in what is left: a long name cut C4 to C) */
         if (nm[0])
@@ -6085,7 +6084,8 @@ static __attribute__((noinline)) void draw_steps_as(void)
                 ui_t(x + ST_MID, y + ST_L1, "on", FSPEC(FT_XS, AL_C, implicit ? dim : fg));
                 if (!implicit) {                     /* its register: the octave its note sets (4: C4, a plain tap) */
                     char o[4];
-                    num_i((st->note[0] ? st->note[0] : 60) / 12 - 1, o);
+                    uint8_t nts[SNOTES];
+                    num_i((step_notes(st, nts) ? nts[0] : 60) / 12 - 1, o);
                     ui_t(x + ST_MID, y + ST_L2, o, FSPEC(st_ft(o), AL_C, dim));
                 }
             } else if (trk == AUX_PUNCH) {
@@ -6100,15 +6100,15 @@ static __attribute__((noinline)) void draw_steps_as(void)
                 ui_t(x + ST_MID, y + ST_L2, b, FSPEC(st_ft(b), AL_C, dim));
             } else {                                 /* notes: two lines, each one name (they never fit two a line) */
                 char l1[12], l2[12];
-                int nn = 0, lo = 0, root = 0, sh;
+                uint8_t nts[SNOTES];
+                const int nn = step_notes(st, nts);
+                int lo = 0, root = 0, sh;
                 uint32_t c2 = fg;
-                for (int k = 0; k < SN && st->note[k]; k++) {
-                    if (st->note[k] < st->note[lo])
+                for (int k = 1; k < nn; k++)
+                    if (nts[k] < nts[lo])
                         lo = k;
-                    nn++;
-                }
                 l2[0] = 0;
-                if ((sh = chord_shape(st->note, nn, &root)) != 0) {
+                if ((sh = chord_shape(nts, nn, &root)) != 0) {
                     /* a chord: its name, the bass note under it (dim). The quality in full when the name fits and
                      * the quality has no descender (it would touch the line under it), else short ("CM7", "C+", "Co",
                      * "Ds2"); when even that is too wide ("C#M7", "Ebm7", "F#s4"), the root over its quality (in full
@@ -6126,11 +6126,11 @@ static __attribute__((noinline)) void draw_steps_as(void)
                         if (ui_tw(FT_XS, l2) > ST_TW)
                             s_cat(l2, CH_SHORT[sh - 1]);
                     } else
-                        cell_note(st->note[lo], l2), c2 = dim;
+                        cell_note(nts[lo], l2), c2 = dim;
                 } else {                             /* the first note; under it the second, or "+3": three more */
-                    cell_note(st->note[0], l1);
+                    cell_note(nts[0], l1);
                     if (nn == 2)
-                        cell_note(st->note[1], l2);
+                        cell_note(nts[1], l2);
                     else if (nn > 2)
                         s_num(l2, "+", (uint32_t)nn - 1u);
                 }
@@ -7432,17 +7432,27 @@ static void brain_chips(int src, int32_t cy, int32_t ty)
         ui_t(x + 11, ty, t, FSPEC(FT_B, AL_C, m == BM_DIATONIC || m == BM_HARMONY ? CK_BG : m ? CK_TEXT : CK_FAINT));
     }
 }
-static void brain_tones(int32_t xr, int32_t y, uint32_t chord)   /* the active chord: the tones harmony plays */
+static void brain_tones(int32_t xr, int32_t y, uint32_t chord)   /* the active chord: the tones harmony plays (five notes
+                                                      * or more: each tone once; large type: those right of the caption) */
 {
-    char cb[24], *q = cb;
+    char cb[3 * SNOTES + 4], *q = cb;
+    uint8_t nt[SNOTES];
+    const int n = notes_unpack(chord, nt);
+    uint32_t had = 0;
     *q = 0;
-    for (int i = 0; i < SN; i++) {
-        int v = (int)(chord >> (8 * i) & 0xFFu);
-        if (!v)
+    for (int i = 0; i < n; i++) {
+        char *const at = q;
+        const uint32_t pc = 1u << (nt[i] % 12);
+        if (n > SN && (had & pc))
             continue;
+        had |= pc;
         if (q != cb)
             q = s_cat(q, " ");
-        q = s_cat(q, NOTE_NAME[v % 12]);
+        q = s_cat(q, NOTE_NAME[nt[i] % 12]);
+        if (n > SN && LARGE && ui_tw(FT_XS, cb) > xr - 118) {
+            s_cat(at, " ..");
+            break;
+        }
     }
     ui_t(xr, y, cb, FSPEC(FT_XS, AL_R, CK_FAINT));
 }
@@ -7484,11 +7494,8 @@ static void draw_brain(void)
     {                                                /* the headline: the chord when it has a name ("Am7", then
                                                       * "in C major" smaller), else, or on the scene's home triad, the
                                                       * key and scale */
-        uint8_t nt[SN];
-        int n = 0, root = 0, sh;
-        for (int i = 0; i < SN; i++)
-            if (chord >> (8 * i) & 0xFFu)
-                nt[n++] = (uint8_t)(chord >> (8 * i));
+        uint8_t nt[SNOTES];
+        int n = notes_unpack(chord, nt), root = 0, sh;
         sh = brain_headline_shape(nt, n, &root);
         named = sh;
         e = sh ? s_cat(s_cat(t, NOTE_NAME[root]), CH_SUF[sh - 1]) : t;
@@ -8679,7 +8686,7 @@ static void draw_players(void)
     const int base = KEY_BASE + ui.oct * 12;
     for (int i = 0; i < 16; i++)
         h = hash_u(h, pr->held[i]);
-    h = hash_bytes(h, pr->chord, SN * 2);
+    h = hash_bytes(h, pr->chord, SNOTES);
     for (int i = 0; i < 4; i++) {
         h = hash_u(h, pr->phys[i]);
         h = hash_u(h, play_m[i]);
@@ -8727,7 +8734,7 @@ static void draw_players(void)
         e = bpe_cat(s_cat(e, CHORD_N[dial]), dial < CH_FIXED ? S_IN_THE_SCALE_ON_ANY_KEY
                                          : dial == CH_COND ? S_THE_CONDUCTORS_CHORD : S_ON_ANY_KEY);
     } else if (pl == PL_STRUM) {
-        int nc = pr->nchord < SN * 2 ? pr->nchord : SN * 2;
+        int nc = pr->nchord < SNOTES ? pr->nchord : SNOTES;
         e = bpe_cat(t, S_CHORD);
         chord_name(pr->chord, nc, e);
         chord_notes(t, pr->chord, nc, nc, LARGE ? FT_XS : FT_S, 216, 64);
@@ -8759,7 +8766,7 @@ static void draw_players(void)
                 m_ink |= 1u << k;
         }
         if (pl == PL_STRUM && dial == CH_HELD)
-            for (int i = 0; i < pr->nchord && i < SN * 2; i++)
+            for (int i = 0; i < pr->nchord && i < SNOTES; i++)
                 if ((unsigned)(pr->chord[i] - base) < 27u)
                     m_dot |= 1u << (pr->chord[i] - base);
         draw_kbd(m_hi, m_ink, m_dot, y0, wh, bh, (uint32_t)trk);
@@ -8780,11 +8787,10 @@ static int rand_in_scale(int t, int pc)
     if (!((seq.brain_route >> t) & 1u) || mode == BM_NO)
         return 0;
     if (mode >= BM_HARMONY && seq.brain_chord) {
-        for (int i = 0; i < SN; i++) {
-            int n = (int)(seq.brain_chord >> (8 * i)) & 0xFF;
-            if (n && n % 12 == pc)
+        uint8_t nt[SNOTES];
+        for (int i = notes_unpack(seq.brain_chord, nt); i-- > 0; )
+            if (nt[i] % 12 == pc)
                 return 1;
-        }
         return 0;
     }
     return (BRAIN_SCALE[seq.brain_scale % NBS] >> (((pc - seq.brain_key) % 12 + 12) % 12)) & 1u;
@@ -8847,30 +8853,20 @@ static void draw_step_chord(void)
     h = step_chord_hash(hash_bytes(hash_u(hash_tag(0xC2u), (uint32_t)trk | (uint32_t)s << 5 | (uint32_t)ui.oct << 13),
                                    st->note, SN));
     char t[48], *e;
-    uint8_t nt[SN];
-    int any = 0;
+    uint8_t nt[SNOTES];
+    const int nn = step_notes(st, nt);
     if (!begin_main(h))
         return;
-    for (int i = 0; i < SN; i++)
-        if (st->note[i])
-            nt[any++] = st->note[i];
-    e = chord_name(nt, any, bpe_cat(t, S_CHORD));
-    any = 0;
-    for (int i = 0; i < SN; i++)
-        if (st->note[i]) {
-            if (any)
-                e = s_cat(e, " ");
-            e = note_name(st->note[i], e);
-            any = 1;
-        }
-    if (!any)
-        e = s_cat(e, "-");
+    e = chord_name(nt, nn, bpe_cat(t, S_CHORD));
+    if (!nn)
+        s_cat(e, "-");
+    chord_notes(t, nt, nn, nn, FT_S, 216, sizeof t);
     {
         const int base = KEY_BASE + ui.oct * 12;
         uint32_t m_ink = 0;
-        for (int i = 0; i < SN; i++)
-            if ((unsigned)(st->note[i] - base) < 27u)
-                m_ink |= 1u << (st->note[i] - base);
+        for (int i = 0; i < nn; i++)
+            if ((unsigned)(nt[i] - base) < 27u)
+                m_ink |= 1u << (nt[i] - base);
         step_chord_draw("STEP ", (uint32_t)s + 1u, t, m_ink, 0u, (uint32_t)trk | (2u << 4));
     }
 }

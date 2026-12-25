@@ -500,6 +500,7 @@ STRS_CORE = [
     ('S_N_64_KEEPS_A_BAND_FLAT', '64 keeps a band flat'),
     ('S_N_64_SLOTS_AT_MOST', '64 slots at most'),
     ('S_N_6_IN_1_OCT', '6 in 1 oct'),
+    ('S_N_8_NOTES_IN_2_OCTAVES', '8 notes in 2 octaves'),
     ('S_N_909_CYMBALS', '909 cymbals'),
     ('S_N_96_LOCKS_AND_LANES_AT_MOST', '96 locks and lanes at most'),
     ('S_OCTAVE', 'OCTAVE'),
