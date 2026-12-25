@@ -34,7 +34,7 @@ RAM_FAR = {
         "master_memory", "master_need", "master_pump_db", "master_room", "mf_k", "mf_on"],
     'dsp/synth.c': ["mod_publish", "P", "P2", "PK", "bus_prepare", "cs_cost", "eng_prep", "eng_run", "ins_alloc", "ins_tail_set", "lfo_hz", "pf",
         "pfs", "slot_awake", "slot_ef", "slot_need", "slot_run", "slots_clear", "synth_bus_join",
-        "synth_conductor", "synth_glfo_restart", "synth_idle", "synth_kit_scratch", "synth_kit_slots",
+        "synth_glfo_restart", "synth_idle", "synth_kit_scratch", "synth_kit_slots",
         "synth_load_hint", "synth_order", "synth_perf", "synth_prepare", "synth_slots_mark", "synth_split",
         "synth_tap_trk", "synth_voice_trk", "tp_auto_hi", "v_sounding", "voice_pitch"],
     'seq/seq.c': ["arp_speed", "bar_len_update", "bend_tick", "brain_follow_par", "brain_follows", "brain_src", "fx_on",

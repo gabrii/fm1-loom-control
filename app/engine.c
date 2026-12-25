@@ -2099,11 +2099,10 @@ static void render_sub(uint32_t n, uint32_t at)
 #if TRK_TAP
     tap_set(n, at);                                       /* the USB audio input's tracks: this stretch's sinks */
 #endif
-    {                                                     /* (tartan's in key and conductor chords: it has four
-                                                           * voices, the lowest four of more notes) */
+    {                                                     /* (tartan's in key and conductor chords) */
         uint8_t cd[SNOTES];
         const int m = notes_unpack(seq.brain_chord, cd);
-        synth_conductor(seq.brain_key, BRAIN_SCALE[seq.brain_scale % NBS], notes_pack(cd, m < SN ? m : SN));
+        synth_conductor(seq.brain_key, BRAIN_SCALE[seq.brain_scale % NBS], cd, m);
     }
     {
         uint32_t dm = 0;                                  /* the synth tracks in the drums group (seq: a slice track's) */
