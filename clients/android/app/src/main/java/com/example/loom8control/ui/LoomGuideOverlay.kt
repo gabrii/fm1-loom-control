@@ -109,7 +109,7 @@ private data class FingerPose(
     val y: Float,
     val phase: FingerPhase = FingerPhase.HOVER,
     val tapPulse: Float = 0f, // 0..1 expanding tap ripple
-    val holdTickIndex: Int = 0, // 1, 2, or 3
+    val holdTickIndex: Int = 0, // 1 or 2
     val holdTickFraction: Float = 0f, // 0..1 within current second
     val holdTargetRect: Rect? = null, // for perimeter countdown ring without obscuring text
     val badge: String? = null,
@@ -1177,8 +1177,8 @@ private fun DrawScope.drawAnimatedFinger(
         )
     }
 
-    // 3-Second Delete Hold Countdown Ring (drawn cleanly around target perimeter so pad text stays legible!)
-    if (pose.phase == FingerPhase.HOLD_TIMER && pose.holdTickIndex in 1..3) {
+    // 2-Second Delete Hold Countdown Ring (drawn cleanly around target perimeter so pad text stays legible!)
+    if (pose.phase == FingerPhase.HOLD_TIMER && pose.holdTickIndex in 1..2) {
         val ringCenter = pose.holdTargetRect?.center ?: contact
         val ringR = if (pose.holdTargetRect != null) {
             min(pose.holdTargetRect.width, pose.holdTargetRect.height) * 0.62f
@@ -1187,8 +1187,7 @@ private fun DrawScope.drawAnimatedFinger(
         }
         val sweepColor = when (pose.holdTickIndex) {
             1 -> Color(0xFFFFD166)
-            2 -> Color(0xFFFF8833)
-            else -> palette.rec
+            else -> Color(0xFFFF8833)
         }
         drawCircle(
             color = palette.bg.copy(alpha = 0.78f),
@@ -1432,10 +1431,16 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
             durationMs = 4_200L,
         ),
         GuideActionInfo(
+            id = "sc_copy",
+            title = "Copy Scene (Hold + Tap)",
+            detail = "Hold a scene and tap an empty slot to copy it there. A filled slot turns ORANGE first: tap it again to replace it. You can also hold, flip the page with ◀/▶, let go, then tap.",
+            durationMs = 4_600L,
+        ),
+        GuideActionInfo(
             id = "sc_delete",
-            title = "Delete Scene (3s Hold)",
-            detail = "Hold a filled scene pad for 3 seconds until it turns solid RED. Lift safely, then tap once more to delete.",
-            durationMs = 6_400L,
+            title = "Delete Scene (2s Hold)",
+            detail = "Hold a filled scene pad for 2 seconds until it turns solid RED. Lift safely, then tap once more to delete.",
+            durationMs = 5_400L,
         ),
         GuideActionInfo(
             id = "sc_page",
@@ -1454,9 +1459,15 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "pat_clone",
-            title = "Clone Pattern (Hold + Tap)",
-            detail = "Hold an existing filled pattern pad on Row 4 and tap any empty slot — copies all notes & automation straight over.",
+            title = "Copy Pattern (Hold + Tap)",
+            detail = "Hold a filled pattern on Row 4 and tap any empty slot: all notes & automation go over. A filled slot turns ORANGE first: tap it again to replace it.",
             durationMs = 4_200L,
+        ),
+        GuideActionInfo(
+            id = "pat_track",
+            title = "Copy to Another Track",
+            detail = "Hold a pattern, tap another track on Row 5 and let go: the copy stays in hand. Tap a slot there to paste it. Tap Shift to put it down. (Kits only go to kits.)",
+            durationMs = 5_400L,
         ),
         GuideActionInfo(
             id = "pat_create",
@@ -1466,9 +1477,9 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "pat_delete",
-            title = "Delete Pattern (3s Hold)",
-            detail = "Hold a filled pattern pad for 3 seconds until solid RED arms. Release, then tap once more to clear it.",
-            durationMs = 6_200L,
+            title = "Delete Pattern (2s Hold)",
+            detail = "Hold a filled pattern pad for 2 seconds until solid RED arms. Release, then tap once more to clear it.",
+            durationMs = 5_200L,
         ),
     )
 
@@ -1488,13 +1499,25 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "seq_knobs",
             title = "Hold Step → Knobs & Move (◀/▶)",
-            detail = "Hold any step pad to edit VELOCITY, LENGTH & CHANCE on K5–K8 (tap Shift for NUDGE), or tap ◀/▶ to slide the step across beats & pages.",
+            detail = "Hold any step pad to edit VELOCITY, LENGTH & CHANCE on K5–K8 (tap Shift for NUDGE). ◀/▶ blink meanwhile: tap them to slide the step across beats & pages. Let go and it stays there.",
+            durationMs = 4_600L,
+        ),
+        GuideActionInfo(
+            id = "seq_bars",
+            title = "Bars (Row 1): Go To & Add",
+            detail = "White pads are the pattern's bars, the bright one is on the grid. Tap one to go there. Tap an empty one: it turns GREEN, tap again and the pattern is that long. While playing, the row follows the bar you hear.",
+            durationMs = 5_600L,
+        ),
+        GuideActionInfo(
+            id = "seq_bar_copy",
+            title = "Copy a Bar (Hold + Tap)",
+            detail = "Hold a bar and tap another place on the row to copy it. Or hold it, tap Select or a track, let go, pick a pattern: its bars open, tap where it goes. A filled bar turns ORANGE first.",
             durationMs = 4_600L,
         ),
         GuideActionInfo(
             id = "seq_page",
             title = "16-Step Pages (◀/▶) & Exit",
-            detail = "When a pattern exceeds 16 steps, blinking ◀/▶ flip 16-step pages in sync with FM-1. Tap Stop All again (or Device for Edit) to exit.",
+            detail = "When a pattern exceeds 16 steps, blinking ◀/▶ flip its bars in sync with FM-1. Tap Stop All again (or Device for Edit) to exit.",
             durationMs = 4_400L,
         ),
     )
@@ -1600,9 +1623,15 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
             durationMs = 3_800L,
         ),
         GuideActionInfo(
+            id = "tr_undo",
+            title = "Undo (Shift + Rec)",
+            detail = "Hold Shift and tap Rec ● or Rec Arm to undo the last edit: notes, copies, new bars, deletes. One step back, like the FM-1's own undo.",
+            durationMs = 3_800L,
+        ),
+        GuideActionInfo(
             id = "tr_stop",
             title = "Stop All → Seq · Shift+Stop/Sel → Home/SEL",
-            detail = "Tap Stop All anytime to toggle the 16-step Sequencer. Hold Shift + Stop All for FM-1 HOME (back/Arrange) and Shift + Select for FM-1 SEL (settings).",
+            detail = "Tap Stop All anytime to toggle the 16-step Sequencer. Hold Shift + Stop All for FM-1 HOME (back/Arrange) and Shift + Select for FM-1 SEL: its settings fill this screen, ready to tap.",
             durationMs = 4_400L,
         ),
     )
@@ -1622,6 +1651,7 @@ private fun buildFrame(
     val dimRed = Color(0xFF9E2626)
     val greenConfirm = Color(0xFF2ED573)
     val redConfirm = Color(0xFFFF3B30)
+    val orangeConfirm = Color(0xFFFF8A1E)
     val redBtnDim = Color(0xFF3A1E22)
     val redBtnLit = Color(0xFFE04848)
     val inks = theme.ink.map { it.toComposeColor() }
@@ -1792,6 +1822,47 @@ private fun buildFrame(
         }
     }
 
+    fun drawBars(shown: Int, len: Int, green: IntRange? = null, blinkBar: Int? = null) {
+        for (i in 0 until 16) {
+            val on = i < len
+            val color = when {
+                green != null && i in green -> greenConfirm
+                blinkBar == i -> if ((timeMs / 240L) % 2L == 0L) brightWhite else dimWhite
+                i == shown && on -> brightWhite
+                on -> dimWhite
+                i < 8 -> dimWhite.copy(alpha = 0.22f)
+                else -> offPad
+            }
+            pads[i / 8][i % 8] = PadVisual(
+                color, if (on || (green != null && i in green)) "${i + 1}" else "", null,
+                if (color == brightWhite || color == greenConfirm) palette.bg else palette.text,
+            )
+        }
+    }
+
+    /** The finger's way over [stops]: each is pressed from its time on for 550 ms, and it glides between them. */
+    fun fingerOver(from: ApcTarget, vararg stops: Triple<ApcTarget, Long, String>): (ApcLayoutMetrics) -> FingerPose = { m ->
+        var prev = from
+        var free = 0L
+        var pose: FingerPose? = null
+        for ((target, at, badge) in stops) {
+            val b = m.touchPointOf(target)
+            if (timeMs < at) {
+                val a = m.touchPointOf(prev)
+                val k = easeInOut(((timeMs - free).toFloat() / (at - free)).coerceIn(0f, 1f))
+                pose = FingerPose(lerp(a.x, b.x, k), lerp(a.y, b.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                break
+            }
+            if (timeMs < at + 550L) {
+                pose = FingerPose(b.x, b.y, FingerPhase.PRESS, tapPulse = (timeMs - at) / 550f, badge = badge, alpha = fingerAlpha)
+                break
+            }
+            prev = target
+            free = at + 550L
+        }
+        pose ?: m.touchPointOf(prev).let { FingerPose(it.x, it.y, FingerPhase.HOVER, alpha = fingerAlpha) }
+    }
+
     val arrowBlinkOn = ((timeMs / 320L) % 2L) == 0L
 
     when (tab) {
@@ -1875,12 +1946,32 @@ private fun buildFrame(
                 }
             }
 
+            "sc_copy" -> {
+                fillTracksAnd2RowMeters(selectedTrackCol = 1)
+                softBg[0] = brightWhite; softFg[0] = palette.bg; softGlow[0] = brightWhite
+                val orange = timeMs in 1_300L until 2_900L
+                val done = timeMs >= 2_900L
+                fillScenes(activeIdx = if (done) 4 else 1, filled = setOf(1, 2, 3, 4), cuedIdx = if (orange) 2 else null)
+                if (orange) pads[0][3] = PadVisual(orangeConfirm, "REPL?", brightWhite, palette.bg)
+                if (timeMs in 300L until 3_300L) holdAnchor = HoldAnchor(ApcTarget.Pad(0, 1), "HOLD S2")
+                primaryFinger = fingerOver(
+                    ApcTarget.Pad(0, 2),
+                    Triple(ApcTarget.Pad(0, 3), 1_300L, "COPY → S4"),
+                    Triple(ApcTarget.Pad(0, 3), 2_900L, "REPLACE"),
+                )
+                caption = when {
+                    done -> "Scene 2 copied over Scene 4"
+                    orange -> "S4 is filled: solid ORANGE — tap it again to replace it"
+                    else -> "Hold Scene 2, then tap where the copy goes (an empty slot takes it at once)"
+                }
+            }
+
             "sc_delete" -> {
                 fillTracksAnd2RowMeters(selectedTrackCol = 1)
                 softBg[0] = brightWhite; softFg[0] = palette.bg; softGlow[0] = brightWhite
-                val holding = timeMs in 700L until 3_700L
-                val armedRed = timeMs in 3_700L until 5_250L
-                val deleted = timeMs >= 5_250L
+                val holding = timeMs in 700L until 2_700L
+                val armedRed = timeMs in 2_700L until 4_250L
+                val deleted = timeMs >= 4_250L
                 fillScenes(
                     activeIdx = if (deleted) 1 else 6,
                     filled = if (deleted) setOf(1, 2, 3, 4) else setOf(1, 2, 3, 4, 6),
@@ -1899,15 +1990,15 @@ private fun buildFrame(
                                 x = p6.x,
                                 y = p6.y,
                                 phase = FingerPhase.HOLD_TIMER,
-                                holdTickIndex = (h / 1_000L).toInt().coerceIn(0, 2) + 1,
+                                holdTickIndex = (h / 1_000L).toInt().coerceIn(0, 1) + 1,
                                 holdTickFraction = ((h % 1_000L) / 1_000f).coerceIn(0f, 1f),
                                 holdTargetRect = r6,
                                 alpha = fingerAlpha,
                             )
                         }
-                        timeMs < 4_950L -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                        timeMs < 5_600L -> {
-                            val p = ((timeMs - 4_950L) / 650f).coerceIn(0f, 1f)
+                        timeMs < 3_950L -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 4_600L -> {
+                            val p = ((timeMs - 3_950L) / 650f).coerceIn(0f, 1f)
                             FingerPose(p6.x, p6.y, FingerPhase.PRESS, tapPulse = p, badge = "DELETE", alpha = fingerAlpha)
                         }
                         else -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
@@ -1916,8 +2007,8 @@ private fun buildFrame(
                 caption = when {
                     deleted -> "Scene 6 cleared back to empty"
                     armedRed -> "Solid RED armed — lift safely, then tap once to delete"
-                    holding -> "Holding Scene 6 for 3 seconds (1s · 2s · 3s)…"
-                    else -> "Hold any filled Scene pad for 3 seconds to arm delete"
+                    holding -> "Holding Scene 6 for 2 seconds…"
+                    else -> "Hold any filled Scene pad for 2 seconds to arm delete"
                 }
             }
 
@@ -2061,6 +2152,34 @@ private fun buildFrame(
                     }
                 }
 
+                "pat_track" -> {
+                    val onT4 = timeMs >= 1_300L
+                    val pasted = timeMs >= 3_300L
+                    fillTracksAnd2RowMeters(selectedTrackCol = if (onT4) 3 else 1, showMeters = false)
+                    softBg[4] = brightWhite; softFg[4] = palette.bg; softGlow[4] = brightWhite
+                    drawPatRow(
+                        trkCol = if (onT4) 3 else 1,
+                        activePat = if (pasted) 3 else 1,
+                        filledPats = if (!onT4) setOf(1, 2, 3) else if (pasted) setOf(1, 2, 3) else setOf(1, 2),
+                        cloneHighlightSrc = if (onT4) null else 2,
+                    )
+                    if (onT4 && !pasted) {
+                        for (c in 2 until 8) pads[3][c] = PadVisual(greenConfirm.copy(alpha = 0.35f), "P${c + 1}", null, palette.text)
+                    }
+                    if (timeMs in 300L until 2_000L) holdAnchor = HoldAnchor(ApcTarget.Pad(3, 1), "HOLD P2")
+                    primaryFinger = fingerOver(
+                        ApcTarget.Pad(3, 2),
+                        Triple(ApcTarget.Pad(4, 3), 1_300L, "TRACK 4"),
+                        Triple(ApcTarget.Pad(3, 2), 3_300L, "PASTE → P3"),
+                    )
+                    caption = when {
+                        pasted -> "T2 P2 pasted into T4 P3"
+                        timeMs >= 2_000L -> "Let go: the copy stays in hand · dim green slots take it"
+                        onT4 -> "Track 4's patterns — P2 of T2 is still in hand"
+                        else -> "Hold P2, then tap another track on Row 5"
+                    }
+                }
+
                 "pat_create" -> {
                     fillTracksAnd2RowMeters(selectedTrackCol = 1, showMeters = false)
                     softBg[4] = brightWhite; softFg[4] = palette.bg; softGlow[4] = brightWhite
@@ -2101,9 +2220,9 @@ private fun buildFrame(
                 else -> { // pat_delete
                     fillTracksAnd2RowMeters(selectedTrackCol = 1, showMeters = false)
                     softBg[4] = brightWhite; softFg[4] = palette.bg; softGlow[4] = brightWhite
-                    val holding = timeMs in 650L until 3_650L
-                    val armedRed = timeMs in 3_650L until 5_100L
-                    val deleted = timeMs >= 5_100L
+                    val holding = timeMs in 650L until 2_650L
+                    val armedRed = timeMs in 2_650L until 4_100L
+                    val deleted = timeMs >= 4_100L
                     drawPatRow(
                         activePat = if (deleted) 1 else 6,
                         filledPats = if (deleted) setOf(1, 2, 3) else setOf(1, 2, 3, 6),
@@ -2120,15 +2239,15 @@ private fun buildFrame(
                                     x = p6.x,
                                     y = p6.y,
                                     phase = FingerPhase.HOLD_TIMER,
-                                    holdTickIndex = (h / 1_000L).toInt().coerceIn(0, 2) + 1,
+                                    holdTickIndex = (h / 1_000L).toInt().coerceIn(0, 1) + 1,
                                     holdTickFraction = ((h % 1_000L) / 1_000f).coerceIn(0f, 1f),
                                     holdTargetRect = r6,
                                     alpha = fingerAlpha,
                                 )
                             }
-                            timeMs < 4_800L -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                            timeMs < 5_450L -> {
-                                val p = ((timeMs - 4_800L) / 650f).coerceIn(0f, 1f)
+                            timeMs < 3_800L -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                            timeMs < 4_450L -> {
+                                val p = ((timeMs - 3_800L) / 650f).coerceIn(0f, 1f)
                                 FingerPose(p6.x, p6.y, FingerPhase.PRESS, tapPulse = p, badge = "DELETE", alpha = fingerAlpha)
                             }
                             else -> FingerPose(p6.x, p6.y, FingerPhase.HOVER, alpha = fingerAlpha)
@@ -2137,16 +2256,20 @@ private fun buildFrame(
                     caption = when {
                         deleted -> "Pattern P6 cleared"
                         armedRed -> "Solid RED armed — lift safely, then tap once to delete"
-                        holding -> "Holding P6 for 3 seconds (1s · 2s · 3s)…"
-                        else -> "Hold filled pattern pad for 3 seconds to delete"
+                        holding -> "Holding P6 for 2 seconds…"
+                        else -> "Hold filled pattern pad for 2 seconds to delete"
                     }
                 }
             }
         }
 
         GuideTab.SEQUENCER -> {
-            fillScenes(activeIdx = 1, filled = setOf(1, 2, 3, 4))
-            softBg[0] = brightWhite; softFg[0] = palette.bg
+            if (actionId == "seq_open" && timeMs < 1_100L) {
+                fillScenes(activeIdx = 1, filled = setOf(1, 2, 3, 4))
+                softBg[0] = brightWhite; softFg[0] = palette.bg
+            } else {
+                drawBars(shown = 0, len = 2)
+            }
             val trkCol = 1
             val trkInk = inks[trkCol]
 
@@ -2202,7 +2325,7 @@ private fun buildFrame(
                     caption = when {
                         timeMs >= 3_950L -> "Tap a bright step again to delete it — just like FM-1's sequencer"
                         added -> "Step 5 placed with last-played keyboard notes (bright track color)"
-                        open -> "Rows 3–4 show 16 steps (dim white = empty) · play keys & tap a pad"
+                        open -> "Rows 3–4 show 16 steps, Row 1 the pattern's bars · play keys & tap a pad"
                         else -> "Tap Stop All Clips to enter FM-1 Sequencer mode on Rows 3–4"
                     }
                 }
@@ -2254,13 +2377,53 @@ private fun buildFrame(
                         val kLen = m.touchPointOf(ApcTarget.Knob(5))
                         FingerPose(kLen.x, kLen.y, FingerPhase.PRESS, badge = "LENGTH", alpha = fingerAlpha)
                     }
-                    caption = "Hold Step 1 → K5–K8 mirror VEL, LEN & CHANCE (tap Shift for NUDGE)"
+                    if (arrowBlinkOn) {
+                        for (b in 2..3) { bottomBg[b] = redBtnLit; bottomFg[b] = brightWhite; bottomGlow[b] = redBtnLit }
+                    }
+                    caption = "Hold Step 1 → K5–K8 mirror VEL, LEN & CHANCE · blinking ◀/▶ move the step"
+                }
+
+                "seq_bars" -> {
+                    fillTracksAnd2RowMeters(selectedTrackCol = trkCol, showMeters = false)
+                    stopAllBg = brightWhite; stopAllFg = palette.bg; stopAllGlow = brightWhite
+                    val on2 = timeMs >= 1_000L
+                    val green = timeMs in 2_600L until 4_000L
+                    val added = timeMs >= 4_000L
+                    drawBars(shown = if (added) 3 else if (on2) 1 else 0, len = if (added) 4 else 2, green = if (green) 2..3 else null)
+                    drawSeqGrid(
+                        onsets = if (added) emptySet() else if (on2) setOf(2, 6, 12) else setOf(0, 4, 8),
+                        pageOffset = if (added) 48 else if (on2) 16 else 0,
+                    )
+                    primaryFinger = fingerOver(
+                        ApcTarget.Pad(2, 3),
+                        Triple(ApcTarget.Pad(0, 1), 1_000L, "BAR 2"),
+                        Triple(ApcTarget.Pad(0, 3), 2_600L, "TAP 1"),
+                        Triple(ApcTarget.Pad(0, 3), 4_000L, "EXTEND!"),
+                    )
+                    caption = when {
+                        added -> "The pattern is 4 bars (64 steps) long now"
+                        green -> "Bars 3–4 would be added: solid GREEN — tap again to extend"
+                        on2 -> "Bar 2: steps 17–32 on the grid"
+                        else -> "Row 1: one white pad per bar, the bright one is on the grid"
+                    }
+                }
+
+                "seq_bar_copy" -> {
+                    fillTracksAnd2RowMeters(selectedTrackCol = trkCol, showMeters = false)
+                    stopAllBg = brightWhite; stopAllFg = palette.bg; stopAllGlow = brightWhite
+                    val done = timeMs >= 1_800L
+                    drawBars(shown = if (done) 2 else 0, len = if (done) 3 else 2, blinkBar = if (done) null else 0)
+                    drawSeqGrid(onsets = setOf(0, 4, 8), pageOffset = if (done) 32 else 0)
+                    if (timeMs in 300L until 2_600L) holdAnchor = HoldAnchor(ApcTarget.Pad(0, 0), "HOLD 1")
+                    primaryFinger = fingerOver(ApcTarget.Pad(0, 1), Triple(ApcTarget.Pad(0, 2), 1_800L, "COPY → 3"))
+                    caption = if (done) "Bar 1 copied to bar 3 — the pattern grew to fit it" else "Hold bar 1, then tap where the copy goes"
                 }
 
                 else -> { // seq_page
                     fillTracksAnd2RowMeters(selectedTrackCol = trkCol, showMeters = false)
                     stopAllBg = brightWhite; stopAllFg = palette.bg; stopAllGlow = brightWhite
                     val onPage2 = timeMs >= 1_450L
+                    drawBars(shown = if (onPage2) 1 else 0, len = 2)
                     drawSeqGrid(
                         onsets = if (onPage2) setOf(2, 6, 12) else setOf(0, 4, 8),
                         tails = if (onPage2) setOf(3) else setOf(1, 2),
@@ -2862,6 +3025,17 @@ private fun buildFrame(
                     }
                 }
                 caption = if (active) "Volume lit white → Fixed Velocity ON (matches FM-1's built-in keys)" else "Tap Volume (bottom row under T5, right of ▶) to fix key velocity"
+            }
+
+            "tr_undo" -> {
+                fillTracksAnd2RowMeters(selectedTrackCol = 1)
+                fillScenes(activeIdx = 1, filled = setOf(1, 2, 3, 4))
+                softBg[0] = brightWhite; softFg[0] = palette.bg
+                rightBg[5] = brightWhite; rightFg[5] = palette.bg; rightGlow[5] = brightWhite
+                holdAnchor = HoldAnchor(ApcTarget.RightCtrl(5), "HOLD SHIFT")
+                val undone = timeMs >= 1_300L
+                primaryFinger = fingerOver(ApcTarget.RightCtrl(2), Triple(ApcTarget.RightCtrl(4), 1_300L, "UNDO"))
+                caption = if (undone) "The last edit is taken back" else "Hold Shift, then tap Rec ● (or Rec Arm) to undo"
             }
 
             else -> { // tr_stop

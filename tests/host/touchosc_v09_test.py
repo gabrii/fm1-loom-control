@@ -526,25 +526,23 @@ def test_r13_r14_quantized_knobs_and_free_arrows(tosc: TouchOSCSandbox, sess: Li
     # Currently in Drums mode with level meters showing -> arrows Left (66) & Right (67) are FREE!
     assert tosc.apc_btns[66] == 0 and tosc.apc_btns[67] == 0
 
-    # R13: Quantized discrete knob sensitivity (Shift + K1 = LFO shape, small span ~4..6 options)
-    tosc.apc_note(98, 127)  # Hold Shift
-    tosc.tick(20)
+    # R13: Quantized discrete knob sensitivity (K5 on the FM-1's LFO page = LFO type, few options)
+    sess.sync(["tap LFO"], wait_ms=180)
+    assert tosc.text("p_name5") == "type", f"Expected LFO type on K5, got {tosc.text('p_name5')!r}"
     tosc.drain_loom_sysex()
-    # 1 tick on discrete LFO shape -> absorbed by accumulator (0 LCP frames sent!)
-    tosc.apc_cc(48, 1)
-    assert len(tosc.drain_loom_sysex()) == 0, "Single tick on discrete LFO shape must be quantized (not sent yet)"
+    # 1 tick on discrete LFO type -> absorbed by accumulator (0 LCP frames sent!)
+    tosc.apc_cc(52, 1)
+    assert len(tosc.drain_loom_sysex()) == 0, "Single tick on discrete LFO type must be quantized (not sent yet)"
     # 2 more ticks (total 3) -> still below threshold (4 or 5)
-    tosc.apc_cc(48, 2)
-    assert len(tosc.drain_loom_sysex()) == 0, "3 ticks on small discrete LFO shape should still accumulate"
+    tosc.apc_cc(52, 2)
+    assert len(tosc.drain_loom_sysex()) == 0, "3 ticks on small discrete LFO type should still accumulate"
     # 3 more ticks (total 6 >= threshold) -> emits exactly ONE +1 PARAM_DELTA step!
-    tosc.apc_cc(48, 3)
+    tosc.apc_cc(52, 3)
     sx = tosc.drain_loom_sysex()
     assert len(sx) == 1 and sx[0][5] == 0x07 and sx[0][9] == 1, f"Expected single +1 quantized step, got {sx}"
-    tosc.apc_note(98, 0)  # Release Shift
-    tosc.tick(20)
 
-    # Continuous numeric knob (K4 = level, 0..127) responds immediately on a single tick!
-    tosc.apc_cc(51, 1)
+    # Continuous numeric knob (K1 = the FM-1's master encoder) responds immediately on a single tick!
+    tosc.apc_cc(48, 1)
     sx = tosc.drain_loom_sysex()
     assert len(sx) == 1 and sx[0][5] == 0x07, "Continuous numeric knob must respond immediately 1:1"
 

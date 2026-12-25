@@ -35,6 +35,8 @@ enum class Fm1TransportPreference(val wireName: String, val label: String) {
     }
 }
 
+const val DEFAULT_DELETE_HOLD_MS = 2000L
+
 data class LoomConfig(
     val encoderFormat: EncoderFormat = EncoderFormat.SIGNED,
     val sensitivity: Int = 1,
@@ -42,7 +44,7 @@ data class LoomConfig(
     val showStoppedMeters: Boolean = true,
     val presetUpDir: Int = -1,
     val meterMs: Int = 67,
-    val deleteHoldMs: Long = 3000L,
+    val deleteHoldMs: Long = DEFAULT_DELETE_HOLD_MS,
     val keepScreenOn: Boolean = true,
     val autoReconnectBle: Boolean = true,
     val swapApcPorts: Boolean = false,
@@ -63,7 +65,7 @@ class LoomConfigStore(context: Context) {
         showStoppedMeters = prefs.getBoolean(KEY_SHOW_STOPPED_METERS, true),
         presetUpDir = if (prefs.getInt(KEY_PRESET_UP_DIR, -1) >= 0) 1 else -1,
         meterMs = prefs.getInt(KEY_METER_MS, 67).coerceIn(30, 127),
-        deleteHoldMs = prefs.getLong(KEY_DELETE_HOLD_MS, 3000L).coerceIn(500L, 10000L),
+        deleteHoldMs = prefs.getLong(KEY_DELETE_HOLD_MS, DEFAULT_DELETE_HOLD_MS).coerceIn(500L, 10000L),
         keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true),
         autoReconnectBle = prefs.getBoolean(KEY_AUTO_RECONNECT_BLE, true),
         swapApcPorts = prefs.getBoolean(KEY_SWAP_APC_PORTS, false),
@@ -102,7 +104,8 @@ class LoomConfigStore(context: Context) {
         private const val KEY_SHOW_STOPPED_METERS = "show_stopped_meters"
         private const val KEY_PRESET_UP_DIR = "preset_up_dir"
         private const val KEY_METER_MS = "meter_ms"
-        private const val KEY_DELETE_HOLD_MS = "delete_hold_ms"
+        // (a new key: every install had the old 3 s default stored under "delete_hold_ms")
+        private const val KEY_DELETE_HOLD_MS = "hold_to_delete_ms"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_AUTO_RECONNECT_BLE = "auto_reconnect_ble"
         private const val KEY_SWAP_APC_PORTS = "swap_apc_ports"

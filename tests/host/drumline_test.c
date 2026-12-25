@@ -1224,10 +1224,13 @@ int main(void)
             printf("  8 voices%s:  %5.0f mean, %5.0f worst block\n", k ? " + dynamic filter" : "",
                    (double)total / (55.0 * 256.0), (double)worst / 256.0);
             /* (the filter: ~100 on the pair, ~85 more on the two sends since 92c640e (their cuts, gain and drive as
-             * the pair's: 701 without them, 785 with), ~2 the mixer's kit-key mutes' check a chunk (0945ed3)) */
-            check(k ? "eight voices with the dynamic filter under 800 instructions a sample (the filter ~185, sends too)"
+             * the pair's: 701 without them, 785 with), ~2 the mixer's kit-key mutes' check a chunk (0945ed3).
+             * The count is the Mac's compiler's as much as the code's: the commit that measured 785 and set 800
+             * (920784d) comes to 843 with Apple clang 21, today's code to 839 (833 with LLVM 23): 860, the same 2 %
+             * above) */
+            check(k ? "eight voices with the dynamic filter under 860 instructions a sample (the filter ~185, sends too)"
                     : "eight voices under 660 instructions a sample (80 a voice, the key stages neutral)",
-                  total / (55 * 256) < (k ? 800u : 660u));
+                  total / (55 * 256) < (k ? 860u : 660u));
         }
         /* the key stages: every key through its filter (resonant, on the envelope), its drive, its decay; then
          * eight sample voices (the kick at its rate, and two octaves up) */
