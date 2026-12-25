@@ -294,6 +294,48 @@ class LoomClipboardEngineTest {
     }
 
     @Test
+    fun valuesAreAskedForAndPicked() {
+        boot()
+        menu(1, 5, 0, 2, "Steps")
+        row(5, 0, 4 or LcpConstants.MR_LIST, "CLOCK", "send"); row(5, 1, 4, "SWING", "12 %")
+        engine.menuAskOptions(1); engine.menuPick(1, 0); assertTrue("an amount has none", sent().isEmpty())
+        engine.menuAskOptions(0)
+        assertEquals(listOf(listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0, LcpConstants.MENU_OPTS_ASK)), sent())
+        fm1(LcpConstants.MSG_MENU_OPTS, 5, 0, 3, 2, 0, 2, *str("internal"), *str("receive"))
+        assertEquals(listOf("internal", "receive", null), engine.buildUiState().menu?.options?.names)
+        fm1(LcpConstants.MSG_MENU_OPTS, 5, 0, 3, 2, 2, 1, *str("send"))
+        val o = engine.buildUiState().menu?.options!!
+        assertEquals(listOf("internal", "receive", "send"), o.names); assertEquals(2, o.current)
+        engine.menuPick(0, 1)
+        assertEquals(listOf(listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0, 1)), sent())
+        menu(1, 6, 1, 1, "Other"); assertNull(engine.buildUiState().menu?.options)
+    }
+
+    @Test
+    fun pathNamesTheListsAbove() {
+        boot()
+        menu(1, 5, 0, 1, "Mix"); menu(1, 6, 1, 1, "Settings"); menu(1, 7, 2, 1, "MIDI")
+        assertEquals(listOf("Mix", "Settings"), engine.buildUiState().menu?.path)
+        menu(3, 7, 2, 1, "Really?"); menu(1, 7, 2, 1, "MIDI")
+        assertEquals(listOf("Mix", "Settings"), engine.buildUiState().menu?.path)
+        menu(1, 8, 1, 1, "Settings"); assertEquals(listOf("Mix"), engine.buildUiState().menu?.path)
+        menu(0, 9, 0, 0, ""); menu(1, 10, 0, 1, "Notes")
+        assertEquals(emptyList<String>(), engine.buildUiState().menu?.path)
+    }
+
+    @Test
+    fun keepaliveDoesNotBlankTheListOfOlderFirmware() {
+        boot()
+        menu(1, 5, 0, 1, "Mix"); row(5, 0, 2, "COPY")
+        now += 7000; engine.tick(now) // (silence: a HELLO goes out)
+        assertTrue(sent().any { it.first() == LcpConstants.CMD_HELLO })
+        menu(1, 6, 0, 1, "Mix")
+        assertEquals("COPY", engine.buildUiState().menu?.rows?.get(0)?.name)
+        now += 2000; menu(1, 7, 0, 1, "Mix")
+        assertNull("not after a HELLO: another list", engine.buildUiState().menu?.rows?.get(0))
+    }
+
+    @Test
     fun fileWindowScrolls() {
         boot()
         menu(5, 5, 1, 2, "Samples", first = 3, total = 200)

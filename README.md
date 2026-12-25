@@ -22,8 +22,8 @@ Personal tweaks added directly to the base LOOM-8 firmware on this fork (not spe
 
 - **Switch-style list-knob indicators (`app/pages.c`, mirrored in Android `KnobValueBar`)**: Discrete choice/list knobs render as a pill sliding inside a same-sized `6 px` rounded track with a `1.5 px` sub-pixel feathered outline (`K_LINE` border, `col_mix(K_LINE, K_PANEL, 8u)` inset, transparent `K_PANEL` interior) — proportional with shared end-circle overlap for `<= 5` options (so 2-option toggles look like hardware switches) and a minimum `2:1` pill (`12 × 6 px`) for `> 5` options.
 - **LOOM-8 Control boot splash (`app/app.c`)**: Two-strip boot splash displaying `CONTROL <version>` beneath the woven tracks so fork builds and versions are visually distinct at power-on.
-- **Playing notes on the keys (`app/ui.c`)**: The keys light the notes the selected track plays on EDIT, ENV, FX and LFO as on Players, hands off them too; not on Throws, Mix, the steps or Arrange, whose keys show something else. *(Also proposed upstream.)*
-- **Conductor-snap key LEDs (`app/ui.c`)**: Lights sounding/Conductor-snapped pitches full and pressed keys dim via `play_m` across all melodic pages (not just Players), including Steps while freeplay or external keys are held.
+- **Playing notes on the keys (`app/ui.c`)**: Upstream LOOM-8 lights the notes the selected track plays only on Players; here the keys light them on EDIT, ENV, FX and LFO too, with no key held. Not for kits, nor on Throws, Weave, Mix, the steps or Arrange. *(Proposed upstream and declined: stays a difference of this fork.)*
+- **Conductor-snap key LEDs (`app/ui.c`)**: Lights sounding/Conductor-snapped pitches full and pressed keys dim via `play_m` across all melodic pages (not just Players), including Steps while freeplay or external keys are held. *(Proposed upstream and closed, as the lights stay with Players there: stays a difference of this fork.)*
 
 ---
 
@@ -85,7 +85,7 @@ Wire protocol implemented by the LOOM-8 Control firmware (`app/controller.h`, `a
 | `0x1C` | `BRAIN_KEY` | `req, note, on` | Native Conductor (`AUX_BRAIN`) keyboard press (`on=1`) / release (`on=0`) for MIDI `note` (`1..127`): sets live chord/degree, auditions through Conductor's `hear` (`brain_link`) track, records into `COND` (live or step-record), stores `ui.rem` for step writing, auto-scrolls FM-1 octave, and lights held keys on FM-1's keyboard LEDs. Released cleanly on panic or disconnect. |
 | `0x1D` | `CLIP_PASTE` | `req, kind, src_trk, src_pat, src_idx, dst_trk, dst_pat, dst_idx, flags` | Undoable copy of a pattern (`kind=0`), a 16-step bar (`1`) or a scene (`2`) through the FM-1's own clipboard code, across tracks and patterns. A bar put past the end makes the pattern longer. `flags`: bit 0 = go to the target, bit 1 = replace a filled target (else `ERR_STATE`). `ERR_EMPTY` = nothing in the source, `ERR_KIND` = this doesn't fit there (e.g. kit to synth), `ERR_PART` = pasted, but some locks were left out (no lane free). |
 | `0x1E` | `PATTERN_LEN` | `req, trk, len_lo, len_hi` | Undoable length in steps (up to 256, `WEAVE` 64) of `trk`'s current pattern. |
-| `0x1F` | `MENU_ROW` | `req, gen, row, delta` | Act on `row` of the open `SEL` list `gen` (`ERR_STATE` when another list is open by now): `delta` `0` = `SEL` on it, else turn its value by the signed 7-bit `delta`. |
+| `0x1F` | `MENU_ROW` | `req, gen, row, delta[, opt]` | Act on `row` of the open `SEL` list `gen` (`ERR_STATE` when another list is open by now): `delta` `0` = `SEL` on it, else turn its value by the signed 7-bit `delta`. With `delta` `0`, `opt` `0x7F` asks for the names its value can have (`MENU_OPTS`) and any other `opt` turns it to that one of them, for rows with type bit 5 (`ERR_RANGE` otherwise). |
 
 ### Firmware → Controller Replies & Notifications (`0x40..0x7F`)
 
@@ -110,7 +110,8 @@ Wire protocol implemented by the LOOM-8 Control firmware (`app/controller.h`, `a
 | `0x52` | `TRACK_STEPS` | `rev, trk, page(0..15), len_lo, len_hi, step_m[0..2], tail_m[0..2], held_m[0..2]` (16-bit active onset mask, sustained-length tail mask, and held-step mask, each packed as 3 × 7-bit bytes) |
 | `0x53` | `AUX_PATTERN_STATE` | `rev, pat[0..3], cued[0..3], used[0..4]` (active pattern `0..7` or `0x7F`, cued pattern, and 32-bit pattern-used mask packed 7 bits/byte for `[COND, THROW, WEAVE, MOD]`) |
 | `0x54` | `MENU` | `flags, gen, depth, n, sel, first_lo, first_hi, total_lo, total_hi, title_str` (`flags`: bit0 open, bit1 a yes/no question, bit2 a window of `n` of `total` files; `gen` changes with every list) |
-| `0x55` | `MENU_ROW` | `gen, row, type, name_str, value_str` (`type`: bits 0–2 = `0` note, `1` heading, `2` action, `3` submenu, `4` value, `5` value confirmed with `SEL`; bit 3 = not usable now, bit 4 = a value `SEL` opens a list for), sent for every row on opening, then only for those that change |
+| `0x55` | `MENU_ROW` | `gen, row, type, name_str, value_str` (`type`: bits 0–2 = `0` note, `1` heading, `2` action, `3` submenu, `4` value, `5` value confirmed with `SEL`; bit 3 = not usable now, bit 4 = a value `SEL` opens a list for, bit 5 = a value that is one of a few names), sent for every row on opening and after a `HELLO` (the list keeps its `gen`), then only for those that change |
+| `0x56` | `MENU_OPTS` | `gen, row, n, cur, from, count, name_str...` (the `n` names the value of `row` can have, `cur` the one it has; `count` of them from number `from` in each message) |
 
 ### Logical Parameter IDs (`pid`, `0..7`, Aligned 1:1 with FM-1 Top Encoders & Screen Knobs)
 
@@ -136,7 +137,7 @@ Row 1 (`0..3`) always maps to the FM-1's top 4 rotary encoders (`master`, `selec
 - **Bars (Row 1, over the steps):** in the Sequencer the top row shows the pattern's bars (rows 1–2 for patterns longer than 8), the bright one being on the grid. Tap one to go there; tap an empty place and it turns green, tap again and the pattern is that long. While playing, the row pulses on the bar you hear and the grid follows it, until you look at another one.
 - **Copying patterns, bars & scenes (one mechanic):** hold one and tap where it goes. Empty places take it at once, a filled one turns orange first and is replaced on the second tap. Hold it, change track, page or view and let go, and the copy stays in hand (`COPY` in the app, dim green = takes it) until it is pasted, 30 s pass or `Shift` is tapped. A bar in hand + `Select` + a pattern opens that pattern's bars. Kits only go to kits, synths to synths.
 - **Undo:** `Shift + Rec` (or `Shift + Rec Arm`) takes back the last edit, copies, new bars and deletes included. One step, like the FM-1's own.
-- **`SEL` lists on the app's screen:** while a `SEL` list is open on the FM-1 the app shows it full screen: tap actions and submenus, `−`/`+` on values, `Back`/`Close`.
+- **`SEL` lists on the app's screen:** while a `SEL` list is open on the FM-1 the app shows it full screen: tap actions and submenus, pick a value from its names, `−`/`+` on amounts. A choice that does something has its own button (`Save`, `Clear`, `Load`); everything else is set as you change it. `Back` goes up one list, `Close` leaves them all.
 - **Presets, Engines, Pagination & Hold Record Settings:** `▲`/`▼` step presets or kits (`Hold Drum + ▲/▼` swaps one kit drum sound across kits; `Shift + ▲/▼` steps engine); quick-tap `SHIFT` cycles FM-1 sub-pages; `◀`/`▶` slide a held Sequencer step or paginate multi-page Scenes and Track/Drum Sequencers; hold `REC` or `REC ARM` to mirror FM-1's Record Settings (`CLICK`, `COUNT`, `QUANT`, `MODE`) onto `K5–K8` without recording (quick-tap fires on release).
 
 ---

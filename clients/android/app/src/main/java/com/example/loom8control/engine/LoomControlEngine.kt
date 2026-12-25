@@ -180,6 +180,7 @@ class LoomControlEngine(
     // --- The SEL list the FM-1 has open, mirrored ---
     private var menu: MenuUi? = null
     private var menuClosing: Int = 0
+    private val menuTitles = java.util.TreeMap<Int, String>() // by depth, down to the open one
 
     // --- Hold-SOLO / Hold-MUTE / Hold-REC modifiers & Shift tap-to-cycle ---
     private var soloHeld: Boolean = false
@@ -350,6 +351,22 @@ class LoomControlEngine(
         sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, s7(delta.coerceIn(-63, 63)))
     }
 
+    /** Ask for the values a row can have; they arrive in [MenuUi.options]. */
+    fun menuAskOptions(row: Int) {
+        val m = menu ?: return
+        if (m.rows.getOrNull(row)?.hasOptions != true) return
+        menu = m.copy(options = null)
+        sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0, LcpConstants.MENU_OPTS_ASK)
+    }
+
+    /** Turn a row to the [option]-th of its values. */
+    fun menuPick(row: Int, option: Int) {
+        val m = menu ?: return
+        if (m.rows.getOrNull(row)?.hasOptions == true && option in 0 until LcpConstants.MENU_OPTS_ASK) {
+            sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0, option)
+        }
+    }
+
     /** One level up; at the top, or on a question ("no"), out of it. */
     fun menuBack() {
         if (menu != null) sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_HOME)
@@ -366,7 +383,7 @@ class LoomControlEngine(
         if (menu?.isQuestion == true) sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_SEL)
     }
 
-    private fun onMenu(msg: ByteArray) {
+    private fun onMenu(msg: ByteArray, nowMs: Long) {
         if (msg.size < 17) return
         val flags = b(msg, 6)
         val gen = b(msg, 7)
@@ -375,20 +392,38 @@ class LoomControlEngine(
         if (!flagHas(flags, LcpConstants.MF_OPEN) && !flagHas(flags, LcpConstants.MF_ASK)) {
             menu = null
             menuClosing = 0
+            menuTitles.clear()
             return
         }
         val prev = menu
         val depth = b(msg, 8)
+        val title = readStr(msg, 15).first
+        val isQuestion = flagHas(flags, LcpConstants.MF_ASK)
+        val first = u14(b(msg, 11), b(msg, 12))
+        if (!isQuestion) {
+            menuTitles.tailMap(depth, true).clear()
+            menuTitles[depth] = title
+        }
+        // Firmware before MENU_OPTS answers each keepalive with the same list under a new number: its rows stay on the
+        // screen until they are sent again, instead of blinking
+        val sameList = prev != null && (
+            prev.gen == gen || (
+                nowMs - lastHelloMs < 1500L && prev.title == title && prev.depth == depth && prev.rows.size == n &&
+                    prev.first == first
+                )
+            )
         menu = MenuUi(
             gen = gen,
-            title = readStr(msg, 15).first,
+            title = title,
             depth = depth,
             selected = b(msg, 10),
-            rows = List(n) { i -> if (prev?.gen == gen) prev.rows.getOrNull(i) else null },
-            isQuestion = flagHas(flags, LcpConstants.MF_ASK),
+            rows = List(n) { i -> if (sameList) prev?.rows?.getOrNull(i) else null },
+            isQuestion = isQuestion,
             isFiles = flagHas(flags, LcpConstants.MF_FILES),
-            first = u14(b(msg, 11), b(msg, 12)),
+            first = first,
             total = u14(b(msg, 13), b(msg, 14)),
+            path = menuTitles.headMap(depth).values.toList(),
+            options = prev?.options?.takeIf { prev.gen == gen },
         )
         if (menuClosing > 0 && prev != null && depth < prev.depth) {
             menuClosing--
@@ -409,8 +444,26 @@ class LoomControlEngine(
             value = readStr(msg, next).first.trim(),
             isOff = flagHas(type, LcpConstants.MR_OFF),
             opens = flagHas(type, LcpConstants.MR_OPENS),
+            hasOptions = flagHas(type, LcpConstants.MR_LIST),
         )
         menu = m.copy(rows = m.rows.toMutableList().also { it[row] = item })
+        uiDirty = true
+    }
+
+    private fun onMenuOptions(msg: ByteArray) {
+        val m = menu ?: return
+        if (msg.size < 13 || b(msg, 6) != m.gen) return
+        val row = b(msg, 7)
+        val n = b(msg, 8)
+        val names = (m.options?.takeIf { it.row == row && it.names.size == n }?.names ?: List(n) { null }).toMutableList()
+        var pos = 12
+        for (i in b(msg, 10) until b(msg, 10) + b(msg, 11)) {
+            if (i !in names.indices || pos >= msg.size - 1) break
+            val (name, next) = readStr(msg, pos)
+            names[i] = name.trim()
+            pos = next
+        }
+        menu = m.copy(options = MenuOptionsUi(row, b(msg, 9), names))
         uiDirty = true
     }
 
@@ -1417,9 +1470,13 @@ class LoomControlEngine(
         }
 
         // The mirrored list's messages carry no `rev`; the remaining notifications have it at msg[6]
-        if (mtype == LcpConstants.MSG_MENU || mtype == LcpConstants.MSG_MENU_ROW) {
+        if (mtype in LcpConstants.MSG_MENU..LcpConstants.MSG_MENU_OPTS) {
             lastSyncRxMs = nowMs
-            if (mtype == LcpConstants.MSG_MENU) onMenu(msg) else onMenuRow(msg)
+            when (mtype) {
+                LcpConstants.MSG_MENU -> onMenu(msg, nowMs)
+                LcpConstants.MSG_MENU_ROW -> onMenuRow(msg)
+                else -> onMenuOptions(msg)
+            }
             return
         }
         rev = b(msg, 6)
@@ -2789,6 +2846,7 @@ class LoomControlEngine(
         undoReqId = 0
         menu = null
         menuClosing = 0
+        menuTitles.clear()
         for (t in 0 until 8) {
             meters[t] = 0.0
         }

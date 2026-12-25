@@ -89,7 +89,12 @@ data class MenuRowUi(
     val isOff: Boolean = false,
     /** A value whose name opens a list of its own. */
     val opens: Boolean = false,
+    /** Its value is one of a few names, which can be asked for ([MenuOptionsUi]). */
+    val hasOptions: Boolean = false,
 )
+
+/** The values of the row they were asked for; null for names still on their way. */
+data class MenuOptionsUi(val row: Int, val current: Int, val names: List<String?>)
 
 /** The list, question or file window the FM-1 has open; [rows] holds null for rows still on their way. */
 data class MenuUi(
@@ -102,6 +107,9 @@ data class MenuUi(
     val isFiles: Boolean = false,
     val first: Int = 0,
     val total: Int = 0,
+    /** The lists it was opened from, outermost first. */
+    val path: List<String> = emptyList(),
+    val options: MenuOptionsUi? = null,
 )
 
 data class LoomDashboardState(
