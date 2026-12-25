@@ -11,13 +11,17 @@ description: >-
 
 This skill defines the end-to-end loop for shrinking Flash/SRAM or improving CPU headroom on LOOM-8 while guaranteeing bit-exact audio/DSP output, pixel-exact UI parity (or reviewed visual waivers), and zero hardware regressions.
 
-> **Delegation & Zero-`SEL` Policy:** The main agent only plans, diagnoses, reviews, and coordinates. Always delegate builds, `verify_opt.py`, `verify_hw.py`, `release-qa`, and unattended backup/restore to **fresh single-use `flash` subagents** (`Model="flash"`). **Never ask the user to press physical `SEL` on the FM-1** — always use `verify_hw.py`'s cached `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Never pass `--no-auto-restorer` unless explicitly requested.
+> **Delegation & Zero-`SEL` Policy:**
+> - **Main / stronger model** *(Antigravity main model; Claude Code **Opus**)* plans, diagnoses, authors complex C/IR optimizations, reviews & signs off on all diffs/waivers/metrics, and owns all PR authoring/opening.
+> - **Cheaper subagents** *(Antigravity: `flash`; Claude Code: **Haiku** for builds, `verify_opt.py`, `verify_hw.py`, `release-qa`, and unattended backup/restore; **Sonnet** for routine code edits)* execute mechanical verification and build runs in fresh single-use workers.
+> - **Never ask the user to press physical `SEL` on the FM-1** — always use `verify_hw.py`'s cached `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Never pass `--no-auto-restorer` unless explicitly requested.
 
 ## Environment Defaults
 
 Set these when running builds or verification tools on macOS:
 
 ```sh
+export PATH="/Users/gab/.pyenv/versions/3.11.5/bin:$PATH"
 export PYTHON=/Users/gab/.pyenv/versions/3.11.5/bin/python
 export AC79_SDK=/Users/gab/side/fm1-loom-controller/base/.toolchain/ac79-sdk
 export UPKR="$HOME/.cargo/bin/upkr"
@@ -73,7 +77,7 @@ If an FM-1 is attached over USB and you plan to validate on real silicon, also c
   --no-flash --resume --packs /tmp/hw_packs --tier deep --no-backup
 ```
 
-*(Unattended zero-`SEL` session backup/restore: run `backup-user` **once** at campaign start and `restore-user` **once** at campaign end, passing `--no-backup` on all intermediate runs. `verify_hw.py` automatically builds and caches `build/hw_qa/loom-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Pass `--no-restore` on follow-up runs when slots already hold the needed pack, `--no-auto-restorer` only if explicitly asked for manual `SEL` confirmation, or `--clear-crashes` to clear a stale crash record before starting. Never ping-pong `stock quick -> cand quick -> stock deep -> cand deep`.)*
+*(Unattended zero-`SEL` session backup/restore: run `backup-user` **once** at campaign start and `restore-user` **once** at campaign end, passing `--no-backup` on all intermediate runs. `verify_hw.py` automatically builds and caches `build/hw_qa/loom-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Never ping-pong `stock quick -> cand quick -> stock deep -> cand deep`.)*
 
 ### 3. Implement Optimizations (1 Commit per Optimization)
 
@@ -130,8 +134,8 @@ Reject or refine any commit that increases real-silicon CPU load or drops stack 
 ### 6. Prepare & Open Upstream PR
 
 - Rebase onto latest `upstream/main` if it moved, and re-run `verify_opt.py compare` against a fresh baseline.
-- Summarize Flash and SRAM savings by **percentage** (alongside bytes) for both Standard and SD Card builds.
-- **GitHub formatting gotcha:** Never label commits `#1`, `#2`, etc. in PR titles/bodies — GitHub auto-links `#N` to unrelated upstream issues.
+- Generate the exact Standard & SD Card Flash/SRAM/`.cache_ram` savings table (bytes and `%` — plus `%` of remaining free memory when discussing gains with the user) using `tools/pr_size_delta.py`.
+- Open as Draft via the `contribute-upstream` skill (authored personally by the main/stronger model; zero bare `#N` commit references).
 
 ## Known Dead Ends & Compiler Pitfalls (Do Not Re-Try)
 
@@ -154,20 +158,20 @@ Every item below was empirically tested on LOOM-8 / `pi32v2-llvm` and either reg
   - LTO without `-funified-lto` fails `ld.lld`'s bitcode compatibility check; non-`volatile` XIP→RAM function pointers (`c2_run` / `c2_wait`) under LTO devirtualize into out-of-range `R_PI32V2_LONG_JUMP_23M2` relocations.
 - **`tools/size_fns.py` `COLD` propagation:** Never add a wrapper that exclusively calls a hot DSP loop to `COLD` (`cold_helpers()` propagates `COLD` downward).
 
-## Swarm Coordination (`/swarm`)
+## Swarm / Multi-Agent Coordination
 
-For multi-issue optimization campaigns, split work cleanly into **3 sequential roles** sharing the clean worktree (`workspace: "inherit"` — do not let two workers edit files concurrently):
+For multi-issue optimization campaigns, split work cleanly into **3 sequential roles** sharing the clean worktree (never let two workers edit files concurrently):
 
 | Role | Model | Owns | Does NOT Do |
 | --- | --- | --- | --- |
-| **Coordinator** (you) | `inherit` | Campaign plan, batching, reviewing diffs & visual waivers, git rebases/PRs, go/no-go gates | Heavy C implementation or running long test batteries directly |
-| **Optimizer** (`optimizer`) | `inherit` (strong reasoning model) | Profiling `.elf`/IR, implementing 1 optimization per commit in the worktree, quick targeted compile checks | Full `verify_opt.py` / `verify_hw.py` test sweeps |
-| **QA Engineer** (`qa-engineer`) | `flash` (fresh single-use subagent) | Running `verify_opt.py save/compare`, `verify_hw.py`, `tests/run_tests.sh`, inspecting diff PNGs, reporting compact pass/fail & byte/CPU delta tables | Editing firmware source code |
+| **Coordinator** (you) | Stronger / main model *(Antigravity `inherit`; Claude Code **Opus**)* | Campaign plan, batching, reviewing diffs & visual waivers, git rebases/PRs, go/no-go gates | Running long mechanical test batteries directly |
+| **Optimizer** (`optimizer`) | Stronger model for complex DSP/IR *(or **Sonnet** in Claude Code for routine C edits)* | Profiling `.elf`/IR, implementing 1 optimization per commit in the worktree, quick targeted compile checks | Full `verify_opt.py` / `verify_hw.py` test sweeps |
+| **QA Engineer** (`qa-engineer`) | Cheaper QA model *(Antigravity `flash`; Claude Code **Haiku** — fresh single-use worker)* | Running `verify_opt.py save/compare`, `verify_hw.py`, `tests/run_tests.sh`, inspecting diff PNGs, reporting compact pass/fail & byte/CPU delta tables | Editing firmware source code or authoring PRs |
 
-Prefer **fresh single-use `flash` subagents** over reusing stale long-lived workers for each QA/build batch so context stays clean and deterministic.
+Prefer **fresh single-use cheaper subagents** over reusing stale long-lived workers for each QA/build batch so context stays clean and deterministic.
 
 **Cadence per batch:**
 1. **QA Engineer** captures stock baseline (Step 2).
-2. **Optimizer** implements the batch (1 commit per optimization) and posts commit hashes + summary on the board.
+2. **Optimizer** implements the batch (1 commit per optimization) and reports commit hashes + summary.
 3. **QA Engineer** runs `verify_opt.py compare` (and `verify_hw.py` once virtual checks are green) and reports exact metrics.
 4. **Coordinator** reviews results, approves or requests a fix/revert from **Optimizer**, then advances to the next batch.

@@ -3,46 +3,44 @@ name: contribute-upstream
 description: >-
   Prepare and open clean, idiomatic upstream Pull Requests to charlesvestal/fm1-loom
   or its base/ submodule (charlesvestal/fm1-base via gabrii/fm1-base) from a clean
-  worktree off upstream/main. Use when the user asks to contribute a feature, bug
-  fix, or improvement upstream.
+  worktree off upstream/main, with paired single-image before/after screenshots and
+  exact Standard/SD Card memory deltas. Use when the user asks to contribute a
+  feature, UX suggestion, bug fix, or optimization upstream.
 ---
 
-# Contribute Upstream to `charlesvestal/fm1-loom`
+# Contribute Upstream to `charlesvestal/fm1-loom` (and `fm1-base`)
 
-Use this skill whenever opening a feature, UX tweak, bug fix, or optimization PR against `charlesvestal/fm1-loom:main`.
+Use this skill whenever opening a feature, UX suggestion, bug fix, or optimization PR against `charlesvestal/fm1-loom:main` or `charlesvestal/fm1-base:main`.
 
 > **Execution, Review & PR Ownership:**
-> - **Subagents (`Model="flash"`):** Execute implementation, builds, test sweeps, screenshot/size generation, APK compiles, flashing, and local git commits using fresh single-use workers.
-> - **Mandatory Main-Agent Review & Sign-Off:** The main/stronger agent MUST personally inspect and sign off on every subagent's exact `git diff`, verification outputs, memory deltas, and screenshots before anything is pushed or published.
-> - **Main-Agent PR Ownership:** All PR authoring and opening (writing PR titles/bodies, deciding framing/claims, and opening/editing PRs — especially upstream PRs) MUST be performed by the main/stronger agent itself, never delegated to a cheaper `flash` subagent.
+> - **Cheaper subagents** *(Antigravity: `flash`; Claude Code: **Haiku** for builds, test sweeps, screenshot/size collection, and flashing; **Sonnet** for routine code edits)* execute mechanical implementation, verification, and asset generation in fresh single-use workers.
+> - **Mandatory Main-Agent Review & Sign-Off:** The main/stronger model *(Antigravity main model; Claude Code **Opus**)* MUST personally inspect and sign off on every subagent's exact `git diff`, test outputs, memory deltas, and before/after screenshots before anything is pushed or published.
+> - **Main-Agent PR Ownership:** All PR authoring, framing, opening, and editing MUST be performed by the main/stronger model itself — never delegated to a cheaper subagent.
 >
-> Whenever restoring FM-1 backups or project packs over USB, use `build/hw_qa/loom-restorer.fwsc` (`FM1B_AUTO_RESTORE=1`) via `tools/perf/verify_hw.py` so restores run unattended with zero physical `SEL` presses (never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs). For real-FM-1 verification, run `verify_hw.py backup-user` once at campaign start and `restore-user` once at campaign end, and use `--tier deep` (or same-flash `--tier quick` -> `--no-flash --resume --tier deep`).
+> For real-FM-1 QA, use `tools/perf/verify_hw.py` (`backup-user` once at start, `restore-user` once at end via zero-`SEL` `build/hw_qa/loom-restorer.fwsc`, `--tier deep` or same-flash `quick -> deep`). Never enable `FM1B_AUTO_RESTORE` in release builds or upstream PRs.
 
 ## Core Principles
 
-1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `clients/`, `.agents/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).
+1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `tools/make_before_after.py`, `tools/pr_size_delta.py`, `clients/`, `.agents/`, `.claude/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).
 2. **Keep code simple, small, and idiomatic — never overengineer:**
-   - Read surrounding code in `app/pages.c`, `app/ui.c`, `app/seq/seq.c`, and `app/project.c` first and mirror Charles Vestal's exact style (compact static tables, e.g. `CLOCK_POS`/`CLOCK_AT`, minimal helper layers, concise inline comments, no unnecessary abstractions).
+   - Read surrounding code in `app/pages.c`, `app/ui.c`, `app/seq/seq.c`, and `app/project.c` first and mirror Charles Vestal's exact style (compact static tables, minimal helper layers, concise inline comments, no unnecessary abstractions).
    - Avoid project format bumps (`PROJ_FORMAT`) whenever existing reserved bytes or backward-compatible enum values work cleanly.
    - Check memory impact carefully (`.text`, `.bss`, `.spare`, `.cache_ram`, stack depth).
-3. **Frame PRs humbly as suggestions & keep the PR body effortless to process:**
-   - Present the PR as a concrete **suggestion / possible implementation**, not a demand to merge as-is.
-   - Explicitly note that you're happy for the maintainer to adjust the UX, wording, knob order, or re-implement it another way (or defer/close it if it doesn't fit their vision).
-   - Keep the PR body **short, scannable, and easy to decide on** at a glance:
-     1. One-sentence preface (for Draft PRs, see below).
-     2. **What / Why** (2–3 crisp sentences).
-     3. **Changes** (3–5 short bullets referencing only key functions/files).
-     4. **Before / After screenshots** (placeholder section when awaiting manual upload, or embedded images).
-     5. **Memory impact** (exact Flash & SRAM delta vs `upstream/main` on Standard and SD Card release builds).
-     6. **Verification** (compact bullet list of tests run).
-   - **Open as Draft when human review / screenshot upload is pending:**
-     - Always pass `--draft` to `gh pr create` for visual/UX/feature suggestion PRs that haven't been reviewed by the user yet.
-     - Preface the PR body (first line) with:
-       `> **[not checked by human yet, pending uploading before/after images]**`
-     - And include a clear `[Before / After screenshots pending upload]` placeholder section in the body so the user can drag-and-drop the generated PNGs and mark the PR ready for review.
-   - Title format example: `Suggestion: add "count only" mode to REC > CLICK` (or crisp descriptive title for bug fixes / optimizations).
+3. **Title, tone & PR body structure:**
+   - **Suggestions (`Suggestion: <concise summary>`):** Frame humbly as a concrete suggestion / possible implementation. Explicitly note that maintainers are welcome to adjust the UX, wording, layout, or reimplement another way (or close/defer if it doesn't fit their vision).
+   - **Bug fixes (`Bugfix: <concise summary>`):** State the root cause, reproduction steps, and how it was discovered (e.g. if a visible LED or test exposed it).
+   - **Always open as Draft (`--draft`)** until the user reviews the diff and uploads screenshots:
+     - First line of body for visual PRs: `> **[not checked by human yet, pending uploading before/after images]**`
+     - First line of body for non-visual PRs: `> **[not checked by human yet, pending human review]**`
+   - **Keep the PR body crisp and scannable** (easy to decide on at a glance):
+     1. Draft disclaimer preface.
+     2. **What / Why** (2–3 concise sentences).
+     3. **Changes** (3–5 short bullets referencing only key files/functions).
+     4. **Before / After** (placeholder for manual upload of the single-image paired collages).
+     5. **Memory impact** (exact table from `tools/pr_size_delta.py` — Standard & SD Card Flash bytes + `%`, Free SRAM, `.cache_ram` app free).
+     6. **Verification** (compact list of tests/builds run).
    - **GitHub formatting gotcha:** Never write bare `#1`, `#2`, etc. to refer to commits in PR titles or descriptions — GitHub auto-links `#N` to unrelated upstream issues.
-   - **Rebasing existing upstream PRs:** When updating/simplifying an already-open upstream PR, force-push (`--force-with-lease`) and update the PR description via `gh pr edit --body` if needed — do **not** spam status comments unless the user asks to reply to a reviewer.
+   - **Updating an existing upstream PR:** Force-push (`--force-with-lease`) and edit the PR description via `gh pr edit --body` if needed — do **not** post status comments unless the user asks to reply to a reviewer.
 
 ## Step-by-Step Workflow
 
@@ -56,52 +54,91 @@ cd /Users/gab/side/fm1-<topic>
 git submodule update --init --recursive --reference /Users/gab/side/fm1-loom-controller/base
 ```
 
+*(If you also need a baseline worktree for before/after screenshots and size deltas, create a clean detached worktree at `upstream/main`, e.g. `git worktree add --detach /tmp/fm1-main upstream/main && (cd /tmp/fm1-main && git submodule update --init --recursive --reference /Users/gab/side/fm1-loom-controller/base)`.)*
+
 ### 2. Implement Minimal Changes + Docs + Tests
 
 - Keep the diff tightly focused on the single feature or fix.
 - Update `docs/MANUAL.md` (matching its crisp, direct prose style) if user-facing behavior changed.
 - Add targeted unit tests (`tests/host/*_test.c`) and/or a host scenario (`tests/scenarios/<name>.xy`) exercising the feature, edge cases, and project save/reboot persistence.
-- Do **not** commit unintended changes to `firmware.json` after running `./build.sh --release`.
+- Never commit unintended edits to `app/web/install/firmware.json` or `app/web/install/card/firmware.json` after `--release` builds.
 
-### 3. Capture Before/After Screenshots & Measure Exact Memory Impact
+### 3. Capture Single-Image Paired Before/After Collages (`tools/make_before_after.py`)
 
-For any visual or UI/UX PR:
-1. Build `loom_host` on `upstream/main` (baseline) and on `<topic-branch>` (after), and run a focused `.xy` scenario using `shot <name>` on 2–3 screens where the change is immediately obvious (include both Normal and Large Type if relevant).
-2. Save the **before** and **after** PNGs to the conversation artifact directory (or a clear folder), **visually inspect every PNG** to confirm crisp rendering with zero clipping/overlap, and share clickable `file://` paths with the user so they can upload them to the Draft PR.
-3. Build Standard and SD Card release images on both `upstream/main` and `<topic-branch>` and record the exact **Flash (`image` bytes & %)** and **SRAM (`free` / `.bss` bytes)** delta in the PR body.
-
-### 4. Verify Thoroughly Before Opening the PR
+For every visual or UI/UX PR, produce **one paired Before/After PNG per scenario** (left: `BEFORE (main)`, right: `AFTER (<short label>)`, dark `#121216` canvas, Barlow Semi Condensed headers, optional subtitle):
 
 ```sh
-export PYTHON=/Users/gab/.pyenv/versions/3.11.5/bin/python
+export PATH="/Users/gab/.pyenv/versions/3.11.5/bin:$PATH"
+COLLAGE=/Users/gab/side/fm1-loom-controller/tools/make_before_after.py
+
+# 1. Build loom_host on BOTH upstream/main (/tmp/fm1-main) and <topic-branch> (/Users/gab/side/fm1-<topic>)
+(cd /tmp/fm1-main && sh build.sh --host)
+(cd /Users/gab/side/fm1-<topic> && sh build.sh --host)
+
+# 2. Run the same shot-emitting .xy scenario on both builds
+mkdir -p /tmp/shots_before /tmp/shots_after /tmp/shots_pr
+/tmp/fm1-main/app/build/host/loom_host /tmp/pr_shots.xy /tmp/shots_before
+/Users/gab/side/fm1-<topic>/app/build/host/loom_host /tmp/pr_shots.xy /tmp/shots_after
+
+# 3. Combine each matching pair into ONE crisp side-by-side PNG:
+python3 "$COLLAGE" \
+  /tmp/shots_before/01_screen.png /tmp/shots_after/01_screen.png /tmp/shots_pr/01_screen.png \
+  --after-label "<short description>" \
+  --subtitle "<scenario context shown under headers>"
+
+# Or multi-row vertical progression (e.g. showing every option state N=2 / N=4):
+python3 "$COLLAGE" --rows \
+  /tmp/shots_before/r1.png:/tmp/shots_after/r1.png \
+  /tmp/shots_before/r2.png:/tmp/shots_after/r2.png \
+  --out /tmp/shots_pr/progression.png \
+  --after-label "<short description>" \
+  --subtitle "<progression context>"
+
+# Or batch-pair every matching *.png across two directories:
+python3 "$COLLAGE" --before-dir /tmp/shots_before --after-dir /tmp/shots_after --out-dir /tmp/shots_pr \
+  --after-label "<short description>"
+```
+
+- **Visually inspect every generated PNG** (Normal & Large Type) to verify crisp rendering, legible headers, and zero text clipping/overlap before sharing clickable `file://` paths with the user for upload.
+
+### 4. Measure Exact Standard & SD Card Memory Impact (`tools/pr_size_delta.py`)
+
+Use `tools/pr_size_delta.py` to build both Standard and SD Card release images + run UPKR `boot_pack_test.sh` on `upstream/main` vs `<topic-branch>` (automatically restoring `firmware.json`) and emit the ready-to-paste Markdown table:
+
+```sh
+export PATH="/Users/gab/.pyenv/versions/3.11.5/bin:$PATH"
 export AC79_SDK=/Users/gab/side/fm1-loom-controller/base/.toolchain/ac79-sdk
 export UPKR="$HOME/.cargo/bin/upkr"
 
-# 1. Relevant unit tests (e.g. seq_test.sh, synth_test.sh, fx_test.sh)
-sh tests/host/seq_test.sh
-
-# 2. Build host binary & run new + related scenarios (check GFX_AUDIT + screenshots!)
-./build.sh --host
-mkdir -p app/build/scenarios/<name>
-./app/build/host/loom_host tests/scenarios/<name>.xy app/build/scenarios/<name>
-
-# 3. Visually inspect any generated Normal & Large Type PNGs for text clipping or overlap!
-
-# 4. Run full upstream test suite (note: drumline_test.sh's macOS instruction threshold is
-#    known to vary on Apple Silicon; all audio/scenario/layout_sweep checks should pass)
-sh tests/run_tests.sh
-
-# 5. Build BOTH Standard and SD Card release images to verify linking & measure Flash/SRAM delta
-cp firmware.json /tmp/fw_up.json.bak
-./build.sh --card --release <ver> && UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
-./build.sh --release <ver>        && UPKR="$UPKR" sh base/tests/boot_pack_test.sh "$PWD/app/build"
-mv /tmp/fw_up.json.bak firmware.json
+python3 /Users/gab/side/fm1-loom-controller/tools/pr_size_delta.py \
+  --base /tmp/fm1-main \
+  --cand /Users/gab/side/fm1-<topic> \
+  --ver 0.43 \
+  --base-label "main ($(git -C /tmp/fm1-main rev-parse --short HEAD))"
 ```
 
-### 5. Push to Fork & Open Upstream Draft PR
+*(If you already captured the 4 release build logs, pass `--parse --base-std ... --base-card ... --cand-std ... --cand-card ...` to format the exact same table without rebuilding.)*
+
+### 5. Run Full Upstream Verification Suite
 
 ```sh
-git status --short        # ensure only intended files are staged
+cd /Users/gab/side/fm1-<topic>
+sh tests/host/seq_test.sh
+sh tests/host/chords_test.sh
+sh tests/host/chordline.sh
+./build.sh --host
+mkdir -p /tmp/scen_check
+./app/build/host/loom_host tests/scenarios/<name>.xy /tmp/scen_check
+sh tests/run_tests.sh
+# (Note: drumline_test.sh's macOS instruction threshold can vary on Apple Silicon;
+#  all audio, scenario, and layout_sweep checks must pass.)
+```
+
+### 6. Push to Fork & Open Upstream Draft PR
+
+```sh
+cd /Users/gab/side/fm1-<topic>
+git status --short        # ensure only intended files are staged (no firmware.json!)
 git push -u origin <topic-branch>
 
 gh pr create \
@@ -113,18 +150,16 @@ gh pr create \
   --body "$(cat <<'EOF'
 > **[not checked by human yet, pending uploading before/after images]**
 
-<2-3 sentence motivation framed humbly as a suggestion — happy to rework UX/implementation or drop if it doesn't fit>
+<2-3 sentence motivation framed humbly as a suggestion — happy for you to adjust the UX, reimplement another way, or defer/close if it doesn't fit>
 
 ## Changes
 - <concise bullet 1>
 - <concise bullet 2>
 
 ## Before / After
-*(Before/after screenshots generated locally — pending manual upload before marking Ready for Review.)*
+*(Paired before/after screenshots generated locally — pending manual upload before marking Ready for Review.)*
 
-## Memory impact (vs `main` `<sha>`)
-- **Standard (`loom.bin`):** `<±N B>` flash (`<±X.XX%>`), `<±N B>` SRAM
-- **SD Card (`loom-card.bin`):** `<±N B>` flash (`<±X.XX%>`), `<±N B>` SRAM
+<paste exact Markdown table from tools/pr_size_delta.py>
 
 ## Verification
 - <unit tests / scenarios / layout_sweep / Standard & SD Card release builds + UPKR>
@@ -132,13 +167,20 @@ EOF
 )"
 ```
 
-*(Clean up the temporary worktree later with `git worktree remove /Users/gab/side/fm1-<topic>` once merged or closed.)*
+*(Once the PR is merged or closed, remove temporary worktrees with `git worktree remove /Users/gab/side/fm1-<topic>` and `git worktree remove /tmp/fm1-main`.)*
+
+### 7. Optional: Dogfooding an Open Upstream PR on Our Fork (`loom-control`)
+
+When the user wants to test an open upstream PR on real hardware alongside LOOM-8 Control:
+1. Branch off `origin/loom-control` in `/Users/gab/side/fm1-loom-controller` (`feat/merge-upstream-pr<N>`).
+2. Merge the upstream PR branch cleanly and remove any overlapping fork-only implementation of the same feature so our fork tracks the exact upstream proposal.
+3. Run fork host + LCP + Android + Standard/SD release checks, open & merge the fork PR targeting `loom-control`, and flash the FM-1.
 
 ## Contributing to `charlesvestal/fm1-base` (Submodule PRs)
 
-When a change lives inside `base/` (for example build-pipeline changes in `base/tools/build.py` such as cross-unit `-flto`, compiler flags, or platform/BLE drivers):
+When a change lives inside `base/` (e.g. `base/tools/build.py`, compiler flags, platform/BLE drivers):
 
-1. **Sync `gabrii/fm1-base:main` and branch from `upstream/main`** inside a clean `fm1-loom` worktree so you can validate both `fm1-base` unit tests and full `LOOM-8` Standard/SD Card builds together:
+1. Sync `gabrii/fm1-base:main` and branch from `upstream/main` inside a clean `fm1-loom` worktree so you can validate both `fm1-base` unit tests and full LOOM-8 Standard/SD Card builds together:
    ```sh
    gh repo sync gabrii/fm1-base -b main
    git fetch upstream --tags
@@ -149,14 +191,12 @@ When a change lives inside `base/` (for example build-pipeline changes in `base/
    git -C base fetch origin
    git -C base checkout -b <topic-branch> origin/main
    ```
-2. **Verify at both layers:**
-   - Run `fm1-base`'s own suite: `sh base/tests/run_tests.sh`.
-   - Run LOOM-8's full build & test suite (`sh tests/run_tests.sh`, Standard & SD Card `--release`, UPKR `boot_pack_test.sh`, and `verify_opt.py` / `verify_hw.py` for optimization PRs) with `base/` checked out at `<topic-branch>`.
-3. **Push to `gabrii/fm1-base` and open a Draft PR against `charlesvestal/fm1-base:main`:**
+2. Verify at both layers: `sh base/tests/run_tests.sh`, LOOM-8 `sh tests/run_tests.sh`, `tools/pr_size_delta.py` (Standard & SD Card + UPKR), and `verify_opt.py` / `verify_hw.py` for optimization PRs.
+3. Push to `gabrii/fm1-base` and open a Draft PR against `charlesvestal/fm1-base:main`:
    ```sh
    git -C base push -u fork <topic-branch>
    gh pr create --draft -R charlesvestal/fm1-base --head gabrii:<topic-branch> --base main \
      --title "Suggestion: <concise summary>" --body "<short summary + memory impact + verification>"
    ```
-4. **Never bump `base` to a fork commit in an upstream `charlesvestal/fm1-loom` PR** — wait for the `fm1-base` PR to merge upstream first (or, if carrying it temporarily on our own fork, merge it into `gabrii/fm1-base:loom-control` via a fork PR and point `gabrii/fm1-loom-control:loom-control`'s `base` gitlink there).
-5. *(Note: `base/bsp/` is a second-level submodule pointing to `hugelton/felucca-bsp`; changes under `base/bsp/` belong to `felucca-bsp` rather than `fm1-base`.)*
+4. **Never bump `base` to a fork commit in an upstream `charlesvestal/fm1-loom` PR** — wait for the `fm1-base` PR to merge upstream first (or carry it temporarily on `gabrii/fm1-base:loom-control` via a fork PR).
+5. *(Note: `base/bsp/` is a second-level submodule pointing to `hugelton/felucca-bsp`; changes under `base/bsp/` belong to `felucca-bsp`.)*
