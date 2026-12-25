@@ -1948,9 +1948,16 @@ static const char *pump_by_text(int v, char *t)
     num_i(v - PB_T1 + 1, s_cat(t, "T"));
     return t;
 }
+static const knob_t *kn_of;                      /* the knob whose names controller.c asks for (none: 0), and they */
+static const char *const *kn_names;
+static uint8_t kn_n;
 static __attribute__((noinline)) void kname_raw(knob_t *k, const char *name, const char *const *names, uint32_t vn)
 {
     const int v = (int16_t)(vn & 0xFFFFu), n = (int)(vn >> 16), c = clampi(v, 0, n - 1);
+    if (k == kn_of) {
+        kn_names = names;
+        kn_n = (uint8_t)n;
+    }
     kv_bar(k, name, names[c], (uint32_t)(uint16_t)c | ((uint32_t)(uint16_t)(n > 1 ? n - 1 : 0) << 16));
     k->lst = 1;
 }
