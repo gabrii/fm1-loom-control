@@ -168,9 +168,11 @@ class MainActivity : ComponentActivity() {
                         BackHandler(enabled = !showGuide && activeOverlayTab == null) { svc?.withEngine { menuBack() } }
                         MenuScreen(
                             menu = menu,
-                            themeIx = dashboard.themeIx,
+                            state = dashboard,
                             onTap = { row -> svc?.withEngine { menuTap(row) } },
                             onTurn = { row, delta -> svc?.withEngine { menuTurn(row, delta) } },
+                            onAskOptions = { row -> svc?.withEngine { menuAskOptions(row) } },
+                            onPick = { row, option -> svc?.withEngine { menuPick(row, option) } },
                             onBack = { svc?.withEngine { menuBack() } },
                             onClose = { svc?.withEngine { menuClose() } },
                             onConfirm = { svc?.withEngine { menuConfirm() } },

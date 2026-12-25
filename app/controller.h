@@ -64,7 +64,8 @@ enum {
                                        * dst_idx[, flags] — idx: the bar (0..15) or scene (0..31); flags bit0=go to dst,
                                        * bit1=write over a pattern or scene in use */
     LCP_CMD_PATTERN_LEN      = 0x1E,  /* req, trk (0..9,12,13 or 0x7F), len_lo, len_hi (1..256; WEAVE 64) */
-    LCP_CMD_MENU_ROW         = 0x1F   /* req, gen, row, delta (0=SEL on it, else signed 7-bit: its value turned) */
+    LCP_CMD_MENU_ROW         = 0x1F   /* req, gen, row, delta (0=SEL on it, else signed 7-bit: its value turned)[, opt]
+                                       * — with delta 0, opt 0x7F: send its values' names; else: turn it to that one */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -91,7 +92,8 @@ enum {
     LCP_MSG_AUX_PATTERN_STATE = 0x53, /* rev, p0..p3, c0..c3, u0..u4 (32-bit used mask for COND, THROW, WEAVE, MOD) */
     LCP_MSG_MENU             = 0x54,  /* flags (LCP_MF_*), gen, depth, n, sel, first_lo, first_hi, total_lo, total_hi,
                                        * nlen, title... */
-    LCP_MSG_MENU_ROW         = 0x55   /* gen, row, type (LCP_MR_*), nlen, name..., vlen, val... */
+    LCP_MSG_MENU_ROW         = 0x55,  /* gen, row, type (LCP_MR_*), nlen, name..., vlen, val... */
+    LCP_MSG_MENU_OPTS        = 0x56   /* gen, row, n, cur, from, count, count x (len, name...) */
 };
 
 /* ACK / ERROR status codes */
@@ -123,6 +125,7 @@ enum {
 };
 #define LCP_MR_OFF    (1u << 3)  /* there, not usable now */
 #define LCP_MR_OPENS  (1u << 4)  /* a value SEL opens a list for */
+#define LCP_MR_LIST   (1u << 5)  /* a value out of a few names: MENU_ROW opt 0x7F sends them */
 
 /* Logical parameter IDs: Row 1 = FM-1 Top 4 Encoders, Row 2 = Screen-mirrored K1..K4 */
 enum {

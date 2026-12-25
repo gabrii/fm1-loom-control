@@ -60,7 +60,8 @@ object LcpConstants {
     const val CMD_BRAIN_KEY = 0x1C
     const val CMD_CLIP_PASTE = 0x1D // kind, src trk, pat, idx, dst trk, pat, idx, flags
     const val CMD_PATTERN_LEN = 0x1E // trk, len lo, len hi
-    const val CMD_MENU_ROW = 0x1F // gen, row, delta (0 = SEL on it)
+    const val CMD_MENU_ROW = 0x1F // gen, row, delta (0 = SEL on it)[, opt: MENU_OPTS_ASK, or the value to turn it to]
+    const val MENU_OPTS_ASK = 0x7F
 
     // CLIP_PASTE kinds & flags
     const val CLIP_PATTERN = 0
@@ -134,6 +135,7 @@ object LcpConstants {
     const val MSG_AUX_PATTERN_STATE = 0x53
     const val MSG_MENU = 0x54
     const val MSG_MENU_ROW = 0x55
+    const val MSG_MENU_OPTS = 0x56 // gen, row, n, cur, from, count, names
 
     // MENU flags; MENU_ROW type (low 3 bits) & flags
     const val MF_OPEN = 1 shl 0
@@ -141,6 +143,7 @@ object LcpConstants {
     const val MF_FILES = 1 shl 2
     const val MR_OFF = 1 shl 3
     const val MR_OPENS = 1 shl 4
+    const val MR_LIST = 1 shl 5
 
     // Longest pattern in 16-step bars (WEAVE holds 64 steps)
     const val MAX_BARS = 16

@@ -78,7 +78,7 @@ static struct {
     uint8_t c_pdesc[LCP_NPARAM], c_pval[LCP_NPARAM], c_plive[LCP_NPARAM], c_pflags[LCP_NPARAM];
     uint8_t mpeak[NTRK], msent[NTRK];
     uint8_t ext_trk, dw_trk, dw_pg, tw_trk, tw_pg, flags;
-    uint8_t menu_gen;
+    uint8_t menu_gen, opt_row, opt_i;            /* (opt_row: 1 + the menu row whose values' names go out, from opt_i) */
     uint16_t menu_id, menu_h, menu_row_h[LIST_ROWS];
 } ctl;
 #define CTL_F_REC_HOLD 1u
@@ -208,7 +208,7 @@ static int ctl_tx_room(uint32_t to, uint32_t bytes)
 {
     if ((to & TO_USB) && plat_sysex_room() < bytes)
         return 0;
-    if ((to & TO_BLE_HOST) && ctl_ble_ok && CTL_BQ - (ctl_ble_w - ctl_ble_r) < (bytes + 2u) / 3u)
+    if ((to & TO_BLE_HOST) && CTL_BQ - (ctl_ble_w - ctl_ble_r) < (bytes + 2u) / 3u)
         return 0;
     return 1;
 }
@@ -1011,6 +1011,102 @@ static uint16_t ctl_h16(const uint8_t *b, uint32_t n)
     h ^= h >> 16;
     return (uint16_t)(h ? h : 1u);
 }
+/* The names a row's value is one of (none: an amount, or too many): from the tables its own text comes from */
+#define CTL_MAX_OPTS 40
+#define CTL_MULTI_AT 11                          /* EG_MULTI's place in EG_ORDER */
+typedef struct { const char *const *nm; uint8_t n, id; } ctl_opts_t;   /* (nm 0: ctl_opt_name writes them by id) */
+static void ctl_opt_name(const ctl_opts_t *o, int i, char *t)
+{
+    t[0] = 0;
+    if (o->nm) {
+        for (int j = 0; j < 23 && o->nm[i][j]; j++)
+            t[j] = o->nm[i][j], t[j + 1] = 0;
+        return;
+    }
+    for (uint32_t j = 0; j < sizeof BIT_SET / sizeof BIT_SET[0]; j++)
+        if (BIT_SET[j].id == o->id) {
+            bpe_cat(t, i ? BIT_SET[j].on_s : BIT_SET[j].off_s);
+            return;
+        }
+    switch (o->id) {
+    case A_THEME:    s_cat(t, THEMES[i].name); break;
+    case A_ENGINE:   s_cat(t, EG_NAME[EG_ORDER[i + (!LOOM_CARD && i >= CTL_MULTI_AT)]]); break;   /* (multi: the card's) */
+    case A_METER:    s_cat(t, METER_NAME[i]); break;
+    case A_SCENE_AT: bpe_cat(t, i == 3 ? S_T1_END : scene_at_name(SCENE_AT[i])); break;
+    case A_PUMP_BY:  { char by[8]; s_cat(t, pump_by_text(i, by)); break; }
+    case A_KSWTO:    bpe_cat(t, i ? S_OSC_1_WIDTH : S_OSC_2_PITCH); break;
+    case A_USB_HOST: bpe_cat(t, i ? S_HOST : S_STANDARD); break;
+    case A_SAVE_TO:  proj_slot_text(i, t); break;
+    case A_KIT:      kit_label(i, t); break;
+    case A_SAVE_KIT: kit_label(NFKITS + i, t); break;
+    default: break;
+    }
+}
+static int ctl_opts(int r, ctl_opts_t *o)        /* row r's: the one it has now, -1 none to pick from */
+{
+    static const char *const OFF_ON[2] = {"off", "on"};
+    static const char *const LEAD[3] = {"2 bars", "4 bars", "8 bars"};
+    static const struct { uint8_t id, n; const char *const *nm; } TAB[] = {
+        {A_FOLLOW, NBM, FOLLOW_NAME}, {A_MOD_KIND, NLS, LANE_SHAPE_NAME}, {A_USB_AUDIO, 3, USBA_NAME},
+        {A_AUDITION, 3, AUDITION_TEXT}, {A_RISE, NRISE, RISE_NAME}, {A_TAIL, NTAIL, TAIL_NAME},
+        {A_CLEAR, 3, CLEAR_WHAT}, {A_LOOP_LEAD, 3, LEAD}, {A_MIDI_OUT, 2, OFF_ON}, {A_PUMP_ACC, 2, OFF_ON},
+        {A_BT_MIDI, 2, OFF_ON}, {A_BT_AUDIO, 2, OFF_ON}, {A_KIT_FILTER, 2, OFF_ON}, {A_LARGE_TYPE, 2, OFF_ON},
+        {A_ME_LOOP1, 2, OFF_ON}, {A_ME_LOOP2, 2, OFF_ON},
+        {A_THEME, NTHEMES, 0}, {A_ENGINE, NENGINE - !LOOM_CARD, 0}, {A_METER, NMETER, 0}, {A_SCENE_AT, 4, 0}, {A_PUMP_BY, NPB, 0},
+        {A_KSWTO, 2, 0}, {A_USB_HOST, 2, 0}, {A_SAVE_TO, NPROJ, 0}, {A_KIT, NKITS, 0}, {A_SAVE_KIT, NUSER_KITS, 0},
+    };
+    const int k = lst.row[r].kind, id = lst.row[r].id, trk = sel_trk();
+    const char *v = lst.row[r].val;
+    char t[24];
+    o->nm = 0; o->n = 0; o->id = (uint8_t)id;
+    if (lst.row[r].off || (k != LK_KNOB && k != LK_PICK))
+        return -1;
+    if (k == LK_KNOB) {                          /* a page's knob: the names it is drawn from */
+        const int pg = id >> 2, j = id & 3;
+        const uint8_t keep = ui.page;
+        knob_t kb[4];
+        ui.page = (uint8_t)pg;
+        kn_of = &kb[j];
+        kn_names = 0;
+        page_knobs(kb);
+        kn_of = 0;
+        const int p = kn_names || is_aux(trk) ? -1 : tp_page_param(pg, j, trk);
+        ui.page = keep;
+        o->nm = kn_names;
+        o->n = kn_names ? kn_n : 0;
+        if (pg == P_SETUP && j == 3)
+            o->id = A_THEME, o->n = NTHEMES;
+        else if (p >= 0) {
+            const tp_info_t *in = tp_info_par(p, proj.trk[trk].par);
+            if (in->kind == PK_NAMES && !in->lo)
+                o->nm = in->names, o->n = (uint8_t)(in->hi + 1u);
+        }
+        if (!o->n && kb[j].lst && kb[j].max == 1)    /* (one of two: off and on, if its text says so) */
+            o->nm = OFF_ON, o->n = 2;
+    } else {
+        for (uint32_t i = 0; i < sizeof TAB / sizeof TAB[0]; i++)
+            if (TAB[i].id == id)
+                o->nm = TAB[i].nm, o->n = TAB[i].n;
+        for (uint32_t i = 0; i < sizeof BIT_SET / sizeof BIT_SET[0]; i++)
+            if (BIT_SET[i].id == id)
+                o->n = 2;
+        if (id == A_PLAYMODE && is_drum(trk))
+            o->nm = PM_NAME, o->n = NPM;
+        else if (id == A_FTYPE) {
+            const int q = is_drum(trk) ? TP_DRUM(ui.dsound % DL_NSOUND, DP_FTYPE) : ftype_param(trk, ui.page);
+            const tp_info_t *in = tp_info_par(q, proj.trk[trk].par);
+            o->nm = in->names; o->n = (uint8_t)(in->hi + 1u);
+        }
+    }
+    if (o->n < 2 || o->n > CTL_MAX_OPTS)
+        return -1;
+    for (int i = 0; i < o->n; i++) {             /* (its text is none of them: turned by steps, as before) */
+        ctl_opt_name(o, i, t);
+        if (s_eq(t, v))
+            return i;
+    }
+    return -1;
+}
 static void ctl_sync_menu(uint32_t to)
 {
     uint8_t b[80], *p;
@@ -1034,6 +1130,7 @@ static void ctl_sync_menu(uint32_t to)
         ctl.menu_id = id;
         ctl.menu_gen = (uint8_t)((ctl.menu_gen + 1u) & 0x7Fu);
         ctl.menu_h = 0;
+        ctl.opt_row = 0;
         memset(ctl.menu_row_h, 0, sizeof ctl.menu_row_h);
     }
     if (ui.ask) { fl |= LCP_MF_ASK; title = ui.ask_q; }
@@ -1066,11 +1163,54 @@ static void ctl_sync_menu(uint32_t to)
         if (h == ctl.menu_row_h[i]) continue;
         if (!ctl_tx_room(to, 80u)) return;
         ctl.menu_row_h[i] = h;
+        if (!(fl & LCP_MF_FILES)) {
+            ctl_opts_t o;
+            if (ctl_opts(i, &o) >= 0)
+                b[2] |= LCP_MR_LIST;
+        }
         ctl_emit(to, LCP_MSG_MENU_ROW, b, (uint32_t)(p - b), 0);
         sent++;
     }
+    if (ctl.opt_row && !sent && ctl_tx_room(to, 64u)) {   /* a row's values, as many names as fit at a time (BLE's queue: 96 B) */
+        ctl_opts_t o;
+        char t[24];
+        const int r = ctl.opt_row - 1, cur = r < n && !(fl & LCP_MF_FILES) ? ctl_opts(r, &o) : -1;
+        if (cur < 0) {
+            ctl.opt_row = 0;
+            return;
+        }
+        b[0] = ctl.menu_gen; b[1] = (uint8_t)r; b[2] = o.n; b[3] = (uint8_t)cur; b[4] = ctl.opt_i; b[5] = 0;
+        p = b + 6;
+        while (ctl.opt_i < o.n && p + sizeof t <= b + 56) {
+            ctl_opt_name(&o, ctl.opt_i++, t);
+            p += ctl_put_str(p, t, sizeof t - 1u);
+            b[5]++;
+        }
+        ctl_emit(to, LCP_MSG_MENU_OPTS, b, (uint32_t)(p - b), 0);
+        if (ctl.opt_i >= o.n)
+            ctl.opt_row = 0;
+    }
 }
-static int ctl_menu_do(uint8_t gen, int r, int d)
+/* the value turned to its i-th: as by hand, a step at a time (some skip a value, some take two clicks for one) */
+static int ctl_menu_pick(int r, int i)
+{
+    ctl_opts_t o;
+    int cur = ctl_opts(r, &o);
+    const uint8_t id = lst.row[r].id;
+    if (cur < 0 || i >= o.n)
+        return LCP_ERR_RANGE;
+    for (int left = 4 * o.n; cur >= 0 && cur != i && left; left--) {
+        for (int k = 0; k < 4; k++)
+            ui.enc_t[EN_K1 + k] = plat_ms() - 1000u;
+        list_change(i > cur ? 1 : -1);
+        list_build();
+        if (r >= lst.n || lst.row[r].id != id)
+            break;
+        cur = ctl_opts(r, &o);
+    }
+    return cur == i ? LCP_ERR_OK : LCP_ERR_RANGE;
+}
+static int ctl_menu_do(uint8_t gen, int r, int d, int opt)
 {
     if (gen != ctl.menu_gen || ui.ask) return LCP_ERR_STATE;
 #if LOOM_CARD
@@ -1083,9 +1223,18 @@ static int ctl_menu_do(uint8_t gen, int r, int d)
 #endif
     if (!lst.open) return LCP_ERR_STATE;
     if (r >= lst.n || !list_pickable(r)) return LCP_ERR_RANGE;
+    if (!d && opt == 0x7F) {
+        ctl_opts_t o;
+        if (ctl_opts(r, &o) < 0) return LCP_ERR_RANGE;
+        ctl.opt_row = (uint8_t)(r + 1);
+        ctl.opt_i = 0;
+        return LCP_ERR_OK;
+    }
     lst.sel = (uint8_t)r;
     list_scroll(0);
     list_mark();
+    if (!d && opt >= 0)
+        return ctl_menu_pick(r, opt);
     if (!d)
         list_sel();
     else {
@@ -1131,7 +1280,8 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         }
         ctl.ports |= (uint8_t)src;
         ctl.caps = (uint8_t)(caps & CTL_CAPS_SUP);
-        ctl.menu_id = ctl.menu_h = 0;
+        ctl.menu_h = 0;                          /* (the list open sent again, under its number: a keepalive's too) */
+        memset(ctl.menu_row_h, 0, sizeof ctl.menu_row_h);
         ctl.meter_ms = (na >= 3u && a[2] >= 30u) ? a[2] : 67u;
         memset(ctl.mpeak, 0, sizeof ctl.mpeak);
         memset(ctl.msent, 0, sizeof ctl.msent);
@@ -1604,7 +1754,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         break;
     }
     case LCP_CMD_MENU_ROW:
-        rc = (uint8_t)ctl_menu_do(a[0], a[1], (int)(int8_t)(a[2] << 1) >> 1);
+        rc = (uint8_t)ctl_menu_do(a[0], a[1], (int)(int8_t)(a[2] << 1) >> 1, na >= 4u ? a[3] : -1);
         break;
     case LCP_CMD_BRAIN_KEY: {
         int note = a[0], on = a[1];

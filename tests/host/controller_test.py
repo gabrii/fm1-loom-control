@@ -65,6 +65,7 @@ MSG_TRACK_STEPS = 0x52
 MSG_AUX_PATTERNS = 0x53
 MSG_MENU = 0x54
 MSG_MENU_ROW = 0x55
+MSG_MENU_OPTS = 0x56
 
 
 def s7(v: int) -> int:
@@ -177,8 +178,14 @@ def decode_lcp(frame: bytes) -> dict | None:
                    total=d[7] | (d[8] << 7), title=d[10 : 10 + d[9]].decode("ascii"))
     elif msg == MSG_MENU_ROW:
         nlen = d[3]
-        out.update(gen=d[0], row=d[1], type=d[2] & 7, off=bool(d[2] & 8), opens=bool(d[2] & 16),
+        out.update(gen=d[0], row=d[1], type=d[2] & 7, off=bool(d[2] & 8), opens=bool(d[2] & 16), lst=bool(d[2] & 32),
                    name=d[4 : 4 + nlen].decode("ascii"), val=d[5 + nlen : 5 + nlen + d[4 + nlen]].decode("ascii"))
+    elif msg == MSG_MENU_OPTS:
+        names, o = [], 6
+        for _ in range(d[5]):
+            names.append(d[o + 1 : o + 1 + d[o]].decode("ascii"))
+            o += 1 + d[o]
+        out.update(gen=d[0], row=d[1], n=d[2], cur=d[3], start=d[4], names=names)
     return out
 
 
@@ -1437,6 +1444,85 @@ def test_menu_mirror():
     print("  ok   SEL menus (0x54/0x55/0x1F): rows, submenus, values, back, stale taps, silent without the cap")
 
 
+def options_of(msgs, row):
+    """A row's values as an app gathers them: the last list sent, whole."""
+    names = []
+    for m in msgs:
+        if m.get("msg") == MSG_MENU_OPTS and m["row"] == row:
+            names = names[: m["start"]] + m["names"]
+            n, cur = m["n"], m["cur"]
+    assert names and len(names) == n, (row, names)
+    return names, cur
+
+
+def test_menu_values():
+    hello = sx(CMD_HELLO, 1, 0x7F, 1, 50)
+    glo = ["wait 100", hello, "wait 300", sx(CMD_UI_NAV, 2, 4), "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 400"]
+    # a keepalive's HELLO: the same list, under the same number, whole again
+    _, msgs = run_scenario([*glo, sx(CMD_HELLO, 4, 0x5F, 1, 50), "wait 400"])
+    assert len({m["gen"] for m in msgs if m.get("msg") == MSG_MENU and m["flags"] == 1}) == 1
+    assert all(menu_state(msgs)[1])
+
+    # over BLE, whose queue is small: every row's names arrive whole
+    over_ble = ["wait 1100", "ble connect", "wait 100"] + [
+        "blesx " + x.split(" ", 1)[1].replace(" ", "") if x.split(" ", 1)[0] in ("sysex", "sx") else x
+        for x in [hello, "wait 500", sx(CMD_SELECT_TRACK, 9, 0), "wait 300", sx(CMD_UI_NAV, 2, 6), "wait 300",
+                  sx(CMD_UI_NAV, 3, 0), "wait 900"]]
+    assert sum(x.startswith("blesx") for x in over_ble) == 4, over_ble
+    h, rows = menu_state(run_scenario(over_ble)[1])
+    listed = [i for i, r in enumerate(rows) if r["lst"]]
+    assert listed, rows
+    for i in listed:
+        ask = "blesx " + lcp_hex(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F).replace(" ", "")
+        names, cur = options_of(run_scenario([*over_ble, ask, "wait 600"])[1], i)
+        assert names[cur] == rows[i]["val"], (rows[i], names)
+
+    def lists():
+        """Edit's, Steps', GLO's and Settings' lists, each with the way there."""
+        for trk in (0, 1):                                              # a kit, a synth
+            for op in range(4, 19):
+                if op in (8, 9, 10, 11, 12, 13, 18):                    # (holds, step moves, the engine, undo)
+                    continue
+                way = ["wait 100", hello, "wait 300", sx(CMD_SELECT_TRACK, 9, trk), "wait 60", sx(CMD_UI_NAV, 2, op),
+                       "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 500"]
+                yield f"T{trk + 1} {menu_state(run_scenario(way)[1])[0]['title']}", way
+        h, rows = menu_state(run_scenario(glo)[1])
+        for i, r in enumerate(rows):
+            if r["type"] != 3:
+                continue
+            sub = [*glo, sx(CMD_MENU_ROW, 4, h["gen"], i, 0), "wait 400"]
+            yield r["name"], sub
+            h2, rows2 = menu_state(run_scenario(sub)[1])
+            for j, q in enumerate(rows2):
+                if q["type"] == 3 and q["name"] != "Bluetooth":
+                    yield q["name"], [*sub, sx(CMD_MENU_ROW, 5, h2["gen"], j, 0), "wait 400"]
+
+    seen, missed = {}, []
+    for where, way in lists():
+        h, rows = menu_state(run_scenario(way)[1])
+        for i, r in enumerate(rows):
+            assert r["type"] in (4, 5) or not r["lst"], r
+            if not r["lst"]:
+                continue
+            ask = [*way, sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 300"]
+            names, cur = options_of(run_scenario(ask)[1], i)
+            assert names[cur] == r["val"], (where, r, names)
+            seen[f"{where}: {r['name']}"] = names
+            if r["name"] in ("USB PORT", "CARD"):
+                continue                                                # (the port itself changes)
+            for o in {0, len(names) // 2, len(names) - 1}:
+                _, msgs = run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, o), "wait 400"])
+                now = menu_state(msgs)[1][i]
+                if acks_of(msgs)[7] or now["val"].split(" (")[0] != names[o].split(" (")[0]:
+                    missed.append((where, r["name"], names[o], now["val"], names))
+            assert acks_of(run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, len(names)), "wait 100"])[1])[7] == 1
+    assert not missed, "\n".join(map(str, missed))
+    assert len(seen) >= 10, seen
+    for k, v in seen.items():
+        print(f"         {k}: {', '.join(v)}")
+    print("  ok   SEL menus' values (0x1F opt, 0x56): every name listed, picked, and a keepalive changes nothing")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -1461,6 +1547,7 @@ def main():
     test_clip_paste_mod()
     test_clip_paste_scenes()
     test_menu_mirror()
+    test_menu_values()
     print("ALL LCP HOST TESTS PASSED")
 
 

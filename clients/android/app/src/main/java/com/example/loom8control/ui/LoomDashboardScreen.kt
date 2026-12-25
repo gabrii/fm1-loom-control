@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
@@ -34,11 +36,23 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -54,7 +68,7 @@ import com.example.loom8control.protocol.LcpConstants
 import com.example.loom8control.ui.theme.LOOM8ControlTheme
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Pure FM-1-mimetic landscape dashboard reproducing TouchOSC v0.9 (`build_tosc.py` 960x432)
@@ -183,51 +197,10 @@ private fun HeaderBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
+            .height(HEADER_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Track pill (e.g. "T1", "COND") — mirrors FM-1 draw_header()
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .widthIn(min = 50.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(state.headerTrackBgRgb.toComposeColor())
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = state.headerTrackText,
-                color = palette.bg,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(7.dp))
-
-        // Outlined section box (e.g. "[SEQ]", "[EDIT]", "[ENV]") — exact mirror of FM-1 draw_header()
-        Box(
-            modifier = Modifier
-                .height(24.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(palette.bg)
-                .border(1.dp, palette.dim, RoundedCornerShape(4.dp))
-                .padding(horizontal = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = state.headerSectionText,
-                color = palette.dim,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.4.sp,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
+        TrackAndSectionBadges(state, palette)
 
         Spacer(modifier = Modifier.width(8.dp))
 
@@ -243,6 +216,7 @@ private fun HeaderBar(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.onHeaderLine(),
             )
             if (state.headerSoundText.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(10.dp))
@@ -252,8 +226,9 @@ private fun HeaderBar(
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.weight(1f, fill = false).onHeaderLine(),
                 )
             }
             if (state.headerEngineText.isNotEmpty()) {
@@ -264,6 +239,7 @@ private fun HeaderBar(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    modifier = Modifier.onHeaderLine(),
                 )
             }
         }
@@ -279,7 +255,7 @@ private fun HeaderBar(
                     indication = null,
                     onClick = onOpenDevices,
                 )
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -294,6 +270,7 @@ private fun HeaderBar(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
+                modifier = Modifier.onHeaderLine(),
             )
 
             Text(
@@ -303,7 +280,7 @@ private fun HeaderBar(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 44.dp),
+                modifier = Modifier.onHeaderLine().widthIn(min = 44.dp),
             )
 
             // Compact live link pill (dot + USB/BLE/OFF)
@@ -395,6 +372,70 @@ private fun HeaderBar(
     }
 }
 
+private val HEADER_HEIGHT = 36.dp
+
+/** On the line all of the header's text stands on, whatever its size: that of capitals centered in its height. */
+internal fun Modifier.onHeaderLine(): Modifier = layout { measurable, constraints ->
+    val text = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val height = HEADER_HEIGHT.roundToPx()
+    val line = (height / 2f + 22.sp.toPx() * 0.35f).roundToInt()
+    layout(text.width, height) { text.place(0, line - text[FirstBaseline]) }
+}
+
+/** The track's pill and the section's box ("T1" "[EDIT]"), as in the FM-1's header (draw_header()). */
+@Composable
+internal fun TrackAndSectionBadges(state: LoomDashboardState, palette: LoomUiPalette) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // Track pill (e.g. "T1", "COND") — mirrors FM-1 draw_header()
+        Box(
+            modifier = Modifier
+                .height(30.dp)
+                .widthIn(min = 38.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(state.headerTrackBgRgb.toComposeColor())
+                .padding(horizontal = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CapsText(text = state.headerTrackText, color = palette.bg, fontSize = 22.sp)
+        }
+
+        Spacer(modifier = Modifier.width(7.dp))
+
+        // Outlined section box (e.g. "[SEQ]", "[EDIT]", "[ENV]") — exact mirror of FM-1 draw_header()
+        Box(
+            modifier = Modifier
+                .height(26.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(palette.bg)
+                .border(1.dp, palette.dim, RoundedCornerShape(4.dp))
+                .padding(horizontal = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CapsText(text = state.headerSectionText, color = palette.dim, fontSize = 20.sp)
+        }
+    }
+}
+
+/** Capitals and digits centered by their own height: the font's line leaves more room above them than below. */
+@Composable
+private fun CapsText(text: String, color: Color, fontSize: TextUnit) {
+    val up = with(LocalDensity.current) { fontSize.toDp() } * 0.05f
+    Text(
+        text = text,
+        color = color,
+        style = LocalTextStyle.current.copy(
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 1.2.em,
+            letterSpacing = 0.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.wrapContentHeight(unbounded = true).offset(y = -up),
+    )
+}
+
 @Composable
 private fun StatusPill(
     pill: HeaderPillUi,
@@ -431,36 +472,49 @@ private fun TrackColumn(
     onSelectAuxTrack: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(palette.panel)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(4.dp),
     ) {
-        for (row in tracks) {
-            TrackRowItem(
-                row = row,
-                palette = palette,
-                onSelectTrack = onSelectTrack,
-                onToggleTrackMute = onToggleTrackMute,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            )
-        }
-        if (auxTracks.isNotEmpty()) {
-            AuxTrackRow(
-                auxTracks = auxTracks,
-                palette = palette,
-                onSelectAuxTrack = onSelectAuxTrack,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.85f),
-            )
+        // MUTE as large as the buttons under the tracks, and over the last of them
+        val rowUnit = (maxHeight - ROW_GAP * tracks.size) / (tracks.size + AUX_ROW_WEIGHT)
+        val button = DpSize((maxWidth - AUX_GAP * 3) / 4, rowUnit * AUX_ROW_WEIGHT - AUX_TOP)
+        Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
+            val patternWidth = plainPatternWidth(tracks)
+            for (row in tracks) {
+                TrackRowItem(
+                    row = row,
+                    patternWidth = patternWidth,
+                    muteSize = button,
+                    palette = palette,
+                    onSelectTrack = onSelectTrack,
+                    onToggleTrackMute = onToggleTrackMute,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
+            if (auxTracks.isNotEmpty()) {
+                AuxTrackRow(
+                    auxTracks = auxTracks,
+                    palette = palette,
+                    onSelectAuxTrack = onSelectAuxTrack,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(AUX_ROW_WEIGHT),
+                )
+            }
         }
     }
 }
+
+private val ROW_GAP = 2.dp
+private val AUX_GAP = 4.dp
+private val AUX_TOP = 2.dp
+private const val AUX_ROW_WEIGHT = 0.85f
+private val BUTTON_LABELS = listOf("COND", "THROW", "WEAVE", "MOD", "MUTE", "SOLO") // (all in one size)
 
 @Composable
 private fun AuxTrackRow(
@@ -470,8 +524,8 @@ private fun AuxTrackRow(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.padding(top = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.padding(top = AUX_TOP),
+        horizontalArrangement = Arrangement.spacedBy(AUX_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (aux in auxTracks) {
@@ -490,14 +544,12 @@ private fun AuxTrackRow(
                     .clickable { onSelectAuxTrack(aux.trackId0) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                FitText(
                     text = aux.label,
+                    sameSizeAs = BUTTON_LABELS,
                     color = fg,
-                    fontSize = 13.sp,
-                    fontWeight = if (aux.isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp,
-                    maxLines = 1,
-                    softWrap = false,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp),
                 )
             }
         }
@@ -507,6 +559,8 @@ private fun AuxTrackRow(
 @Composable
 private fun TrackRowItem(
     row: TrackRowUi,
+    patternWidth: Dp,
+    muteSize: DpSize,
     palette: LoomUiPalette,
     onSelectTrack: (Int) -> Unit,
     onToggleTrackMute: (Int) -> Unit,
@@ -533,19 +587,19 @@ private fun TrackRowItem(
             .clip(RoundedCornerShape(6.dp))
             .background(rowBg)
             .clickable { onSelectTrack(row.trackNumber) }
-            .padding(horizontal = 5.dp, vertical = 2.dp),
+            .padding(start = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left vertical activity bar (trk_mbar)
         Box(
             modifier = Modifier
                 .width(4.dp)
-                .fillMaxHeight(0.68f)
+                .fillMaxHeight(0.62f)
                 .clip(RoundedCornerShape(2.dp))
                 .background(if (row.meterNormalized > 0f) ink else Color.Transparent),
         )
 
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         // Track number (1..8)
         Text(
@@ -555,23 +609,23 @@ private fun TrackRowItem(
             fontWeight = if (row.isSelected) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.width(16.dp),
+            modifier = Modifier.width(14.dp),
         )
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         // Pattern label (P1 / P2→3)
         Text(
             text = row.patternText,
             color = ink,
-            fontSize = 19.sp,
+            fontSize = PATTERN_SP.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.widthIn(min = patternWidth),
         )
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         // Track name + horizontal level meter bar
         Column(
@@ -587,7 +641,8 @@ private fun TrackRowItem(
                 lineHeight = 18.sp,
                 fontWeight = if (row.isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
             )
             Spacer(modifier = Modifier.height(3.dp))
             Canvas(
@@ -617,25 +672,35 @@ private fun TrackRowItem(
         // Tappable / pulsable MUTE button (shows MUTE in red when muted, SOLO when soloed, WET when wet)
         Box(
             modifier = Modifier
-                .height(28.dp)
-                .widthIn(min = 40.dp)
+                .size(muteSize)
                 .clip(muteShape)
                 .background(muteBg)
                 .then(if (muteBorder != null) Modifier.border(1.dp, muteBorder, muteShape) else Modifier)
-                .clickable { onToggleTrackMute(row.trackNumber) }
-                .padding(horizontal = 5.dp),
+                .clickable { onToggleTrackMute(row.trackNumber) },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
+            FitText(
                 text = muteLabel,
+                sameSizeAs = BUTTON_LABELS,
                 color = muteFg,
-                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.2.sp,
-                maxLines = 1,
-                softWrap = false,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp),
             )
         }
+    }
+}
+
+private const val PATTERN_SP = 19
+
+/** Room for the widest "P1", so names line up; only a row with a queued pattern ("P1→2") takes more. */
+@Composable
+private fun plainPatternWidth(tracks: List<TrackRowUi>): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.copy(fontSize = PATTERN_SP.sp, fontWeight = FontWeight.Bold)
+    val plain = tracks.map { it.patternText.substringBefore('→') }
+    return remember(plain, style, density) {
+        with(density) { (plain.maxOfOrNull { measurer.measure(it, style, maxLines = 1).size.width } ?: 0).toDp() }
     }
 }
 
@@ -768,7 +833,7 @@ private fun KnobRowSection(
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
-                .padding(vertical = if (compact) 1.dp else 5.dp),
+                .padding(vertical = if (compact) 1.dp else 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val names = knobs.map { it.name }
@@ -814,78 +879,149 @@ private fun KnobCell(
         knob.isLiveLocked -> palette.rec
         else -> palette.text
     }
-    Column(
-        modifier = modifier.padding(horizontal = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween,
-    ) {
-        // The two things to be read at a distance: each as large as its cell allows
-        FitText(
-            text = knob.name,
-            sameSizeAs = rowNames,
-            color = nameColor,
-            fontWeight = if (knob.isTouched) FontWeight.Bold else FontWeight.SemiBold,
-            modifier = Modifier.fillMaxWidth().weight(if (compact) 0.42f else 0.33f),
-        )
-        FitText(
-            text = knob.valueText,
-            color = valColor,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.fillMaxWidth().weight(if (compact) 0.58f else 0.67f),
-        )
-
-        if (!compact) {
-            KnobValueBar(
-                knob = knob,
-                palette = palette,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp)
-                    .height(22.dp),
+    if (compact) {
+        Column(
+            modifier = modifier.padding(horizontal = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FitText(
+                text = knob.name,
+                sameSizeAs = rowNames,
+                color = nameColor,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().weight(0.42f),
+            )
+            FitText(
+                text = knob.valueText,
+                maxSize = 26.dp,
+                color = valColor,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth().weight(0.58f),
             )
         }
+        return
+    }
+    Column(modifier = modifier.padding(horizontal = 5.dp)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            val measurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val style = fitStyle(FontWeight.Medium)
+            val labelRoom = (maxHeight - VALUE_HEIGHT) * 0.9f
+            val labels = remember(rowNames, style, constraints, density) {
+                fitLabels(rowNames, measurer, density, style, maxWidth, labelRoom)
+            }
+            // Room for a second line only when a label of this row has one: name and value stay evenly spaced
+            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(labels.size * labels.lines),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FittedText(labels.shown[knob.name] ?: knob.name, nameColor, style, labels.size)
+                }
+                FitText(
+                    text = knob.valueText,
+                    maxSize = 36.dp,
+                    color = valColor,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().height(VALUE_HEIGHT),
+                )
+            }
+        }
+        KnobValueBar(
+            knob = knob,
+            palette = palette,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .height(20.dp),
+        )
     }
 }
 
+private val VALUE_HEIGHT = 38.dp
+private val LABEL_MAX = 40.dp
+private val LABEL_MAX_TWO_LINES = 32.dp
+
+/** The labels of one row: their shared size, the most lines one of them takes, and each with its line break. */
+private class FittedLabels(val size: Dp, val lines: Int, val shown: Map<String, String>)
+
 /**
- * One line of text in the largest size that fits its place; past the smallest one, cut with "…". With [sameSizeAs], in
- * the size that every one of those would fit in, so that neighbors match.
+ * The largest size, up to a limit, that every label of the row fits in. A label may break at a space (never inside a
+ * word) when that makes it clearly larger.
  */
+private fun fitLabels(
+    names: List<String>,
+    measurer: TextMeasurer,
+    density: Density,
+    style: TextStyle,
+    width: Dp,
+    height: Dp,
+): FittedLabels {
+    fun one(t: String) = minOf(measurer.fitWidth(t, density, style, width), height, LABEL_MAX)
+    fun split(t: String): Pair<String, Dp>? = t.indices.filter { t[it] == ' ' }
+        .map { listOf(t.take(it).trim(), t.drop(it).trim()) }
+        .map { two ->
+            val fit = two.minOf { measurer.fitWidth(it, density, style, width) }
+            two.joinToString("\n") to minOf(fit, height / 2, LABEL_MAX_TWO_LINES)
+        }
+        .maxByOrNull { it.second }
+    val size = names.minOfOrNull { t ->
+        val line = one(t)
+        split(t)?.second?.takeIf { it > line * 1.15f } ?: line
+    }?.coerceAtLeast(11.dp) ?: 11.dp
+    val shown = names.associateWith { t -> if (one(t) >= size * 0.999f) t else split(t)?.first ?: t }
+    return FittedLabels(size, if (shown.values.any { '\n' in it }) 2 else 1, shown)
+}
+
+/** The size at which [text] takes [width] on one line. In dp, so the phone's text size setting doesn't push it out. */
+private fun TextMeasurer.fitWidth(text: String, density: Density, style: TextStyle, width: Dp): Dp = with(density) {
+    val probe = style.copy(fontSize = 100.dp.toSp())
+    val full = measure(text, probe, maxLines = 1, softWrap = false).size.width.coerceAtLeast(1)
+    98.dp * (width.toPx() / full)
+}
+
+@Composable
+private fun fitStyle(fontWeight: FontWeight): TextStyle = LocalTextStyle.current.copy(
+    fontWeight = fontWeight,
+    lineHeight = 1.em,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    letterSpacing = 0.sp,
+)
+
+/** One line in the largest size that fits its place, up to [maxSize]; with [sameSizeAs], that all of those fit in. */
 @Composable
 private fun FitText(
     text: String,
     color: Color,
     fontWeight: FontWeight,
     modifier: Modifier = Modifier,
+    maxSize: Dp = 96.dp,
     sameSizeAs: List<String> = listOf(text),
 ) {
     val measurer = rememberTextMeasurer()
-    // (measured bold: the size stays when a touched knob's name turns bold)
-    val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    val style = fitStyle(fontWeight)
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
-        val size = remember(sameSizeAs, style, constraints) {
-            val probe = style.copy(fontSize = 100.sp, lineHeight = 1.05.em)
-            val fit = sameSizeAs.minOf {
-                val full = measurer.measure(it, probe, maxLines = 1, softWrap = false).size
-                min(
-                    constraints.maxWidth / full.width.coerceAtLeast(1).toFloat(),
-                    constraints.maxHeight / full.height.coerceAtLeast(1).toFloat(),
-                )
-            }
-            (98f * fit).coerceIn(12f, 54f)
+        val size = remember(sameSizeAs, maxSize, style, constraints, density) {
+            minOf(sameSizeAs.minOf { measurer.fitWidth(it, density, style, maxWidth) }, maxHeight * 0.98f, maxSize)
+                .coerceAtLeast(11.dp)
         }
-        Text(
-            text = text,
-            color = color,
-            fontSize = size.sp,
-            lineHeight = 1.05.em,
-            fontWeight = fontWeight,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        FittedText(text, color, style, size)
     }
+}
+
+@Composable
+private fun FittedText(text: String, color: Color, style: TextStyle, size: Dp) {
+    Text(
+        text = text,
+        color = color,
+        style = style.copy(fontSize = with(LocalDensity.current) { size.toSp() }),
+        // (the font's own line is taller than its letters: placed by them, not pushed down by it)
+        modifier = Modifier.wrapContentHeight(unbounded = true),
+        softWrap = false,
+        overflow = TextOverflow.Visible,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
