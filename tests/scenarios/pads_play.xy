@@ -1,0 +1,324 @@
+# the chord pads on an instrument (ARP's last page): through its player, recorded, two at a time, over the keys; and what
+# has no pads
+wait 350
+projnew
+wait 100
+master 0
+turn ALGO 2
+expect trk 3
+tap ARP
+expect pages 3
+turn SELECT 2
+expect page Pads
+wait 60
+key w3 down
+wait 60
+expect heldnotes 3 53 57 60
+shot f.png
+# the octave moves while it is held: the pad lets go of what it played
+tap OCT+
+wait 60
+expect heldnotes 3 53 57 60
+key w3 up
+wait 60
+expect heldnotes 3
+expect keysheld 0
+key w3 down
+wait 60
+expect heldnotes 3 65 69 72
+key w3 up
+tap OCT-
+wait 60
+# a second pad takes over, the notes they share too; the first's release does nothing
+key w0 down
+wait 60
+expect heldnotes 3 60 64 67
+key w2 down
+wait 60
+expect heldnotes 3 57 60 64
+key w0 up
+wait 60
+expect heldnotes 3 57 60 64
+key w2 up
+wait 60
+expect heldnotes 3
+expect keysheld 0
+# a key over a pad: each its own notes (w9 is A4); a black key and a pad that share none
+key w0 down
+wait 40
+key w9 down
+wait 60
+expect heldnotes 3 60 64 67 69
+key w0 up
+wait 60
+expect heldnotes 3 69
+key w9 up
+wait 60
+# Fadd9 (pad 7) holds G4, a key's own: w8 is G4. The key pressed last has it, whichever lets go first
+key w6 down
+wait 60
+expect heldnotes 3 53 57 60 67
+key w8 down
+wait 60
+key w6 up
+wait 60
+expect heldnotes 3 67
+key w8 up
+wait 60
+expect heldnotes 3
+key w8 down
+wait 60
+key w6 down
+wait 60
+key w8 up
+wait 60
+expect heldnotes 3 53 57 60 67
+key w6 up
+wait 60
+expect heldnotes 3
+expect keysheld 0
+expect tkmiss 0
+# the page left, then the track, with a pad down
+key w0 down
+wait 60
+turn SELECT -1
+wait 60
+expect heldnotes 3 60 64 67
+key w0 up
+wait 60
+expect heldnotes 3
+turn SELECT 1
+expect page Pads
+key w0 down
+wait 60
+turn ALGO 1
+expect trk 4
+wait 60
+expect heldnotes 3
+key w0 up
+wait 60
+expect keysheld 0
+turn ALGO -1
+expect trk 3
+wait 60
+# step record: a pad is a step, the pad after it the next
+tap REC
+wait 60
+key w0 down
+wait 60
+shot steprec.png
+key w0 up
+wait 60
+key w2 down
+wait 60
+key w2 up
+wait 60
+tap REC
+wait 60
+expect noteat 3 1 1 1 60
+expect noteat 3 1 1 2 64
+expect noteat 3 1 1 3 67
+expect noteat 3 1 1 4 0
+expect noteat 3 1 2 1 57
+expect noteat 3 1 2 2 60
+expect noteat 3 1 2 3 64
+expect note 3 1 3 0
+expect keysheld 0
+# the chord editor: a pad is the step's chord, its length kept, one undo
+tap SEQ
+expect page Steps
+notes 3 1 5 3 90 62
+wait 3000
+tap SEL
+row INPUT
+turn ALGO 1
+tap HOME
+key w4 down
+wait 30
+tap SEQ
+wait 30
+key w4 up
+wait 60
+shot editor.png
+key w1 down
+wait 60
+expect heldnotes 3 55 59 62
+shot editor_down.png
+key w1 up
+wait 60
+expect noteat 3 1 5 1 55
+expect noteat 3 1 5 2 59
+expect noteat 3 1 5 3 62
+expect slen 3 5 12
+key w7 down
+wait 60
+key w7 up
+wait 60
+expect noteat 3 1 5 1 55
+expect noteat 3 1 5 2 60
+expect noteat 3 1 5 3 62
+wait 2000
+undo
+wait 60
+expect noteat 3 1 5 1 62
+expect noteat 3 1 5 2 0
+tap SEQ
+wait 60
+expect keysheld 0
+# free play: the keys, not the pads
+tap SEQ
+wait 60
+key w0 down
+wait 60
+expect heldnotes 3 53
+key w0 up
+tap SEQ
+wait 60
+# off Steps INPUT is notes again
+turn SELECT 1
+turn SELECT -1
+expect page Steps
+press SEQ
+key w0 down
+wait 60
+expect heldnotes 3 53
+key w0 up
+release SEQ
+wait 60
+expect keysheld 0
+expect tkmiss 0
+# a sound of one voice sounds one note of it; a step takes the whole chord all the same
+tap ARP
+expect page Pads
+param 3 vmode 2
+wait 60
+key w4 down
+wait 60
+expect voices 1
+shot legato.png
+key w4 up
+wait 60
+tap SEQ
+tapkey w9
+expect noteat 3 1 10 1 62
+expect noteat 3 1 10 2 65
+expect noteat 3 1 10 3 69
+param 3 vmode 0
+tap ARP
+expect page Pads
+# strum and the arp: the chord as it is
+param 3 player 2
+param 3 p1 30
+wait 60
+expect pages 4
+key w0 down
+wait 900
+expect heldnotes 3 60 64 67
+key w0 up
+wait 200
+param 3 player 1
+wait 60
+expect pages 5
+key w0 down
+wait 600
+key w0 up
+wait 300
+expect keysheld 0
+param 3 player 0
+# no pads: a random track, a kit
+param 3 player 3
+tap HOME
+tap ARP
+expect pages 4
+param 3 player 0
+tap HOME
+turn ALGO -2
+tap ARP
+wait 60
+expect page Weave
+expect pages 1
+tap SEQ
+tap SEL
+wait 60
+norow INPUT
+tap HOME
+# recorded live: one press is one chord on one step; on the conductor too, where HEAR's track plays it and its own steps
+# stay empty
+projnew
+wait 200
+track 3
+wait 60
+tap ARP
+expect page Pads
+press REC
+tap PLAY
+release REC
+expect playing 1
+wait 480
+key w0 down
+wait 100
+key w0 up
+wait 300
+tap PLAY
+expect playing 0
+wait 200
+expect noteat 3 1 6 1 60
+expect noteat 3 1 6 2 64
+expect noteat 3 1 6 3 67
+expect noteat 3 1 6 4 0
+expect note 3 1 5 0
+expect note 3 1 7 0
+step 3 1 6 0 0
+knob 3 engine jacquard
+knob 3 vmode 0
+track 9
+wait 60
+tap EDIT
+turn SELECT -1
+expect page Pads
+turn K3 3
+wait 60
+press REC
+tap PLAY
+release REC
+wait 480
+key w2 down
+wait 60
+expect heldnotes 3 57 60 64
+wait 60
+key w2 up
+wait 300
+tap PLAY
+expect noteat 9 1 2 1 57
+expect noteat 9 1 2 2 60
+expect noteat 9 1 2 3 64
+expect noteat 9 1 2 4 0
+expect note 3 1 5 0
+expect note 3 1 6 0
+expect keysheld 0
+expect tkmiss 0
+# COUNT on "on note": the take waits, and starts with the pad, all of it on step 1. (ALGORITHM
+# from the conductor's Pads to an instrument: its Pads)
+track 3
+wait 60
+expect page Pads
+press REC
+turn K2 3
+wait 60
+release REC
+press REC
+tap PLAY
+release REC
+expect playing 1
+wait 600
+key w3 down
+wait 120
+key w3 up
+wait 300
+tap PLAY
+expect playing 0
+expect noteat 3 1 1 1 53
+expect noteat 3 1 1 2 57
+expect noteat 3 1 1 3 60
+expect note 3 1 2 0
+expect keysheld 0

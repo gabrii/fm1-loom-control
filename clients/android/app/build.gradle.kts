@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.loom8control"
         minSdk = 30
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.11.7"
+        versionCode = 14
+        versionName = "0.11.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

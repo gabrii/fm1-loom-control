@@ -1,0 +1,162 @@
+# the chord pads on the conductor (EDIT's last page): white keys 1 to 8 are the set's chords, in the scene's key; heard on
+# HEAR's track; written on steps the way the keys' notes are. The set is the project's, and what is on the steps stays
+wait 350
+projnew
+wait 100
+master 0
+turn ALGO 2
+expect trk 3
+tap EDIT
+spin ALGO 6
+expect trk 9
+tap EDIT
+expect pages 4
+turn SELECT 3
+expect page Pads
+wait 60
+shot off.png
+# HEAR off: the chord is set, nothing sounds
+key w0 down
+wait 60
+expect heldnotes 3
+expect keysheld 0
+key w0 up
+wait 60
+# KNOB 3 is HEAR, as on Engine
+turn K3 3
+wait 60
+expect par9.e4 3
+key w2 down
+wait 60
+expect heldnotes 3 57 60 64
+expect ledkey 4 2
+expect ledkey 0 1
+expect ledkey 1 0
+expect playline T3 Held Am A3 C4 E4
+shot am.png
+key w2 up
+wait 60
+expect heldnotes 3
+expect ledkey 4 1
+expect keysheld 0
+expect tkmiss 0
+# the key changed: the same chords from there (D: the third is Bm)
+knob 9 e2 2
+wait 60
+key w2 down
+wait 60
+expect heldnotes 3 59 62 66
+key w2 up
+knob 9 e2 0
+wait 60
+# keys 9 and up play as they do on Engine
+key w9 down
+wait 60
+expect heldnotes 3 69
+key w9 up
+wait 60
+expect keysheld 0
+# written: SEQ's list says what its keys are; SEQ held they choose, a step takes the chord
+tap SEQ
+expect page Steps
+tap SEL
+row INPUT
+turn ALGO 1
+wait 60
+shot list.png
+tap HOME
+wait 60
+expect page Steps
+press SEQ
+wait 60
+expect ledkey 0 1
+tapkey w0
+wait 60
+shot choose.png
+release SEQ
+tapkey w0
+press SEQ
+tapkey w2
+release SEQ
+tapkey w4
+press SEQ
+tapkey w3
+release SEQ
+tapkey w8
+press SEQ
+tapkey w1
+release SEQ
+tapkey w12
+wait 60
+shot steps.png
+expect noteat 9 1 1 1 60
+expect noteat 9 1 1 2 64
+expect noteat 9 1 1 3 67
+expect noteat 9 1 1 4 0
+expect noteat 9 1 5 1 57
+expect noteat 9 1 5 2 60
+expect noteat 9 1 5 3 64
+expect noteat 9 1 9 1 53
+expect noteat 9 1 9 2 57
+expect noteat 9 1 9 3 60
+expect noteat 9 1 13 1 55
+expect noteat 9 1 13 2 59
+expect noteat 9 1 13 3 62
+expect note 9 1 2 0
+expect tkmiss 0
+# another set: the pads change, the steps do not
+tap EDIT
+expect page Pads
+turn PRESET 1
+wait 60
+key w1 down
+wait 60
+expect heldnotes 3 64 67 71 74
+key w1 up
+turn K1 8
+wait 60
+shot lofi.png
+key w0 down
+wait 60
+expect heldnotes 3 60 64 67 71 74
+key w0 up
+wait 60
+expect noteat 9 1 1 3 67
+expect noteat 9 1 1 4 0
+expect noteat 9 1 5 1 57
+# saved with the project: the set and the steps
+projsave 1 PADS
+wait 300
+reboot
+wait 400
+expect trk 9
+tap EDIT
+turn SELECT 3
+expect page Pads
+wait 60
+shot again.png
+key w0 down
+wait 60
+expect heldnotes 3 60 64 67 71 74
+key w0 up
+wait 60
+expect noteat 9 1 5 1 57
+expect noteat 9 1 13 3 62
+# a track that leads the chords keeps the lead: the pads are heard and written, and set nothing
+notes 2 1 1 16 100 62 65 69
+turn K3 0
+knob 9 e1 2
+wait 60
+shot leads.png
+tap PLAY
+wait 300
+key w0 down
+wait 60
+expect heldnotes 3 60 64 67 71 74
+shot leads_down.png
+key w0 up
+wait 60
+tap PLAY
+wait 300
+expect keysheld 0
+expect tkmiss 0

@@ -1133,6 +1133,11 @@ def test_param_list_flag():
         "wait 80",
         "tap FX",
         "wait 100",
+        # COND's last EDIT page: the chord pads (wire page 42, not 39 = Record Settings)
+        "tap EDIT",
+        "turn SELECT 3",
+        "expect page Pads",
+        "wait 100",
     ])
     PF_LIST = 0x20
     PF_GLOBAL = 0x40
@@ -1150,7 +1155,7 @@ def test_param_list_flag():
     p7_lfo = [m for m in t2_descs if m["pid"] == 7 and m["name"] == "target"][-1]
     assert (p4_lfo["flags"] & PF_LIST) and (p7_lfo["flags"] & PF_LIST) and p7_lfo["hi"] >= 10 and not (p5_lfo["flags"] & PF_LIST)
     cond_pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m["ui_trk"] == 8]
-    assert 41 in cond_pages and 38 not in cond_pages, f"expected P_NOFX(41) not P_EUC(38): {cond_pages}"
+    assert {41, 42} <= set(cond_pages) and not {38, 39} & set(cond_pages), f"P_NOFX (41), P_PADS (42): {cond_pages}"
     print("  ok   Parameter PF_LIST (0x20), PF_GLOBAL (0x40), mirrored LFO target, and P_NOFX(41)")
 
 

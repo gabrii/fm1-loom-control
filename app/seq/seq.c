@@ -193,6 +193,10 @@ static int deg_to_note(int deg, int key, uint16_t mask)
 
 static int clamp_note(int n) { return n < 0 ? 0 : n > 127 ? 127 : n; }
 static uint16_t scale_mask(int scale) { return BRAIN_SCALE[scale >= 0 && scale < NBS ? scale : BS_CHROMATIC]; }
+static __attribute__((noinline)) uint16_t brain_mask(const seq_t *s)   /* the conductor's scale */
+{
+    return scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
+}
 static int in_scale(int note, int key, uint16_t mask) { return mask >> mod12(note - key) & 1u; }
 
 int scale_step(int note, int key, int scale, int steps)
@@ -696,34 +700,28 @@ static int brain_src(const seq_t *s) { return s->brain_src >= 1 && s->brain_src 
 static int brain_follows(const seq_t *s, int t) { return t < NTRK && s->par[t][TP_BRAIN] && t != brain_src(s); }
 
 /* ------------------------------------------------------- the chord --- */
-/* the active chord is up to SN notes packed in one word, ascending, 0 = none (seq.h brain_chord) */
-static int chord_n(uint32_t w)
+/* the active chord is up to SNOTES notes packed in one word, ascending, 0 = none (seq.h brain_chord) */
+static __attribute__((noinline)) void notes_sort(uint8_t *at, int n)   /* ascending */
 {
-    int n = 0;
-    for (int i = 0; i < SN; i++)
-        n += (w >> (8 * i) & 0xFFu) != 0u;
-    return n;
+    for (int i = 1; i < n; i++) {
+        const uint8_t v = at[i];
+        int j = i;
+        for (; j > 0 && at[j - 1] > v; j--)
+            at[j] = at[j - 1];
+        at[j] = v;
+    }
 }
 static uint32_t chord_word(const uint8_t *nt, int n)   /* ascending, no duplicates, packed (a write's whole value) */
 {
-    uint8_t t[SN];
-    int m = 0, k = 0;
+    uint8_t t[SNOTES];
+    int k = 0;
     uint32_t w = 0;
-    for (int i = 0; i < n && m < SN; i++)
+    for (int i = 0; i < n && k < SNOTES; i++)
         if (nt[i])
-            t[m++] = nt[i];
-    for (int i = 1; i < m; i++) {
-        uint8_t v = t[i];
-        int j = i;
-        while (j > 0 && t[j - 1] > v)
-            t[j] = t[j - 1], j--;
-        t[j] = v;
-    }
-    for (int i = 0; i < m; i++)
-        if (!k || t[i] != t[k - 1])
-            t[k++] = t[i];
-    for (int i = 0; i < k; i++)
-        w |= (uint32_t)t[i] << (8 * i);
+            k = note_once(t, k, nt[i]);
+    notes_sort(t, k);
+    while (k && !(w = notes_pack(t, k)))      /* (five or more past two octaves: without the highest) */
+        k--;
     return w;
 }
 /* the chord a single root sets: the root and its third and fifth in the conductor's scale (a diatonic triad) */
@@ -739,18 +737,23 @@ static void brain_chord_of_root(seq_t *s, int root)
     t[2] = (uint8_t)scale_step(root, s->brain_key, s->brain_scale, 4);
     s->brain_chord = chord_word(t, 3);
 }
+/* the root note the degree stands for (what pressing it on the conductor's keys sets): brain_set_root undone */
+int seq_brain_root(const seq_t *s)
+{
+    const uint16_t mask = brain_mask(s);
+    const int key = s->brain_key % 12;
+    return deg_to_note(note_to_deg(60 + key, key, mask) + brain_deg(s), key, mask);
+}
 /* the chord the conductor's own state implies (a scene stores no chord): the triad on its degree */
 static void brain_chord_from_deg(seq_t *s)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int key = s->brain_key % 12, base = note_to_deg(60 + key, key, mask);
-    brain_chord_of_root(s, deg_to_note(base + brain_deg(s), key, mask));
+    brain_chord_of_root(s, seq_brain_root(s));
 }
-/* the chord an event sets: 2..SN notes are the chord as played; one note is its diatonic triad */
+/* the chord an event sets: 2..SNOTES notes are the chord as played; one note is its diatonic triad */
 static void brain_set_chord(seq_t *s, const uint8_t *nt, int n)
 {
     int m = 0, root = 0;
-    for (int i = 0; i < n && i < SN; i++)
+    for (int i = 0; i < n; i++)
         if (nt[i]) {
             if (!m)
                 root = nt[i];
@@ -767,12 +770,10 @@ static void brain_set_chord(seq_t *s, const uint8_t *nt, int n)
 /* harmony: a note onto the active chord */
 static int chord_snap(int note, uint32_t w)          /* the nearest tone, register kept, ties down */
 {
+    uint8_t nt[SNOTES];
     int best = note, bd = 128;
-    for (int i = 0; i < SN; i++) {
-        int t = (int)(w >> (8 * i) & 0xFFu), c;
-        if (!t)
-            continue;
-        c = note - mod12(note - t);      /* the tone at or under the note */
+    for (int i = notes_unpack(w, nt); i-- > 0; ) {
+        int c = note - mod12(note - nt[i]);      /* the tone at or under the note */
         for (int k = 0; k < 2; k++, c += 12) {
             int d = c > note ? c - note : note - c;
             if (d < bd || (d == bd && c < best))
@@ -783,8 +784,9 @@ static int chord_snap(int note, uint32_t w)          /* the nearest tone, regist
 }
 static int chord_deg(int note, uint32_t w, int key, int scale)   /* the scale's degree picks a chord tone */
 {
+    uint8_t nt[SNOTES];
     uint16_t mask = scale_mask(scale);
-    int n = chord_n(w), len = mask_len(mask), idx, tone;
+    int n = notes_unpack(w, nt), len = mask_len(mask), idx, tone;
     if (n < 1)
         return note;
     if (len < 1)
@@ -792,7 +794,7 @@ static int chord_deg(int note, uint32_t w, int key, int scale)   /* the scale's 
     idx = note_to_deg(note, key % 12, mask) % len;
     if (idx < 0)
         idx += len;
-    tone = (int)(w >> (8 * (idx % n)) & 0xFFu);
+    tone = nt[idx % n];
     return clamp_note(tone + 12 * fdiv12(note - tone + 6));   /* the octave nearest the note */
 }
 
@@ -813,28 +815,23 @@ static int brain_note(const seq_t *s, int t, int note)
 }
 
 /* the degree a chord root sets: its distance in scale degrees from the tonic in middle C's octave */
+static __attribute__((noinline)) int root_deg(const seq_t *s, int root)
+{
+    const uint16_t mask = brain_mask(s);
+    return note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+}
 static void brain_set_root(seq_t *s, int root)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int d = note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+    int d = root_deg(s, root);
     d = d < -64 ? -64 : d > 63 ? 63 : d;
     s->brain_deg = (uint8_t)(int8_t)d;
-}
-
-/* the root note the degree stands for (what pressing it on the conductor's keys sets): brain_set_root undone */
-int seq_brain_root(const seq_t *s)
-{
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int key = s->brain_key % 12;
-    return deg_to_note(note_to_deg(60 + key, key, mask) + brain_deg(s), key, mask);
 }
 
 /* the degree a FOLLOW track's note sets: its place in the scale whatever its octave, the nearer way (in C major a
  * G is 4 down, an F 3 up), so a bass line moves the others as little as a chord would */
 static void brain_set_near(seq_t *s, int root)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int n = mask_len(mask), d = note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+    int n = mask_len(brain_mask(s)), d = root_deg(s, root);
     if (n < 1)
         n = 7;
     d = ((d % n) + n) % n;
@@ -843,15 +840,11 @@ static void brain_set_near(seq_t *s, int root)
     s->brain_deg = (uint8_t)(int8_t)d;
 }
 
-/* the lowest SN keys of a held set (bit note), ascending: what a held chord plays */
+/* the lowest SNOTES keys of a held set (bit note), ascending: what a held chord plays */
 static int held_notes(const uint32_t *phys, uint8_t *out)
 {
-    int n = 0;
-    for (int w = 0; w < 4 && n < SN; w++)
-        for (int i = 0; i < 32 && n < SN; i++)
-            if (phys[w] >> i & 1u)
-                out[n++] = (uint8_t)(w * 32 + i);
-    return n;
+    const int n = note_list(phys, out, SNOTES);
+    return n < SNOTES ? n : SNOTES;
 }
 
 /* an event that sets the chord from a root or from the notes played: the degree stays the lowest note's */
@@ -1042,11 +1035,16 @@ static int step_note(seq_t *s, int t, int note, int tv)
         note -= 12;
     return clamp_note(note);
 }
+static int slot_note(const step_t *st)   /* a random slot's note, which sets the register (C4 for an implicit one) */
+{
+    uint8_t nt[SNOTES];
+    return step_notes(st, nt) ? nt[0] : 60;
+}
 static void rand_notes(seq_t *s, int t, const step_t *st, int p, int ratchet, int vel, uint32_t len_q8, int glide,
                        int tv, const seq_sink_t *o)
 {
     seq_trk_t *tr = &s->t[t];
-    int src = st->note[0] ? st->note[0] : 60, pc = -1, lo, oct, note;
+    int src = slot_note(st), pc = -1, lo, oct, note;
     uint32_t tag;
     if (tr->st_cover) {                       /* a pulse's covered step: the note that fired stays */
         if (!tr->st_last_note)
@@ -1157,19 +1155,14 @@ static int echo_vel(const seq_t *s, int t, int vel)
  * step skips it once */
 static void skip_clear(seq_trk_t *tr)
 {
-    for (int i = 0; i < SN; i++)
+    for (int i = 0; i < SNOTES; i++)
         tr->skip_note[i] = 0;
     tr->skip_kit = 0;
     tr->skip_pos = 0xFFFF;
 }
 static int skip_has(const seq_trk_t *tr, int p, int note)
 {
-    if (tr->skip_pos != p)
-        return 0;
-    for (int i = 0; i < SN; i++)
-        if (tr->skip_note[i] == note)
-            return 1;
-    return 0;
+    return tr->skip_pos == p && note_at(tr->skip_note, SNOTES, note) < SNOTES;
 }
 static void skip_add(seq_trk_t *tr, int pos, int note, int kit)
 {
@@ -1180,7 +1173,7 @@ static void skip_add(seq_trk_t *tr, int pos, int note, int kit)
         tr->skip_kit |= (uint16_t)(1u << (note - 1));
         return;
     }
-    for (int i = 0; i < SN; i++)
+    for (int i = 0; i < SNOTES; i++)
         if (!tr->skip_note[i] || tr->skip_note[i] == note) {
             tr->skip_note[i] = (uint8_t)note;
             return;
@@ -1304,7 +1297,8 @@ static void fire_notes(seq_t *s, int t, const step_t *st, int p, uint32_t L, int
     seq_trk_t *tr = &s->t[t];
     const tpat_t *tp = tpat(s, t);
     const uint8_t *act = tr->act;
-    int vel = groove_vel(s, t, p, st->vel ? st->vel : 100), i, glide = 0, n = 0, tv = (int)act[SC_TONALITY] - 1, pl;
+    int vel = groove_vel(s, t, p, st->vel ? st->vel : 100), i, glide = 0, n = 0, nn, tv = (int)act[SC_TONALITY] - 1, pl;
+    uint8_t nt[SNOTES];
     uint32_t len_q8;
     if (act[SC_VELOCITY]) {
         int k = act[SC_VELOCITY] - 1;
@@ -1342,25 +1336,28 @@ static void fire_notes(seq_t *s, int t, const step_t *st, int p, uint32_t L, int
             glide = (int)((L >> 8) * (uint32_t)(pv * 10 + 10) / 4410u);   /* ms: samples * pct / 100 / 44.1 */
     }
     if (rand_track(s, t)) {          /* the random player generates the step's note */
-        if (!skip_has(tr, p, st->note[0] ? st->note[0] : 60))   /* (a slot just recorded live: played already) */
+        if (!skip_has(tr, p, slot_note(st)))   /* (a slot just recorded live: played already) */
             rand_notes(s, t, st, p, ratchet, vel, len_q8, glide, tv, o);
         return;
     }
-    for (i = 0; i < SN; i++) {
-        int note = st->note[i];
+    nn = step_notes(st, nt);
+    pl = s_player(s, t);
+    for (int k = 0; k < nn; k++) {
         uint32_t tag;
-        if (!note || skip_has(tr, p, note))
+        int note;
+        i = nn > NVOICE_TRK && pl != PL_ARP ? (k + 1) % nn : k;   /* (more notes than a track's voices: the first of them make room for
+                                                   * the last, so an inner note goes, not the lowest or the highest) */
+        note = nt[i];
+        if (skip_has(tr, p, note))
             continue;
         note = step_note(s, t, note, tv);
         tag = TAG_STEP | (uint32_t)(p * 16 + i + ratchet * 1024);
-        pl = s_player(s, t);
         if (pl != PL_ARP && pl != PL_STRUM)   /* (the arp and the strum play the step's notes: below) */
             emit_note(s, t, note, vel, glide, tag, len_q8, o);
         tr->last_note[n++] = (uint8_t)note;
     }
     if (n && !ratchet && t == brain_src(s))   /* the FOLLOW track: its notes set the chord */
         brain_set_near_notes(s, tr->last_note, n);
-    pl = s_player(s, t);
     if (n && pl == PL_ARP)
         step_arp(s, t, tr->last_note, n, vel, len_q8);
     else if (n && pl == PL_STRUM)
@@ -1390,17 +1387,16 @@ static void fire_aux(seq_t *s, int t, const step_t *st, int p, uint32_t L, const
 {
     const tpat_t *tp = tpat(s, t);
     uint32_t len_q8 = st->len ? len_of(L, st->len) : L / 100u * (tp->nlen > 100 ? 100u : tp->nlen);
-    int i;
+    uint8_t nt[SNOTES];
+    int i, n = step_notes(st, nt);
     (void)p;
     if (t == AUX_BRAIN) {             /* the step's notes are the chord; the lowest is its root */
         if (brain_src(s) < 0)
-            brain_set_root_notes(s, st->note, SN);
+            brain_set_root_notes(s, nt, n);
         return;
     }
-    for (i = 0; i < SN; i++) {
-        int v = (int)st->note[i] - 1;
-        if (v < 0)
-            continue;
+    for (i = 0; i < n; i++) {
+        int v = (int)nt[i] - 1;
         if (t == AUX_PUNCH && PX_VALID(v)) {
             s->punch_seq |= 1u << v;
             add_off(s, t, (uint32_t)v, OFF_PUNCH, 0, len_q8, o);
@@ -1495,7 +1491,7 @@ static int ramp_degree(seq_t *s, int t, int cv, int kind)
     if (cv > 8)
         cv = 8;
     n = cv % 5 + 2;
-    span = mask_len(scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR)) * (cv < 5 ? 1 : 3);
+    span = mask_len(brain_mask(s)) * (cv < 5 ? 1 : 3);
     if (kind == SC_RANDOM)
         i = (int)(rng_next(&tr->rng) % (uint32_t)n);
     else
@@ -2835,8 +2831,10 @@ static void fire_step(seq_t *s, int t, const seq_sink_t *o)
         happens = cond_plays(s, t, st->cond);
     plays = happens && !(s->mute >> t & 1u) && !punch_muted(s, t) && !tr->fill_on &&
             (rnd ? step_slot_on(s->P, tp, cover ? lp : p) : !step_empty(st));
-    if (happens && !plays && !drum && t == brain_src(s))
-        brain_set_near_notes(s, st->note, SN);   /* (a FOLLOW track muted still sets the chords) */
+    if (happens && !plays && !drum && t == brain_src(s)) {   /* (a FOLLOW track muted still sets the chords) */
+        uint8_t nt[SNOTES];
+        brain_set_near_notes(s, nt, step_notes(st, nt));
+    }
     if (happens && !rep && tr->act[SC_JUMP])
         jump_set(s, t, tr->act[SC_JUMP] - 1, p);
     kind = tr->act[SC_PULSE] ? SC_PULSE : tr->act[SC_HOLD] ? SC_HOLD : 0;
@@ -2958,13 +2956,12 @@ static void fill_collect(seq_t *s, int t)
 {
     seq_trk_t *tr = &s->t[t];
     const tpat_t *tp = tpat(s, t);
+    uint8_t nt[SNOTES];
     int len = pat_len(tp), p, i, j, k;
     tr->nfill = 0;
     for (p = 0; p < len; p++)
-        for (i = 0; i < SN; i++) {
-            int n = pat_st(s->P, tp, p)->note[i];
-            if (!n)
-                continue;
+        for (i = step_notes(pat_st(s->P, tp, p), nt); i-- > 0; ) {
+            int n = nt[i];
             for (j = 0; j < tr->nfill && tr->fill_notes[j] < n; j++)
                 ;
             if (j < tr->nfill && tr->fill_notes[j] == n)
@@ -2986,22 +2983,19 @@ static void fill_slices(seq_t *s, int t)
 {
     seq_trk_t *tr = &s->t[t];
     const tpat_t *tp = tpat(s, t);
-    uint8_t got[3] = {0, 0, 0};
-    int len = pat_len(tp), p, i, n;
+    uint8_t got[3] = {0, 0, 0}, nt[SNOTES];
+    int len = pat_len(tp), p, n;
     fill_collect(s, t);
     if (!tr->nfill)
         return;
     for (p = 0; p < len; p++) {
-        int six = step_six(tp, p), k, lo = 0;
+        int six = step_six(tp, p), k;
         if (six < 0 || (six & 1))
             continue;
         k = (six & 7) == 0 ? 0 : (six & 7) == 4 ? 1 : 2;
         if (got[k])
             continue;
-        for (i = 0; i < SN; i++)
-            if ((n = pat_st(s->P, tp, p)->note[i]) && (!lo || n < lo))
-                lo = n;
-        got[k] = (uint8_t)lo;
+        got[k] = (uint8_t)low_note(nt, step_notes(pat_st(s->P, tp, p), nt));
     }
     n = tr->nfill;
     tr->fill_notes[0] = got[0] ? got[0] : tr->fill_notes[0];
@@ -3155,24 +3149,13 @@ static void arp_stop(seq_t *s, int t, const seq_sink_t *o)
 
 static void held_add(player_t *pl, int note)
 {
-    int i;
-    for (i = 0; i < pl->nheld; i++)
-        if (pl->held[i] == note)
-            return;
     if (pl->nheld < 16)
-        pl->held[pl->nheld++] = (uint8_t)note;
+        pl->nheld = (uint8_t)note_once(pl->held, pl->nheld, note);
 }
 
 static void held_remove(player_t *pl, int note)
 {
-    int i, j;
-    for (i = 0; i < pl->nheld; i++)
-        if (pl->held[i] == note) {
-            for (j = i; j < pl->nheld - 1; j++)
-                pl->held[j] = pl->held[j + 1];
-            pl->nheld--;
-            return;
-        }
+    pl->nheld = (uint8_t)note_del(pl->held, pl->nheld, note);
 }
 
 /* the arp's rate (P1) */
@@ -3270,9 +3253,9 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
 {
     player_t *pl = &s->player[t];
     uint32_t P = arp_period(s, t), carry = pl->arp_to_next < SEQ_DUE ? pl->arp_to_next : 0, gate;
-    uint8_t list[32], ch[SN * 2];
+    uint8_t list[32], ch[SNOTES];
     const uint32_t to_off = pl->arp_to_off;
-    int n = 0, i, j, oct = s_pp(s, t, TP_P3), range, pat = s_pp(s, t, TP_P2), idx, note, total, cyc, style,
+    int n = 0, i, oct = s_pp(s, t, TP_P3), range, pat = s_pp(s, t, TP_P2), idx, note, total, cyc, style,
         len = s_pp(s, t, TP_AP1), glide = s_pp(s, t, TP_AP3), stereo = s_pp(s, t, TP_AP4);
     for (i = 0; i < pl->nheld + pl->nsq; i++) {   /* the keys through the brain, then the step's notes (through it
                                                    * already); KEYS chords: the strum's chord on each key, and on a
@@ -3280,14 +3263,16 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
         const int key = i < pl->nheld, own = key ? pl->held[i] : pl->sq[i - pl->nheld];
         int m = 1, k;
         ch[0] = (uint8_t)own;
-        if (pl->arp_chords && pl->nchord && (key || pl->nsq == 1))
+        if (pl->arp_chords && pl->nchord && (key ? !pl->arp_as_is : pl->nsq == 1))
             m = chord_at(s, pl->chord, pl->nchord, own, ch);
         for (k = 0; k < m; k++) {
-            const uint8_t v = key ? (uint8_t)clamp_note(brain_note(s, t, ch[k])) : ch[k];
-            for (j = 0; j < n && (list[j] != v || (key && !pl->arp_chords)); j++)
-                ;                     /* (plain keys: each its own turn, as ever) */
-            if (j == n && n < (int)sizeof list)
-                list[n++] = v;
+            const int v = key ? clamp_note(brain_note(s, t, ch[k])) : ch[k];
+            if (n == (int)sizeof list)
+                break;
+            if (key && !pl->arp_chords)
+                list[n++] = (uint8_t)v;   /* (plain keys: each its own turn, as ever) */
+            else
+                n = note_once(list, n, v);
         }
     }
     if (!n) {
@@ -3297,12 +3282,7 @@ static void arp_fire(seq_t *s, int t, int again, const seq_sink_t *o)
     }
     range = oct < 1 ? 1 : oct > 4 ? 4 : oct;
     if (pat != 4)                     /* sorted, unless as played */
-        for (i = 1; i < n; i++) {
-            uint8_t v = list[i];
-            for (j = i; j > 0 && list[j - 1] > v; j--)
-                list[j] = list[j - 1];
-            list[j] = v;
-        }
+        notes_sort(list, n);
     total = n * range;
     style = s_pp(s, t, TP_AP2) > 6 ? 0 : s_pp(s, t, TP_AP2);
     if (pat == 5)                     /* random: the style has nothing to reorder */
@@ -3379,21 +3359,24 @@ static int chord_shape(const seq_t *s, int shape, int key, uint8_t *at)
 {
     if (shape == CH_COND) {
         const uint32_t w = s->brain_chord;        /* (one read: a chord never changes halfway through) */
+        const int m = notes_unpack(w, at);
         int n = 0;
-        for (int i = 0; i < SN; i++) {
-            const int c = (int)(w >> (8 * i) & 0xFFu);
-            if (c)
-                at[n++] = (uint8_t)clamp_note(key + mod12(c - key));
+        for (int i = 0; i < m; i++) {
+            const int v = clamp_note(key + mod12(at[i] - key));
+            if (w & NOTES_WIDE)
+                n = note_once(at, n, v);          /* (five notes and more: one an octave from another once) */
+            else
+                at[n++] = (uint8_t)v;
         }
         if (n)
             return n;
         shape = CH_TRIAD;
     }
     if (shape >= CH_FIXED && shape < CH_COND) {
-        const uint8_t *c = CH_SEMI[shape - CH_FIXED];
-        for (int i = 0; i < c[0]; i++)
-            at[i] = (uint8_t)clamp_note(key + c[1 + i]);
-        return c[0];
+        const int n = notes_unpack(chord_of(CH_QUAL[shape - CH_FIXED], 1), at);
+        for (int i = 0; i < n; i++)
+            at[i] = (uint8_t)clamp_note(key + at[i] - 1);
+        return n;
     }
     {
         const int sc = s->brain_scale < NBS && s->brain_scale != BS_CHROMATIC ? s->brain_scale : BS_MAJOR, k = s->brain_key % 12;
@@ -3405,40 +3388,32 @@ static int chord_shape(const seq_t *s, int shape, int key, uint8_t *at)
         return c[0];
     }
 }
-static void maestro_play(seq_t *s, int t, int key, int vel, const seq_sink_t *o)
+/* strum: a chord's n notes in PATTERN's direction */
+static __attribute__((noinline)) void strum_order(seq_t *s, int t, uint8_t *list, int n)
 {
-    player_t *pl = &s->player[t];
-    const int shape = s_pp(s, t, TP_P3);
-    int n = pl->nchord, i, j, pat = s_pp(s, t, TP_P2), roll = s_pp(s, t, TP_P1), down;
-    uint8_t list[SN * 2], at[SN * 2];
-    sounding_off(s, t, o);
-    if (shape > CH_HELD && shape < NCHORD)      /* (CHORD turned to a shape: it, whatever was held) */
-        n = chord_shape(s, shape, key, at);
-    else {
-        if (!n)
-            return;
-        chord_at(s, pl->chord, n, key, at);
-    }
-    for (i = 0; i < n; i++) {         /* the chord on the key (chord_at), sorted up */
-        uint8_t v = at[i];
-        for (j = i; j > 0 && list[j - 1] > v; j--)
-            list[j] = list[j - 1];
-        list[j] = v;
-    }
-    down = pat == 1 || (pat == 2 && !(pl->arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u));   /* up-down: up first */
-    if (down)
+    const int pat = s_pp(s, t, TP_P2);
+    int i;
+    notes_sort(list, n);
+    if (pat == 1 || (pat == 2 && !(s->player[t].arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u)))   /* up-down: up first */
         for (i = 0; i < n / 2; i++) {
             uint8_t v = list[i];
             list[i] = list[n - 1 - i];
             list[n - 1 - i] = v;
         }
+}
+/* its n notes played from ROOT, spread by ROLL */
+static void strum_go(seq_t *s, int t, uint8_t *list, int n, int root, int vel, const seq_sink_t *o)
+{
+    player_t *pl = &s->player[t];
+    int i;
+    strum_order(s, t, list, n);
     for (i = 0; i < n; i++)
         pl->roll[i] = list[i];
     pl->nroll = (uint8_t)n;
     pl->roll_i = 0;
     pl->roll_vel = (uint8_t)vel;
-    pl->maestro_root = (uint8_t)key;
-    if (!roll) {
+    pl->maestro_root = (uint8_t)root;
+    if (!s_pp(s, t, TP_P1)) {
         for (i = 0; i < n; i++) {
             player_note_on(s, t, list[i], vel, 0, TAG_PLAYER | list[i], o);
             sounding_add(pl, list[i]);
@@ -3448,18 +3423,40 @@ static void maestro_play(seq_t *s, int t, int key, int vel, const seq_sink_t *o)
     } else
         pl->roll_to_next = 0;         /* the first note now, the rest spaced by the roll */
 }
-
-/* strum: keys held together become its chord (the lowest eight, from the bottom) and sound as held: the strum
- * the first key started stops, the held keys play */
-static void strum_learn(seq_t *s, int t, int raw, int vel, const seq_sink_t *o)
+static void maestro_play(seq_t *s, int t, int key, int vel, const seq_sink_t *o)
 {
     player_t *pl = &s->player[t];
-    int n = 0, note;
+    const int shape = s_pp(s, t, TP_P3);
+    int n = pl->nchord;
+    uint8_t at[SNOTES];
     sounding_off(s, t, o);
-    for (note = 0; note < 128 && n < SN * 2; note++)
-        if (pl->phys[note >> 5] >> (note & 31) & 1u)
-            pl->chord[n++] = (uint8_t)note;
+    if (shape > CH_HELD && shape < NCHORD)      /* (CHORD turned to a shape: it, whatever was held) */
+        n = chord_shape(s, shape, key, at);
+    else {
+        if (!n)
+            return;
+        chord_at(s, pl->chord, n, key, at);
+    }
+    strum_go(s, t, at, n, key, vel, o);   /* the chord on the key (chord_at) */
+}
+
+/* strum: keys held together become its chord (the lowest eight, from the bottom) and sound as held: the strum
+ * the first key started stops, the held keys play. A chord pressed as one (a pad: seq.h KEY_CHORD) is strummed instead,
+ * in PATTERN's direction and spread by ROLL: no first key has started a strum it would cut */
+static void strum_learn(seq_t *s, int t, int raw, int vel, int strum, const seq_sink_t *o)
+{
+    player_t *pl = &s->player[t];
+    const int n = held_notes(pl->phys, pl->chord);
+    sounding_off(s, t, o);
     pl->nchord = (uint8_t)n;
+    if (strum) {
+        uint8_t at[SNOTES];
+        int m = 0;
+        for (int i = 0; i < n; i++)   /* (a note once: following in harmony, two can meet) */
+            m = note_once(at, m, raw ? pl->chord[i] : clamp_note(brain_note(s, t, pl->chord[i])));
+        strum_go(s, t, at, m, pl->chord[0], vel, o);
+        return;
+    }
     for (int i = 0; i < n; i++) {
         int sh = raw ? pl->chord[i] : clamp_note(brain_note(s, t, pl->chord[i]));
         player_note_on(s, t, sh, vel, 0, TAG_PLAYER | (uint32_t)sh, o);
@@ -3495,7 +3492,7 @@ static void step_arp(seq_t *s, int t, const uint8_t *nt, int n, int vel, uint32_
 {
     player_t *pl = &s->player[t];
     int i;
-    for (i = 0; i < n && i < SN; i++)
+    for (i = 0; i < n && i < SNOTES; i++)
         pl->sq[i] = nt[i];
     pl->nsq = (uint8_t)i;
     pl->sq_to_off = len_q8 < SEQ_DUE ? SEQ_DUE : len_q8;
@@ -3527,30 +3524,18 @@ static void step_strum(seq_t *s, int t, const uint8_t *nt, int n, int vel, uint3
                        const seq_sink_t *o)
 {
     player_t *pl = &s->player[t];
-    int i, j, m = 0, pat = s_pp(s, t, TP_P2), roll = s_pp(s, t, TP_P1), down;
-    uint8_t list[SN * 2];
+    int i, m = 0;
+    uint8_t list[SNOTES];
     const int shape = s_pp(s, t, TP_P3);
     if (n == 1 && shape > CH_HELD && shape < NCHORD)   /* a step's one note: KNOB 4's shape on it, as a key plays it */
         m = chord_shape(s, shape, nt[0], list);
     else if (n == 1 && pl->nchord)                /* (held: the chord held, on it: chord_at) */
         m = chord_at(s, pl->chord, pl->nchord, nt[0], list);
     else
-        for (i = 0; i < n && m < SN * 2; i++)
+        for (i = 0; i < n && m < SNOTES; i++)
             list[m++] = nt[i];
-    for (i = 1; i < m; i++) {         /* sorted up */
-        uint8_t v = list[i];
-        for (j = i; j > 0 && list[j - 1] > v; j--)
-            list[j] = list[j - 1];
-        list[j] = v;
-    }
-    down = pat == 1 || (pat == 2 && !(pl->arp_dir ^= 1)) || (pat == 3 && (rng_next(&s->rng) & 1u));
-    if (down)
-        for (i = 0; i < m / 2; i++) {
-            uint8_t v = list[i];
-            list[i] = list[m - 1 - i];
-            list[m - 1 - i] = v;
-        }
-    if (roll <= 0) {
+    strum_order(s, t, list, m);
+    if (s_pp(s, t, TP_P1) <= 0) {
         for (i = 0; i < m; i++)
             emit_note(s, t, list[i], vel, 0, tag + (uint32_t)i, len_q8, o);
         pl->nsroll = 0;
@@ -3683,6 +3668,7 @@ static void rec_hold(seq_t *s, int t, int note, int step)
         }
 }
 
+static void rec_step1(seq_t *s, int t, int note, int vel, int nudge);
 /* live recording: the key into the track's pattern at the quantised step */
 static void rec_key_on(seq_t *s, int t, int note, int vel)
 {
@@ -3697,8 +3683,11 @@ static void rec_key_on(seq_t *s, int t, int note, int vel)
     int32_t age = (int32_t)(tr->age > L ? L : tr->age) - (int32_t)s->ahead, ticks;
     int early = 0, own = 0, own_p = -1;
     step_t *st;
-    if (!tr->started)
+    if (!tr->started) {
+        if (s->key_how & KEY_CHORD)    /* (a pad whose first note started the take, in this same block: rec_go) */
+            rec_step1(s, t, note, vel, 0);
         return;
+    }
     if (age < 0) {                    /* (the look-ahead: this step has not sounded yet; the key came in the one
                                        * before, which is what the player heard) */
         p = loop_before(tp, p);
@@ -3742,22 +3731,14 @@ static void rec_key_on(seq_t *s, int t, int note, int vel)
         st->vel = (uint8_t)vel;
         st->len = 0;
         st->nudge = (int8_t)ticks;
-    } else {
-        for (i = 0; i < SN; i++)
-            if (st->note[i] == note)
-                break;
-        if (i == SN)
-            for (i = 0; i < SN; i++)
-                if (!st->note[i]) {
-                    st->note[i] = (uint8_t)note;
-                    break;
-                }
-    }
+    } else
+        step_add_note(st, note, t == AUX_PUNCH ? SN : SNOTES);   /* (no room for it: the step keeps what it has) */
     rec_hold(s, t, note, p);
 }
 
 static void rec_key_off(seq_t *s, int t, int note)
 {
+    uint8_t nt[SNOTES];
     int i, j;
     for (i = 0; i < 8; i++) {
         if (s->rec_note[i] != note || s->rec_dest[i] / NPATT != t)
@@ -3776,8 +3757,8 @@ static void rec_key_off(seq_t *s, int t, int note)
                 if (kit_has(st, note))
                     st->len = (uint8_t)len;
             } else
-                for (j = 0; j < SN; j++)
-                    if (st->note[j] == note)
+                for (j = step_notes(st, nt); j-- > 0; )
+                    if (nt[j] == note)
                         st->len = (uint8_t)len;
         }
         return;
@@ -3803,7 +3784,6 @@ static void rec_step1(seq_t *s, int t, int note, int vel, int nudge)   /* the no
     if (t == s->rec_target)
         s->ext_noted = 1;              /* (the take has a note: rec_key_on) */
     step_t *st = pat_stw(s->P, tp, 0);
-    int i;
     if (is_drum(s, t)) {
         if (step_empty(st)) {
             st->vel = (uint8_t)vel;
@@ -3817,17 +3797,8 @@ static void rec_step1(seq_t *s, int t, int note, int vel, int nudge)   /* the no
         st->vel = (uint8_t)vel;
         st->len = 0;
         st->nudge = (int8_t)nudge;
-    } else {
-        for (i = 0; i < SN; i++)
-            if (st->note[i] == note)
-                break;
-        if (i == SN)
-            for (i = 0; i < SN; i++)
-                if (!st->note[i]) {
-                    st->note[i] = (uint8_t)note;
-                    break;
-                }
-    }
+    } else
+        step_add_note(st, note, t == AUX_PUNCH ? SN : SNOTES);   /* (no room for it: the step keeps what it has) */
     rec_hold(s, t, note, 0);
     skip_add(&s->t[t], 0, note, is_drum(s, t));
 }
@@ -3875,6 +3846,19 @@ static void rec_count_in(seq_t *s, int t, int note, int vel)
     rec_step1(s, t, note, vel, ticks < -12 ? -12 : ticks);
 }
 
+/* a key pressed while recording: the note it starts a take with, comes just before one with, or adds to it */
+static __attribute__((noinline)) void rec_key(seq_t *s, int t, int note, int vel, const seq_sink_t *o)
+{
+    if (!s->rec || !s->playing)
+        return;
+    if (!s->count_in) {
+        if (s->rec_wait)
+            rec_go(s, t, note, vel, o);
+        else
+            rec_key_on(s, t, note, vel);
+    } else if (!s->rec_wait)
+        rec_count_in(s, t, note, vel);
+}
 /* a key on an instrument track, inside the interrupt; raw = not through the brain (the link track) */
 static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const seq_sink_t *o)
 {
@@ -3892,15 +3876,10 @@ static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const se
         phys_set(pl->phys, &pl->nphys, note, 0);
         return;
     }
-    if (on && s->rec && s->playing && !s->count_in) {
-        if (s->rec_wait)
-            rec_go(s, t, note, vel, o);
-        else
-            rec_key_on(s, t, note, vel);
-    } else if (on && s->rec && s->playing && s->count_in && !s->rec_wait) {
-        rec_count_in(s, t, note, vel);
-    } else if (!on)
+    if (!on)
         rec_key_off(s, t, note);      /* (a no-op unless the key was recorded) */
+    else if (!raw || !(s->key_how & KEY_CHORD))   /* (a conductor's pad, heard here: recorded on its own track only) */
+        rec_key(s, t, note, vel, o);
     if (on ? is_drum(s, t) : !(pl->phys[note >> 5] >> (note & 31) & 1u) &&
                              (is_drum(s, t) || (note <= NDRUM && pl->drums_down >> (note - 1) & 1u))) {
                                       /* a sound is held while its key is down, and let go as it was pressed: a kit's
@@ -3932,6 +3911,10 @@ static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const se
                 pl->latched = 0;
             }
             held_add(pl, note);
+            if (s->key_how & KEY_CHORD)   /* (KEYS chords: a pad's notes are the chord; keys of their own bring theirs) */
+                pl->arp_as_is = 1;
+            else if (!had_phys)
+                pl->arp_as_is = 0;
             pl->arp_vel = (uint8_t)vel;
             if (pl->arp_to_next == NEVER) {
                 pl->arp_i = 0;
@@ -3951,8 +3934,11 @@ static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const se
         }
         break;
     case PL_STRUM:
-        if (on && had_phys)           /* a second key held and more: the keys held are the chord, as they are */
-            strum_learn(s, t, raw, vel, o);
+        if (on && (s->key_how & KEY_CHORD)) {   /* a pad: its last note strums them all */
+            if (!(s->key_how & KEY_MORE))
+                strum_learn(s, t, raw, vel, 1, o);
+        } else if (on && had_phys)    /* a second key held and more: the keys held are the chord, as they are */
+            strum_learn(s, t, raw, vel, 0, o);
         else if (on)
             maestro_play(s, t, shifted, vel, o);
         else if (!s_pp(s, t, TP_P4) && !pl->nphys)
@@ -3973,8 +3959,8 @@ static void key_in(seq_t *s, int t, int note, int on, int vel, int raw, const se
             player_note_off(s, t, shifted, TAG_KEY | (uint32_t)note, o);
         break;
     }
-    if (on && t == brain_src(s)) {                    /* the FOLLOW track: its held keys are the chord */
-        uint8_t nt[SN];
+    if (on && t == brain_src(s) && !(s->key_how & KEY_MORE)) {   /* the FOLLOW track: its held keys are the chord */
+        uint8_t nt[SNOTES];
         int n = held_notes(pl->phys, nt);
         if (n)
             brain_set_near_notes(s, nt, n);
@@ -4027,6 +4013,13 @@ static void keys_all_off(seq_t *s, int t, const seq_sink_t *o)
     pl->nsroll = 0;
     pl->sroll_to_next = NEVER;
 }
+/* the keys m (a bit a note) let go */
+static __attribute__((noinline)) void keys_up(seq_t *s, int t, const uint32_t *m, int raw, const seq_sink_t *o)
+{
+    for (int n = 1; n < 128; n++)
+        if (m[n >> 5] >> (n & 31) & 1u)
+            key_in(s, t, n, 0, 1, raw, o);
+}
 /* the keys held on track t let go as if lifted (a track left, a USB keyboard gone; KQ_LETGO): a held arp plays on,
  * and an arp on the steps; the rest end as a key's release ends them (keys_all_off, the transport's stop, ended every
  * arp: a tester's, at a turn of ALGORITHM, 2026-12-04) */
@@ -4041,9 +4034,7 @@ static void keys_let_go(seq_t *s, int t, const seq_sink_t *o)
             midi_off(s, t, kit_note0(s->par[t]) + i, o);
         }
     pl->drums_down = 0;
-    for (int n = 1; n < 128; n++)
-        if (pl->phys[n >> 5] >> (n & 31) & 1u)
-            key_in(s, t, n, 0, 1, 0, o);
+    keys_up(s, t, pl->phys, 0, o);
     for (int w = 0; w < 4; w++)
         pl->phys[w] = 0;
     pl->nphys = 0;
@@ -4055,21 +4046,29 @@ static void brain_key_in(seq_t *s, int note, int on, const seq_sink_t *o)
 {
     if (note < 1 || note > 127)
         return;
+    if (s->brain_on != s->brain_link) {       /* (the link turned while keys are held: the track they play lets go) */
+        if (s->brain_on)
+            keys_up(s, s->brain_on - 1, s->brain_phys, 1, o);
+        s->brain_on = s->brain_link;
+    }
     phys_set(s->brain_phys, 0, note, on);
-    if (s->rec && s->playing && !s->count_in && !s->rec_wait) {   /* live record: the chords go on its steps */
+    if ((on && (s->key_how & KEY_CHORD)) ||   /* (a pad starts a take that waits for a note, and may come just before its
+                                               * first step, as an instrument's keys) */
+        (s->rec && s->playing && !s->count_in && !s->rec_wait)) {   /* live record: the chords go on its steps */
         if (on)
-            rec_key_on(s, AUX_BRAIN, note, 100);
+            rec_key(s, AUX_BRAIN, note, 100, o);
         else
             rec_key_off(s, AUX_BRAIN, note);
     }
-    if (on) {
-        uint8_t nt[SN];
+    if (on && !(s->key_how & KEY_MORE) &&     /* (a pad: once, with its last note; a track leading keeps the lead) */
+        !((s->key_how & KEY_CHORD) && brain_src(s) >= 0)) {
+        uint8_t nt[SNOTES];
         int n = held_notes(s->brain_phys, nt);
         brain_set_root(s, n ? nt[0] : note);
         brain_set_chord(s, nt, n);    /* (one key: its diatonic triad) */
     }
-    if (s->brain_link >= 1 && s->brain_link <= NTRK)
-        key_in(s, s->brain_link - 1, note, on, 100, 1, o);
+    if (s->brain_on)
+        key_in(s, s->brain_on - 1, note, on, 100, 1, o);
 }
 
 /* a punch key: the bit moved to its target's octave; recorded into the PUNCH track while rec is on */
@@ -4097,8 +4096,8 @@ static void key_queue(seq_t *s, int kind, int trk, int note, int on, int vel)
     uint8_t w = s->kq_w, n = (uint8_t)((w + 1) & 31);
     if (n == s->kq_r)
         return;                       /* full: the key is lost */
-    s->kq[w] = (uint32_t)kind << 28 | (uint32_t)(trk & 15) << 20 | (uint32_t)(note & 127) << 8 |
-               (uint32_t)(on ? 0x80 : 0) | (uint32_t)(vel & 127);
+    s->kq[w] = (uint32_t)kind << 28 | (uint32_t)(trk & 15) << 20 | (uint32_t)(on & (KEY_CHORD | KEY_MORE)) << 16 |
+               (uint32_t)(note & 127) << 8 | (uint32_t)(on ? 0x80 : 0) | (uint32_t)(vel & 127);
     s->kq_w = n;
 }
 
@@ -4109,6 +4108,7 @@ static void keys_play(seq_t *s, const seq_sink_t *o)
         int kind = (int)(e >> 28), trk = (int)(e >> 20 & 15), note = (int)(e >> 8 & 127), on = (e & 0x80) != 0,
             vel = (int)(e & 127);
         s->kq_r = (uint8_t)((s->kq_r + 1) & 31);
+        s->key_how = (uint8_t)(e >> 16 & (KEY_CHORD | KEY_MORE));
         switch (kind) {
         case KQ_KEY: case KQ_MIDI:    /* (a key from MIDI in: quiet, and its player too till the FM-1's own key) */
             if (on && trk < NTRK)
@@ -4132,6 +4132,7 @@ static void keys_play(seq_t *s, const seq_sink_t *o)
         default: break;
         }
     }
+    s->key_how = 0;                   /* (a track let go outside the queue: no chord) */
 }
 
 /* ------------------------------------------------------------ transport --- */
@@ -5106,8 +5107,8 @@ void seq_maestro_record(seq_t *s, int trk, const uint8_t *notes, int n)
     if (trk < 0 || trk >= NTRK)
         return;
     pl = &s->player[trk];
-    if (n > SN * 2)
-        n = SN * 2;
+    if (n > SNOTES)
+        n = SNOTES;
     pl->nchord = 0;
     for (i = 0; i < n; i++)
         pl->chord[i] = notes[i];
@@ -5165,7 +5166,6 @@ void seq_rec_knob(seq_t *s, int trk, int param, int val)
 int seq_step_rec(seq_t *s, int trk, int step, int note, int vel)
 {
     step_t *st;
-    int i;
     if (trk < 0 || trk >= NSEQT || step < 0 || step >= NSTEP || note < 1 || note > 127)
         return 0;
     st = pat_stw(s->P, tpat(s, trk), step);
@@ -5185,21 +5185,14 @@ int seq_step_rec(seq_t *s, int trk, int step, int note, int vel)
         st->len = 0;
         return 1;
     }
-    for (i = 0; i < SN; i++)
-        if (st->note[i] == note)
-            return 0;
-    for (i = 0; i < SN; i++)
-        if (!st->note[i]) {
-            st->note[i] = (uint8_t)note;
-            return 1;
-        }
-    return 0;
+    return step_add_note(st, note, SNOTES) > 0;
 }
 
 int seq_step_add_notes(seq_t *s, int trk, int step, const uint8_t *notes, int n, int vel)
 {
+    uint8_t nt[SNOTES];
     step_t *st;
-    int i, k = 0;
+    int i;
     if (trk < 0 || trk >= NSEQT || step < 0 || step >= NSTEP)
         return 0;
     st = pat_stw(s->P, tpat(s, trk), step);
@@ -5212,9 +5205,7 @@ int seq_step_add_notes(seq_t *s, int trk, int step, const uint8_t *notes, int n,
         st->vel = (uint8_t)(vel > 127 ? 127 : vel);
     if (is_drum(s, trk))
         return __builtin_popcount(kit_mask(st));
-    for (i = 0; i < SN; i++)
-        k += st->note[i] != 0;
-    return k;
+    return step_notes(st, nt);
 }
 
 void seq_bar_go(seq_t *s, int trk, int go, int from, int to)

@@ -290,10 +290,10 @@ static uint32_t ctl_put_str(uint8_t *dst, const char *s, uint32_t max)
 
 /* ---- Always-mirrored Row 2 + FM-1 Top 4 Encoders (Row 1) ---- */
 /* Map internal PAGE_NAME enum to stable LCP v1 wire page IDs
- * (P_EUC=38, Record Settings=39, Held Step=40, P_NOFX=41) */
+ * (P_EUC=38, Record Settings=39, Held Step=40, P_NOFX=41, P_PADS=42) */
 static uint8_t ctl_wire_page(uint8_t p)
 {
-    return p < P_EUC ? p : p == P_EUC ? 38u : p == P_NOFX ? 41u : (uint8_t)(p - 1u);
+    return p < P_EUC ? p : p == P_EUC ? 38u : p == P_NOFX ? 41u : p == P_PADS ? 42u : (uint8_t)(p - 1u);
 }
 
 static uint8_t ctl_r2_page(void)
@@ -1319,7 +1319,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                 }
             } else if (a[0] == AUX_BRAIN || a[0] == AUX_WEAVE) {
                 int ok = ui.page == P_ENGINE ||
-                         (a[0] == AUX_BRAIN && (ui.page == P_PLAY || ui.page == P_SUB)) ||
+                         (a[0] == AUX_BRAIN && (ui.page == P_PLAY || ui.page == P_SUB || ui.page == P_PADS)) ||
                          (steps_page(ui.page) && ctl.tw_trk > 0);
                 if (!ok) { ui.page = P_ENGINE; ui.touched = -1; }
             }

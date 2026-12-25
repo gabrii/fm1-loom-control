@@ -2987,12 +2987,12 @@ static void tartan_tests(void)
     check("tartan: every chord and wave set finite, under full scale", ok && top < 1.0f);
     {   /* the conductor's chords: in C major, "in key" on D plays D F A C (a minor seventh); "conductor" on a G chord, C
          * played, voices G B D from C up: D G B and D again */
-        static const struct { int ch, note; uint32_t chord; float on[4], off; } C[2] = {
-            {TT_INKEY, 62, 0, {293.66f, 349.23f, 440.0f, 523.25f}, 369.99f},
-            {TT_COND, 60, 67u | 71u << 8 | 74u << 16, {293.66f, 392.0f, 493.88f, 587.33f}, 261.63f}};
+        static const struct { int ch, note; uint8_t chord[3]; int n; float on[4], off; } C[2] = {
+            {TT_INKEY, 62, {0}, 0, {293.66f, 349.23f, 440.0f, 523.25f}, 369.99f},
+            {TT_COND, 60, {67, 71, 74}, 3, {293.66f, 392.0f, 493.88f, 587.33f}, 261.63f}};
         for (int c = 0; c < 2; c++) {
             float lo = 1e9f, off;
-            synth_conductor(0, 0xAB5u, C[c].chord);
+            synth_conductor(0, 0xAB5u, C[c].chord, C[c].n);
             reset();
             sound_default(par[0], EG_TARTAN);
             par[0][TP_E1] = (uint8_t)C[c].ch;
@@ -3016,7 +3016,7 @@ static void tartan_tests(void)
             check(c ? "tartan conductor: C played on a G chord voices D G B D" : "tartan in key: D in C major plays D F A C",
                   finite && lo > off * 10.0f);
         }
-        synth_conductor(0, 0xFFFu, 0);
+        synth_conductor(0, 0xFFFu, 0, 0);
     }
     check("tartan: its pages' names", !strcmp(tp_info(TP_E1, EG_TARTAN)->name, "chord") &&
           !strcmp(tp_info(TP_X1, EG_TARTAN)->name, "waves") && !strcmp(tp_info(TP_KSYNC, EG_TARTAN)->name, "morph"));

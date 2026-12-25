@@ -249,6 +249,7 @@ object LcpConstants {
         wirePage in 10..15 -> "ENV"
         wirePage == 16 || wirePage == 17 || wirePage == 18 || wirePage == 21 || wirePage == 41 -> "FX"
         wirePage == 22 || wirePage == 23 -> "LFO"
+        wirePage == 42 -> if (uiTrack1 == AUX_BRAIN + 1) "EDIT" else "ARP"
         wirePage in 24..27 -> "ARP"
         wirePage == 19 || wirePage == 20 || wirePage in 28..36 -> "GLO"
         wirePage == 39 -> "REC"
@@ -265,7 +266,7 @@ object LcpConstants {
         27 to "Weave", 28 to "Mix", 29 to "Master EQ", 30 to "Master FX",
         31 to "Master filter", 32 to "Master out", 33 to "LFO",
         34 to "Setup", 35 to "Voices", 36 to "Debug", 37 to "Lanes", 38 to "Euclid",
-        39 to "Record Settings", 40 to "Step Edit", 41 to "Effects",
+        39 to "Record Settings", 40 to "Step Edit", 41 to "Effects", 42 to "Pads",
     )
 
     val DRUM_COLORS: IntArray = intArrayOf(5, 9, 13, 12, 56, 37, 41, 48, 52, 21, 28)
