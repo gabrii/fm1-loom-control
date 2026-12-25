@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "chords.h"
+#include "pattern.h"
 #include "padsets.h"
 uint32_t pat_lock(void) { return 0; }   /* (pattern.c's page lock: no interrupt here) */
 void pat_unlock(uint32_t f) { (void)f; }
@@ -12,6 +13,10 @@ static const char *const NOTE_NAME[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", 
 static const char *const SUF[CQ_N - 1] = {"", "m", "7", "maj7", "m7", "dim", "aug", "sus2", "sus4", "dim7",
                                           "m7b5", "6", "m6", "add9", "madd9", "7sus4", "mMaj7", "5", "9", "m9",
                                           "maj9", "m11"};
+/* the fixed shapes of strum's CHORD, as main had them: how many notes, then semitones above the root */
+static const uint8_t SEMI[CH_COND - CH_FIXED][6] = {
+    {3, 0, 4, 7}, {3, 0, 3, 7}, {2, 0, 7}, {4, 0, 4, 7, 9}, {4, 0, 3, 7, 9}, {4, 0, 4, 7, 10}, {4, 0, 4, 7, 11},
+    {4, 0, 3, 7, 10}, {3, 0, 3, 6}, {3, 0, 4, 8}, {5, 0, 4, 7, 10, 14}, {5, 0, 3, 7, 10, 14}, {4, 0, 4, 7, 14}};
 static const uint8_t FIXED_Q[CH_COND - CH_FIXED] = {
     CQ_MAJ, CQ_MIN, CQ_5, CQ_6, CQ_M6, CQ_7, CQ_MAJ7, CQ_M7, CQ_DIM, CQ_AUG, CQ_9, CQ_M9, CQ_ADD9};
 
@@ -22,6 +27,14 @@ static void fail(const char *what)
 }
 #define CHECK(c) do { if (!(c)) fail(#c); } while (0)
 
+static unsigned pcs_of(int q)                        /* a quality's pitch classes, its root at bit 0 */
+{
+    uint8_t nt[SNOTES];
+    unsigned m = 0;
+    for (int i = notes_unpack(chord_of(q, 60), nt); i-- > 0; )
+        m |= 1u << (nt[i] % 12);
+    return m;
+}
 static void full_name(const uint8_t *n, int k, char *b)
 {
     int root = 0, sh;
@@ -72,20 +85,19 @@ int main(void)
 
     CHECK(CH_HELD == 0 && CH_TRIAD == 1 && CH_7TH == 2 && CH_9TH == 3 && CH_SSUS2 == 4 && CH_SSUS4 == 5);
     CHECK(CH_FIXED == 6 && CH_COND == 19 && NCHORD == 20);
-    CHECK(!strcmp(CHORD_N[0], "held") && !strcmp(CHORD_N[6], "maj") && !strcmp(CHORD_N[8], "5"));
-    CHECK(!strcmp(CHORD_N[18], "add9") && !strcmp(CHORD_N[19], "cond"));
     CHECK(CH_STEPS[3][2] == 1 && CH_STEPS[4][2] == 3);
     CHECK(CQ_MAJ == 1 && CQ_MIN == 2 && CQ_5 == 18 && CQ_9 == 19 && CQ_M9 == 20 && CQ_MAJ9 == 21 && CQ_M11 == 22);
-    CHECK(CH_SEMI[12][4] == 14 && CH_MASK[CQ_ADD9 - 1] == (1u | 1u << 2 | 1u << 4 | 1u << 7));
     CHECK(!chord_full(CQ_5) && chord_full(CQ_9) && chord_full(CQ_M9) && chord_full(CQ_DIM7));
 
     for (i = 0; i < CH_COND - CH_FIXED; i++) {
-        int q = FIXED_Q[i], n = CH_SEMI[i][0], k;
+        int q = FIXED_Q[i], n = SEMI[i][0], k;
         CHECK(q > CQ_NONE && q < CQ_N);
-        CHECK(ch_pcs(i) == CH_MASK[q - 1]);
+        CHECK(CH_QUAL[i] == q && notes_unpack(chord_of(q, 60), nts) == n);
+        for (k = 0; k < n; k++)
+            CHECK(nts[k] == 60 + SEMI[i][1 + k]);
         for (r = 0; r < 12; r++) {
             for (k = 0; k < n; k++)
-                nts[k] = (uint8_t)(48 + r + CH_SEMI[i][1 + k]);
+                nts[k] = (uint8_t)(48 + r + SEMI[i][1 + k]);
             sh = chord_find(nts, n, &root);
             if (sh != q || root != r) {
                 printf("FAIL fixed %d root %d -> q %d root %d\n", i, r, sh, root);
@@ -179,8 +191,8 @@ int main(void)
         for (q = CQ_MAJ9; q < CQ_N; q++)
             for (o = 1; o < CQ_N; o++)
                 for (r = 0; r < 12; r++) {
-                    unsigned m = CH_MASK[o - 1];
-                    CHECK(o == q || ((m << r | m >> (12 - r)) & 0xFFFu) != CH_MASK[q - 1]);
+                    unsigned m = pcs_of(o);
+                    CHECK(o == q || ((m << r | m >> (12 - r)) & 0xFFFu) != pcs_of(q));
                 }
     }
 

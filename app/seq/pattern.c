@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* LOOM-8 pattern store: the plain-data helpers of pattern.h (main loop side; the sequencer only reads). */
 #include "pattern.h"
+#include "chords.h"
 
 /* the value a component starts with (the notebook p. 139, 0-based): pulse 4, hold 4, multiply 2, velocity 64,
  * ramps 4 iterations, random 4, portamento 40 %, bend down-up, tonality 4 (fifth up), jump to 13, skips: a
@@ -734,4 +735,36 @@ void pattern_woven(patterns_t *P, tpat_t *out, const tpat_t *a, int ak, const tp
         else if (pat_has(out, i))
             zero(pat_stw(P, out, i), sizeof(step_t));
     }
+}
+
+/* ------------------------------------------------------------ chords.h --- */
+static const uint16_t CH_MASK[CQ_N - 1] = {
+    0x091, 0x089, 0x491, 0x891, 0x489, 0x049, 0x111, 0x085, 0x0A1, 0x249,
+    0x449, 0x291, 0x289, 0x095, 0x08D, 0x4A1, 0x889, 0x081, 0x495, 0x48D, 0x895, 0x4A9};
+int chord_find(const uint8_t *notes, int n, int *root)
+{
+    uint32_t pcs = 0;
+    int i, v, q, last = -1;
+    if (n < 2)
+        return 0;
+    for (i = 0; i < n; i++)
+        pcs |= 0x1001u << notes[i] % 12;             /* (twice, an octave apart: any root's twelve in one shift) */
+    for (;; last = v) {
+        v = 256;
+        for (i = 0; i < n; i++)                      /* the next note up */
+            if (notes[i] > last && notes[i] < v)
+                v = notes[i];
+        if (v == 256)
+            return 0;
+        *root = v % 12;
+        for (q = 1; q < CQ_N; q++)
+            if ((pcs >> *root & 0xFFFu) == CH_MASK[q - 1])
+                return q;
+    }
+}
+uint32_t chord_of(int q, int root)
+{
+    const uint32_t ninth = 1u << CQ_ADD9 | 1u << CQ_MADD9 | 1u << CQ_9 | 1u << CQ_M9 | 1u << CQ_MAJ9;
+    const uint32_t up = q == CQ_M11 ? 1u << 5 : (ninth >> q & 1u) << 2;   /* (what goes up an octave) */
+    return NOTES_WIDE | (uint32_t)root << 24 | (CH_MASK[q - 1] ^ up ^ up << 12) >> 1;
 }

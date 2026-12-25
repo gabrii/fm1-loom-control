@@ -118,7 +118,10 @@ COLD = {
                       "modpats_init", "mod_lanes", "mod_lane_find", "mod_lane_add",
                       # (2026-12-04: the step pages: taken, freed, copied, counted; a write, never a read)
                       "pat_stw", "pat_page_new", "pat_free", "pat_copy", "pat_pages_free", "pages_used",
-                      "mod_lane_drop", "mod_lane_retarget"],   # (the pages', a pool's)   # (the UI's edits, a recording's lanes, a step's weave)
+                      "mod_lane_drop", "mod_lane_retarget",   # (the pages', a pool's)
+                      # (a step's notes, a list's, a chord's and its name: once a step, a key or a screen)
+                      "note_at", "note_once", "note_del", "note_list", "notes_pack", "notes_unpack", "step_notes",
+                      "step_put", "step_add_note", "step_shift", "chord_find", "chord_of"],   # (the UI's edits, a recording's lanes, a step's weave)
     "seq/seq.c": ["fire_notes", "key_in", "seq_init", "bar_end", "do_start", "emit_drum", "rec_key_off",
                   "rec_key_on", "restart", "track_reset", "seq_rec_pos", "deg_to_note", "seq_cue_pattern",
                   "arp_stop", "keys_all_off", "seq_bar_go", "scene_read", "jump_set", "arp_fire", "kit_group",

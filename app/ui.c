@@ -2515,7 +2515,7 @@ static void pad_down(int k, int w, int how)      /* how: KM_PLAY, or KM_STEPCHOR
         }
     if (ann_on()) {                              /* (the screen reader: the chord; its notes and the track's, asked) */
         char t[24];
-        pad_name(s_cat(s_num(t, "pad ", (uint32_t)w + 1u), " "), w, CH_SUF);
+        pad_name(s_cat(s_num(t, "pad ", (uint32_t)w + 1u), " "), w, 0);
         ann_later(t, 0, 150u, plat_ms());
     }
 }
@@ -7681,18 +7681,13 @@ static void sp_page(void)
     if (sel_trk() == AUX_BRAIN && (ui.page == P_ENGINE || ui.page == P_PLAY || ui.page == P_SUB)) {
                                                      /* (as draw_brain: a named chord, else the key and scale, then the tones) */
         uint8_t nt[SNOTES];
-        int n = notes_unpack(seq.brain_chord, nt), root = 0, sh, i, key = seq.brain_key % 12, sc = seq.brain_scale % NBS;
-        sh = brain_headline_shape(nt, n, &root);
+        const int n = notes_unpack(seq.brain_chord, nt);
+        char nm[40], *e;
+        int i;
         sp_cat(". ");
-        if (sh) {
-            char nm[16];
-            s_cat(s_cat(nm, NOTE_NAME[root]), CH_SUF[sh - 1]);
-            sp_cat(nm);
-            sp_cat(" in ");
-        }
-        sp_cat(NOTE_NAME[key]);
-        sp_cat(" ");
-        sp_cat(BS_NAME[sc]);
+        e = brain_headline(nm, nt, n);
+        brain_scale_put(e > nm ? s_cat(e, " in ") : e);
+        sp_cat(nm);
         for (i = 0; i < n; i++) {
             sp_cat(i ? " " : ", ");
             sp_cat(NOTE_NAME[nt[i] % 12]);
@@ -7800,7 +7795,7 @@ static void sp_main(void)
         if (ui.page == P_PADS) {                 /* the pad pressed last, its notes; what the track that plays them holds */
             char b[40];
             if (ui.pad_sel) {
-                s_cat(pad_name(s_cat(s_num(b, "pad ", ui.pad_sel), " "), ui.pad_sel - 1, CH_SUF), ": ");
+                s_cat(pad_name(s_cat(s_num(b, "pad ", ui.pad_sel), " "), ui.pad_sel - 1, 0), ": ");
                 sp_cat(b);
                 sp_pitches(nt, pad_get(ui.pad_sel - 1, nt));
             } else

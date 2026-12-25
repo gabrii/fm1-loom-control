@@ -193,6 +193,10 @@ static int deg_to_note(int deg, int key, uint16_t mask)
 
 static int clamp_note(int n) { return n < 0 ? 0 : n > 127 ? 127 : n; }
 static uint16_t scale_mask(int scale) { return BRAIN_SCALE[scale >= 0 && scale < NBS ? scale : BS_CHROMATIC]; }
+static __attribute__((noinline)) uint16_t brain_mask(const seq_t *s)   /* the conductor's scale */
+{
+    return scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
+}
 static int in_scale(int note, int key, uint16_t mask) { return mask >> mod12(note - key) & 1u; }
 
 int scale_step(int note, int key, int scale, int steps)
@@ -733,12 +737,17 @@ static void brain_chord_of_root(seq_t *s, int root)
     t[2] = (uint8_t)scale_step(root, s->brain_key, s->brain_scale, 4);
     s->brain_chord = chord_word(t, 3);
 }
+/* the root note the degree stands for (what pressing it on the conductor's keys sets): brain_set_root undone */
+int seq_brain_root(const seq_t *s)
+{
+    const uint16_t mask = brain_mask(s);
+    const int key = s->brain_key % 12;
+    return deg_to_note(note_to_deg(60 + key, key, mask) + brain_deg(s), key, mask);
+}
 /* the chord the conductor's own state implies (a scene stores no chord): the triad on its degree */
 static void brain_chord_from_deg(seq_t *s)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int key = s->brain_key % 12, base = note_to_deg(60 + key, key, mask);
-    brain_chord_of_root(s, deg_to_note(base + brain_deg(s), key, mask));
+    brain_chord_of_root(s, seq_brain_root(s));
 }
 /* the chord an event sets: 2..SNOTES notes are the chord as played; one note is its diatonic triad */
 static void brain_set_chord(seq_t *s, const uint8_t *nt, int n)
@@ -806,28 +815,23 @@ static int brain_note(const seq_t *s, int t, int note)
 }
 
 /* the degree a chord root sets: its distance in scale degrees from the tonic in middle C's octave */
+static __attribute__((noinline)) int root_deg(const seq_t *s, int root)
+{
+    const uint16_t mask = brain_mask(s);
+    return note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+}
 static void brain_set_root(seq_t *s, int root)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int d = note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+    int d = root_deg(s, root);
     d = d < -64 ? -64 : d > 63 ? 63 : d;
     s->brain_deg = (uint8_t)(int8_t)d;
-}
-
-/* the root note the degree stands for (what pressing it on the conductor's keys sets): brain_set_root undone */
-int seq_brain_root(const seq_t *s)
-{
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int key = s->brain_key % 12;
-    return deg_to_note(note_to_deg(60 + key, key, mask) + brain_deg(s), key, mask);
 }
 
 /* the degree a FOLLOW track's note sets: its place in the scale whatever its octave, the nearer way (in C major a
  * G is 4 down, an F 3 up), so a bass line moves the others as little as a chord would */
 static void brain_set_near(seq_t *s, int root)
 {
-    uint16_t mask = scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR);
-    int n = mask_len(mask), d = note_to_deg(root, s->brain_key, mask) - note_to_deg(60 + s->brain_key, s->brain_key, mask);
+    int n = mask_len(brain_mask(s)), d = root_deg(s, root);
     if (n < 1)
         n = 7;
     d = ((d % n) + n) % n;
@@ -1487,7 +1491,7 @@ static int ramp_degree(seq_t *s, int t, int cv, int kind)
     if (cv > 8)
         cv = 8;
     n = cv % 5 + 2;
-    span = mask_len(scale_mask(s->brain_scale < NBS ? s->brain_scale : BS_MAJOR)) * (cv < 5 ? 1 : 3);
+    span = mask_len(brain_mask(s)) * (cv < 5 ? 1 : 3);
     if (kind == SC_RANDOM)
         i = (int)(rng_next(&tr->rng) % (uint32_t)n);
     else
@@ -3369,10 +3373,10 @@ static int chord_shape(const seq_t *s, int shape, int key, uint8_t *at)
         shape = CH_TRIAD;
     }
     if (shape >= CH_FIXED && shape < CH_COND) {
-        const uint8_t *c = CH_SEMI[shape - CH_FIXED];
-        for (int i = 0; i < c[0]; i++)
-            at[i] = (uint8_t)clamp_note(key + c[1 + i]);
-        return c[0];
+        const int n = notes_unpack(chord_of(CH_QUAL[shape - CH_FIXED], 1), at);
+        for (int i = 0; i < n; i++)
+            at[i] = (uint8_t)clamp_note(key + at[i] - 1);
+        return n;
     }
     {
         const int sc = s->brain_scale < NBS && s->brain_scale != BS_CHROMATIC ? s->brain_scale : BS_MAJOR, k = s->brain_key % 12;
@@ -4009,6 +4013,13 @@ static void keys_all_off(seq_t *s, int t, const seq_sink_t *o)
     pl->nsroll = 0;
     pl->sroll_to_next = NEVER;
 }
+/* the keys m (a bit a note) let go */
+static __attribute__((noinline)) void keys_up(seq_t *s, int t, const uint32_t *m, int raw, const seq_sink_t *o)
+{
+    for (int n = 1; n < 128; n++)
+        if (m[n >> 5] >> (n & 31) & 1u)
+            key_in(s, t, n, 0, 1, raw, o);
+}
 /* the keys held on track t let go as if lifted (a track left, a USB keyboard gone; KQ_LETGO): a held arp plays on,
  * and an arp on the steps; the rest end as a key's release ends them (keys_all_off, the transport's stop, ended every
  * arp: a tester's, at a turn of ALGORITHM, 2026-12-04) */
@@ -4023,9 +4034,7 @@ static void keys_let_go(seq_t *s, int t, const seq_sink_t *o)
             midi_off(s, t, kit_note0(s->par[t]) + i, o);
         }
     pl->drums_down = 0;
-    for (int n = 1; n < 128; n++)
-        if (pl->phys[n >> 5] >> (n & 31) & 1u)
-            key_in(s, t, n, 0, 1, 0, o);
+    keys_up(s, t, pl->phys, 0, o);
     for (int w = 0; w < 4; w++)
         pl->phys[w] = 0;
     pl->nphys = 0;
@@ -4038,9 +4047,8 @@ static void brain_key_in(seq_t *s, int note, int on, const seq_sink_t *o)
     if (note < 1 || note > 127)
         return;
     if (s->brain_on != s->brain_link) {       /* (the link turned while keys are held: the track they play lets go) */
-        for (int n = 1; s->brain_on && n < 128; n++)
-            if (s->brain_phys[n >> 5] >> (n & 31) & 1u)
-                key_in(s, s->brain_on - 1, n, 0, 100, 1, o);
+        if (s->brain_on)
+            keys_up(s, s->brain_on - 1, s->brain_phys, 1, o);
         s->brain_on = s->brain_link;
     }
     phys_set(s->brain_phys, 0, note, on);

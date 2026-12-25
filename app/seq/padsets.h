@@ -50,13 +50,9 @@ static inline int pad_quality(int set, int pad)      /* CQ_* */
     return q < CQ_MMAJ7 ? q : q + 2;
 }
 static inline int pad_root(int set, int pad, int key) { return (key + PADSETS[set][pad]) % 12; }   /* its pitch class */
-/* a pad's notes from the lowest, on keys whose first is LOW (1 to 116), as a step's packed ones (pattern.h NOTES_WIDE); how
- * many (what is past 127 is left out) */
+/* a pad's notes from the lowest, on keys whose first is LOW (1 to 116); how many (what is past 127 is left out) */
 static inline int pad_notes(int set, int pad, int key, int low, uint8_t *nt)
 {
-    const int q = pad_quality(set, pad);
-    const uint32_t ninth = 1u << CQ_ADD9 | 1u << CQ_MADD9 | 1u << CQ_9 | 1u << CQ_M9 | 1u << CQ_MAJ9;
-    const uint32_t m = CH_MASK[q - 1], up = q == CQ_M11 ? 1u << 5 : (ninth >> q & 1u) << 2;   /* (what goes up an octave) */
-    return notes_unpack(NOTES_WIDE | (uint32_t)(low + (pad_root(set, pad, key) + 120 - low) % 12) << 24 | (m ^ up ^ up << 12) >> 1, nt);
+    return notes_unpack(chord_of(pad_quality(set, pad), low + (pad_root(set, pad, key) + 120 - low) % 12), nt);
 }
 #endif

@@ -136,6 +136,10 @@ static const char *const CANE_N[NCANE] = {"pluck", "bow", "reed", "flute", "bell
 static const char *const VOILE_N[NVOILE] = {"vosim", "vowel", "choir", "whisper"};
 static const char *const LACE_N[NLACE] = {"bar", "marimba", "church", "glass", "plate", "string", "wood", "gong", "bowl"};
 static const char *const LACEX_N[NLX] = {"mallet", "noise", "bow"};
+/* strum's CHORD (chords.h): words follow the scale, chord symbols are fixed */
+static const char *const CHORD_N[NCHORD] = {"held", "triad", "7th", "9th", "sus2", "sus4",
+                                            "maj", "m", "5", "6", "m6", "7", "maj7", "m7", "dim", "aug", "9", "m9", "add9",
+                                            "cond"};
 static const char *const TT_CHORD_N[TT_NCHORD] = {"octaves", "fifth", "minor", "min7", "min9", "min11", "major", "maj7",
                                                   "maj9", "sus4", "6/9", "min6", "10th", "dom7", "7b9", "half-dim",
                                                   "in key", "cond"};   /* ("cond": the conductor's chord) */
