@@ -6,6 +6,7 @@ import com.example.loom8control.engine.LoomControlEngine
 import com.example.loom8control.engine.MenuRowKind
 import com.example.loom8control.engine.OptionsUi
 import com.example.loom8control.protocol.LcpConstants
+import com.example.loom8control.ui.scrollToShow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -275,6 +276,37 @@ class LoomClipboardEngineTest {
         assertEquals("another list: its rows are on their way", listOf(null, null), engine.buildUiState().menu?.rows)
         menu(0, 7, 0, 0, "")
         assertNull(engine.buildUiState().menu)
+    }
+
+    @Test
+    fun rowsAreInCapitalsAsOnTheFm1() {
+        boot()
+        menu(1, 5, 0, 4, "Mix")
+        row(5, 0, 3, "Settings"); row(5, 1, 1, "Mix"); row(5, 2, 4, "pan", "0"); row(5, 3, 0, "nothing found")
+        assertEquals(listOf("SETTINGS", "Mix", "PAN", "nothing found"), engine.buildUiState().menu!!.rows.map { it?.name })
+        menu(1 or LcpConstants.MF_FILES, 6, 1, 1, "Samples"); row(6, 0, 2, "kick.wav")
+        assertEquals("a file is as it's called", "kick.wav", engine.buildUiState().menu!!.rows[0]?.name)
+    }
+
+    @Test
+    fun aSwitchIsFlippedByATap() {
+        boot()
+        menu(1, 5, 0, 3, "Engine")
+        val switch = 4 or LcpConstants.MR_LIST or LcpConstants.MR_AMOUNT
+        row(5, 0, switch, "MIDI OUT", "on"); row(5, 1, switch or LcpConstants.MR_OFF, "KIT FILTER", "off")
+        row(5, 2, 4 or LcpConstants.MR_LIST, "CLICK", "off")
+        assertEquals("only what SEL switches", listOf(true, true, false), engine.buildUiState().menu!!.rows.map { it?.isSwitch })
+        engine.menuTap(0); engine.menuTap(1); engine.menuTap(2)
+        assertEquals(listOf(listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0)), sent())
+    }
+
+    @Test
+    fun theListScrollsNoFurtherThanTheSelectedRowTakes() {
+        fun to(row: Int, scroll: Int) = scrollToShow(row * 62..row * 62 + 56, scroll, height = 300, over = 36, under = 6)
+        assertEquals("in view already", 0, to(row = 3, scroll = 0))
+        assertEquals("a line further down, then another", listOf(10, 72, 134), listOf(to(4, 0), to(5, 10), to(6, 72)))
+        assertEquals("up again: only once it's under the section's name", listOf(134, 88), listOf(to(3, 134), to(2, 134)))
+        assertEquals("never above the top", 0, to(row = 0, scroll = 88))
     }
 
     @Test

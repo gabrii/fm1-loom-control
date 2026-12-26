@@ -1438,6 +1438,15 @@ def test_menu_mirror():
     _, msgs = run_scenario(turn)
     vals = [m["val"] for m in msgs if m.get("msg") == MSG_MENU_ROW and m["gen"] == h3["gen"] and m["row"] == v]
     assert len(set(vals)) >= 2 and menu_state(msgs)[0]["flags"] == 1, vals
+    # on or off (T2's MIDI OUT): marked as a switch; SEL, from the app, changes it and the list stays
+    edit = ["wait 100", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 300", sx(CMD_SELECT_TRACK, 9, 1), "wait 60", sx(CMD_UI_NAV, 2, 6),
+            "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 500"]
+    e, rows4 = menu_state(run_scenario(edit)[1])
+    assert {r["name"] for r in rows4 if r["lst"] and r["amount"]} == {"MIDI OUT"}, rows4
+    m = next(i for i, r in enumerate(rows4) if r["name"] == "MIDI OUT")
+    for taps, want in ((1, "off"), (2, "on")):
+        _, msgs = run_scenario([*edit, *[x for t in range(taps) for x in (sx(CMD_MENU_ROW, 20 + t, e["gen"], m, 0), "wait 200")]])
+        assert acks_of(msgs)[20] == 0 and menu_state(msgs)[0]["flags"] == 1 and menu_state(msgs)[1][m]["val"] == want, (taps, want)
     h4, _ = menu_state(run_scenario([*step, sx(CMD_UI_NAV, 9, 3), "wait 200"])[1])
     assert h4["title"] == "Settings"
     h5, _ = menu_state(run_scenario([*step, *[x for r in (9, 10, 11) for x in (sx(CMD_UI_NAV, r, 3), "wait 200")]])[1])
@@ -1551,7 +1560,7 @@ def test_menu_loads():
 
     for trk, name in ((1, "ENGINE"), (1, "PRESET"), (0, "KIT"), (0, "ENGINE")):
         h, rows = menu_state(run_scenario(way(trk))[1])
-        i = [r["name"] for r in rows].index(name)
+        i = [r["type"] in (4, 5) and r["name"] for r in rows].index(name)     # (a page may have its name)
         assert rows[i]["type"] == 4 and rows[i]["lst"], rows[i]                 # (a value set at once, no "Load")
         names, cur = options_of(run_scenario([*way(trk), sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 600"])[1], i)
         assert names[cur] == rows[i]["val"], (name, cur, rows[i])
@@ -1559,7 +1568,7 @@ def test_menu_loads():
         for turn in ((0, to), (1,)):                                            # picked; a step on (an older app's +)
             _, msgs = run_scenario([*way(trk), sx(CMD_MENU_ROW, 7, h["gen"], i, *turn), "wait 500"])
             h2, rows2 = menu_state(msgs)
-            now = {r["name"]: r["val"] for r in rows2}
+            now = {r["name"]: r["val"] for r in rows2 if r["type"] == 4}     # (not the page of its name)
             want = names[to] if len(turn) == 2 else names[min(cur + 1, len(names) - 1)]
             assert acks_of(msgs)[7] == 0 and h2["flags"] == 1 and now[name] == want, (name, turn, now)
             assert rows2[h2["sel"]]["name"] == name, (name, h2)
@@ -1570,7 +1579,7 @@ def test_menu_loads():
     def slid(trk, op, name, to, want, turn=0):
         pre = way(trk, op)
         h, rows = menu_state(run_scenario(pre)[1])
-        i = [r["name"] for r in rows].index(name)
+        i = [r["type"] in (4, 5) and r["name"] for r in rows].index(name)     # (a page may have its name)
         assert rows[i]["amount"] or rows[i]["lst"], rows[i]
         _, msgs = run_scenario([*pre, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, *([to] if to < 127 else [to & 127, to >> 7])), "wait 400"])
         assert acks_of(msgs)[7] == 0 and menu_state(msgs)[1][i]["val"] == want, (name, menu_state(msgs)[1][i])
@@ -1667,7 +1676,7 @@ def test_picks():
             way = [*hello, sx(CMD_SELECT_TRACK, 2, trk), "wait 60", sx(CMD_UI_NAV, 3, op), "wait 60", *nav, sx(CMD_UI_NAV, 5, 0), "wait 500"]
             h, rows = menu_state(run_scenario(way)[1])
             for i, row in enumerate(rows):
-                if not row["amount"]:
+                if not row["amount"] or row["lst"]:
                     continue
                 q = [m for m in run_scenario([*way, sx(CMD_MENU_ROW, 9, h["gen"], i, 0, 0x7F), "wait 200"])[1]
                      if m.get("msg") == MSG_MENU_OPTS][-1]

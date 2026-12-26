@@ -337,13 +337,13 @@ class LoomControlEngine(
 
     // --- The FM-1's SEL list, tapped on the app's screen instead of turned and pressed on the FM-1 ---
 
-    /** SEL on a row: open it, do it, or pick it. Plain values have only [menuTurn]: SEL would close the list on them. */
+    /** SEL on a row: open it, do it, pick it, or switch it. Other values have only [menuTurn] and [pickOption]. */
     fun menuTap(row: Int) {
         val m = menu ?: return
         val r = m.rows.getOrNull(row) ?: return
         val pressable = when (r.kind) {
             MenuRowKind.ACTION, MenuRowKind.MENU, MenuRowKind.CHOICE -> true
-            MenuRowKind.VALUE -> r.opens
+            MenuRowKind.VALUE -> r.opens || r.isSwitch
             MenuRowKind.NOTE, MenuRowKind.HEAD -> false
         }
         if (pressable && !r.isOff) sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0)
@@ -472,14 +472,18 @@ class LoomControlEngine(
         if (msg.size < 12 || b(msg, 6) != m.gen || row !in m.rows.indices) return
         val type = b(msg, 8)
         val (name, next) = readStr(msg, 9)
+        val kind = MenuRowKind.entries.getOrElse(type and 7) { MenuRowKind.NOTE }
+        // The firmware sends a row's name as its table spells it ("pan", "Settings"): in capitals here, as the FM-1 draws it
+        val asItIs = kind == MenuRowKind.NOTE || kind == MenuRowKind.HEAD || m.isFiles
         val item = MenuRowUi(
             index = row,
-            kind = MenuRowKind.entries.getOrElse(type and 7) { MenuRowKind.NOTE },
-            name = name.trim(),
+            kind = kind,
+            name = name.trim().let { if (asItIs) it else it.uppercase() },
             value = readStr(msg, next).first.trim(),
             isOff = flagHas(type, LcpConstants.MR_OFF),
             opens = flagHas(type, LcpConstants.MR_OPENS),
             hasOptions = flagHas(type, LcpConstants.MR_LIST) || flagHas(type, LcpConstants.MR_AMOUNT),
+            isSwitch = flagHas(type, LcpConstants.MR_LIST) && flagHas(type, LcpConstants.MR_AMOUNT),
         )
         menu = m.copy(rows = m.rows.toMutableList().also { it[row] = item })
         // (a row says its value in words only: where an amount is now has to be asked again)
