@@ -1297,7 +1297,7 @@ static void ctl_sync_menu(uint32_t to)
         ctl_emit(to, LCP_MSG_MENU, b, (uint32_t)(p - b), 0);
     }
     for (int i = 0; i < n && sent < 4; i++) {
-        char nb[BPE_STR_MAX + 1], lb[LABEL_MAX];
+        char nb[BPE_STR_MAX + 1];
         b[0] = ctl.menu_gen; b[1] = (uint8_t)i;
 #if LOOM_CARD
         if (cfb.on) {
@@ -1310,8 +1310,11 @@ static void ctl_sync_menu(uint32_t to)
         {
             const char *v = lst.row[i].val;
             b[2] = ctl_menu_type(i);
-            const char *rn = row_name(i, nb);
-            p = b + 3 + ctl_put_str(b + 3, lst.row[i].id == A_BT_DEV ? rn : label(rn, lb), 40u);
+            p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
+            if ((b[2] & 7u) > LCP_MR_HEAD && !(lst.row[i].kind == LK_ACTION && lst.row[i].id == A_BT_DEV))   /* (in
+                                                  * capitals, as the FM-1 shows it; a device: as it says) */
+                for (uint8_t *c = b + 3; c < p; c++)
+                    *c = *c >= 'a' && *c <= 'z' ? (uint8_t)(*c - 32) : *c;
             if (ctl_loads(i)) {                  /* (what the track has) */
                 ctl_opts_t o;
                 ctl_opts(i, &o);

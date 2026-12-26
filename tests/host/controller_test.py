@@ -1422,17 +1422,18 @@ def test_menu_mirror():
     h, rows = menu_state(run_scenario(pre)[1])
     assert h["flags"] == 1 and h["depth"] == 0 and all(rows), (h, rows)
     names = [r["name"] for r in rows]
-    st = names.index("Settings")
+    st = names.index("SETTINGS")
     assert rows[st]["type"] == 3
     step = [*pre, sx(CMD_MENU_ROW, 4, h["gen"], st, 0), "wait 400"]
     h2, rows2 = menu_state(run_scenario(step)[1])
     assert h2["title"] == "Settings" and h2["depth"] == 1 and all(rows2) and h2["gen"] != h["gen"]
-    mi = next(i for i, r in enumerate(rows2) if r["name"] == "Playing")
+    mi = next(i for i, r in enumerate(rows2) if r["name"] == "PLAYING")
     step += [sx(CMD_MENU_ROW, 5, h["gen"], 0, 0), "wait 60",            # a tap on the list before: refused
              sx(CMD_MENU_ROW, 6, h2["gen"], mi, 0), "wait 400"]
     _, msgs = run_scenario(step)
     h3, rows3 = menu_state(msgs)
     assert acks_of(msgs)[5] == 3 and h3["depth"] == 2 and all(rows3), h3
+    assert all(r["name"] == r["name"].upper() for r in rows + rows2 + rows3 if r["type"] > 1), "in capitals, as on the FM-1"
     v = next(i for i, r in enumerate(rows3) if r["type"] == 4)          # a value: turned at once, the list stays
     turn = [*step, sx(CMD_MENU_ROW, 7, h3["gen"], v, 1), "wait 200", sx(CMD_MENU_ROW, 8, h3["gen"], v, 0x7F), "wait 200"]
     _, msgs = run_scenario(turn)
@@ -1493,7 +1494,7 @@ def test_menu_values():
             way = ["wait 100", "song 1:2 2:2", hello, "wait 300", sx(CMD_UI_NAV, 2, 3), "wait 100", sx(CMD_UI_NAV, 3, 3),
                    "wait 100", "expect page Song", sx(CMD_UI_NAV, 4, 0), "wait 500"]
             h, rows = menu_state(run_scenario(way)[1])
-            at = next(i for i, r in enumerate(rows) if r["name"] == "Ending")
+            at = next(i for i, r in enumerate(rows) if r["name"] == "ENDING")
             yield f"Song, ending {end}", [*way, sx(CMD_MENU_ROW, 5, h["gen"], at, 0, end), "wait 300"]
         h, rows = menu_state(run_scenario(glo)[1])
         for i, r in enumerate(rows):
@@ -1521,7 +1522,7 @@ def test_menu_values():
                 continue
             assert names[cur] == r["val"], (where, r, names)
             seen[f"{where}: {r['name']}"] = names
-            if r["name"] in ("USB Port", "Card"):
+            if r["name"] in ("USB PORT", "CARD"):
                 continue                                                # (the port itself changes)
             for o in {0, len(names) // 2, len(names) - 1}:
                 _, msgs = run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, o), "wait 400"])
@@ -1549,7 +1550,7 @@ def test_menu_loads():
         return ["wait 100", hello, "wait 300", sx(CMD_SELECT_TRACK, 9, trk), "wait 60", sx(CMD_UI_NAV, 2, op),
                 "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 500"]
 
-    for trk, name in ((1, "Engine"), (1, "Preset"), (0, "Kit"), (0, "Engine")):
+    for trk, name in ((1, "ENGINE"), (1, "PRESET"), (0, "KIT"), (0, "ENGINE")):
         h, rows = menu_state(run_scenario(way(trk))[1])
         i = [r["type"] in (4, 5) and r["name"] for r in rows].index(name)     # (a section may have its name)
         assert rows[i]["type"] == 4 and rows[i]["lst"], rows[i]                 # (a value set at once, no "Load")
@@ -1563,7 +1564,7 @@ def test_menu_loads():
             want = names[to] if len(turn) == 2 else names[min(cur + 1, len(names) - 1)]
             assert acks_of(msgs)[7] == 0 and h2["flags"] == 1 and now[name] == want, (name, turn, now)
             assert rows2[h2["sel"]]["name"] == name, (name, h2)
-            if (trk, name) != (0, "Engine") and len(turn) == 2:                 # (the track has it: its name)
+            if (trk, name) != (0, "ENGINE") and len(turn) == 2:                 # (the track has it: its name)
                 nm = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == trk][-1]
                 assert nm["name"] == names[to], (name, nm)
 
@@ -1575,17 +1576,17 @@ def test_menu_loads():
         _, msgs = run_scenario([*pre, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, *([to] if to < 127 else [to & 127, to >> 7])), "wait 400"])
         assert acks_of(msgs)[7] == 0 and menu_state(msgs)[1][i]["val"] == want, (name, menu_state(msgs)[1][i])
 
-    slid(0, 6, "First Note", 0, "C-1 (0)")
-    slid(0, 6, "First Note", 60, "C4 (60)")
-    slid(1, 6, "MIDI Channel", 9, "10")
-    slid(1, 7, "Rotate", 0, "L16")
-    slid(1, 7, "Rotate", 31, "R16")
-    slid(1, 7, "Shift Notes", 23, "-1")
-    slid(1, 7, "Shift Notes", 24, "+1")
-    slid(1, 6, "Save As Preset", 2, "U3 (empty)")
+    slid(0, 6, "FIRST NOTE", 0, "C-1 (0)")
+    slid(0, 6, "FIRST NOTE", 60, "C4 (60)")
+    slid(1, 6, "MIDI CHANNEL", 9, "10")
+    slid(1, 7, "ROTATE", 0, "L16")
+    slid(1, 7, "ROTATE", 31, "R16")
+    slid(1, 7, "SHIFT NOTES", 23, "-1")
+    slid(1, 7, "SHIFT NOTES", 24, "+1")
+    slid(1, 6, "SAVE AS PRESET", 2, "U3 (empty)")
     # nothing to turn there: off (a kit's sends are its keys')
     _, rows = menu_state(run_scenario(way(0, 14))[1])
-    assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "Pan", "Level")] == [True, True, False, False], rows
+    assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "PAN", "LEVEL")] == [True, True, False, False], rows
     print("  ok   SEL menus: ENGINE, PRESET, KIT load as they are picked; every other value has its names or its range")
 
 
