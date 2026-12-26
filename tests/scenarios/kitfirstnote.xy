@@ -40,3 +40,21 @@ wait 20
 midi 80 3C 00
 wait 60
 expect drumhits 4
+# below C2 too, and kept
+tap EDIT
+tap SEL
+listgo FIRST_NOTE
+listen
+turn ALGO -37
+wait 60
+said FIRST NOTE B0 (23)
+tap HOME
+wait 60
+projsave 1 kitfirstnote
+reboot
+wait 400
+midi 90 17 64
+wait 20
+midi 80 17 00
+wait 60
+expect drumhits 5

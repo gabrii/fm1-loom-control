@@ -273,7 +273,8 @@ static void set_tp(int trk, int p, int v)
         mod_learned(trk, p);
     if (!is_aux(trk)) {
         const tp_info_t *in = tp_info_par(p, par);
-        v = clampi(v, in->lo, in->hi);
+        if (p != TP_KNOTE || !is_drum(trk))      /* (a kit's FIRST NOTE: signed, below C2 too) */
+            v = clampi(v, in->lo, in->hi);
     } else
         v = clampi(v, 0, 127);
     if (par[p] == v)
