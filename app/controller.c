@@ -203,6 +203,10 @@ static int ctl_kit_trk(int pref)
     return -1;
 }
 
+static __attribute__((noinline)) int ctl_on_steps(int t)   /* t's steps are what the FM-1 shows */
+{
+    return t == AUX_MOD ? mod_sel() && ui.page == P_MOD : t == sel_trk() && !mod_sel() && steps_page(ui.page);
+}
 static wvpat_t *ctl_wv(void) { return &pats.weave[pats.scene[cur_scene()].weave % NPATT]; }   /* the scene's weave */
 static __attribute__((noinline)) int ctl_wv_len(const wvpat_t *wp) { return wp->len < 1 ? 16 : wp->len > WV_NSTEP ? WV_NSTEP : wp->len; }
 
@@ -645,6 +649,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
 {
     ctl_pdesc_t d;
     uint8_t b[44];
+    char nm[LABEL_MAX];
     ctl_param_resolve(trk, pid, &d);
     uint32_t dh32 = hash_s(hash_tag((uint32_t)(d.flags & ~LCP_PF_LIVE) | (uint32_t)d.lo << 8 | (uint32_t)d.hi << 16), d.name);
     uint8_t dh = ctl_h8(dh32);
@@ -660,7 +665,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
     uint8_t *p = b + 3;
     if (desc) {
         p = ctl_p14(ctl_p14(ctl_p14(p, d.lo), d.hi), d.val);
-        p += ctl_put_str(p, d.name, 10u);
+        p += ctl_put_str(p, label(d.name, nm), 10u);   /* (as the FM-1 shows it) */
     } else {
         p = ctl_p14(ctl_p14(p, d.val), d.live >= 0 ? (uint32_t)d.live : LCP_NONE_14);
     }
@@ -780,14 +785,18 @@ static void ctl_used_bits(uint8_t *bits, int t, int base)   /* the patterns of t
         if (ctl_pat_used(t, p))
             bits[(base + p) / 7] |= (uint8_t)(1u << ((base + p) % 7));
 }
+static __attribute__((noinline)) void ctl_pat_now(int t, uint8_t *cur, uint8_t *cue)   /* t's pattern, and the one up next */
+{
+    const int none = pat_none(t);
+    *cur = none ? LCP_NONE_7 : (uint8_t)cur_pat(t);
+    *cue = !none && playing() && seq.pcue[t] < NPATT ? seq.pcue[t] : LCP_NONE_7;
+}
 static void ctl_sync_pats(uint32_t to, int force)
 {
     uint8_t pcur[26];
     memset(pcur + 16, 0, 10u);
     for (int t = 0; t < NTRK; t++) {
-        int none = pat_none(t);
-        pcur[t] = none ? LCP_NONE_7 : (uint8_t)cur_pat(t);
-        pcur[NTRK + t] = !none && playing() && seq.pcue[t] < NPATT ? seq.pcue[t] : LCP_NONE_7;
+        ctl_pat_now(t, pcur + t, pcur + NTRK + t);
         ctl_used_bits(pcur + 16, t, t * NPATT);
     }
     ctl_h16_emit(to, LCP_MSG_PATTERN_STATE, pcur, 26u, &ctl.c_pat_h, force);
@@ -796,18 +805,14 @@ static void ctl_sync_pats(uint32_t to, int force)
     memset(acur + 8, 0, 5u);
     for (int i = 0; i < 4; i++) {
         int t = CTL_AUX4[i];
-        if (t == AUX_WEAVE) {
+        acur[4 + i] = LCP_NONE_7;
+        if (t == AUX_WEAVE)
             acur[i] = (uint8_t)(pats.scene[cur_scene()].weave % NPATT);
-            acur[4 + i] = LCP_NONE_7;
-        } else if (t == AUX_MOD) {
+        else if (t == AUX_MOD) {
             int sm = pats.scene_mod[cur_scene()];
             acur[i] = sm ? (uint8_t)(sm - 1) : LCP_NONE_7;
-            acur[4 + i] = LCP_NONE_7;
-        } else {
-            int none = pat_none(t);
-            acur[i] = none ? LCP_NONE_7 : (uint8_t)cur_pat(t);
-            acur[4 + i] = !none && playing() && seq.pcue[t] < NPATT ? seq.pcue[t] : LCP_NONE_7;
-        }
+        } else
+            ctl_pat_now(t, acur + i, acur + 4 + i);
         ctl_used_bits(acur + 8, t, i * NPATT);
     }
     ctl_h16_emit(to, LCP_MSG_AUX_PATTERN_STATE, acur, 13u, &ctl.c_apat_h, force);
@@ -839,7 +844,7 @@ typedef struct {
 static uint16_t ctl_track_page_hash(int trk, int page, ctl_page_t *o)
 {
     int slen, b0;
-    uint16_t sm = 0, tm = 0, hm;
+    uint16_t sm = 0, tm = 0, hm = 0;
     uint32_t h;
     memset(o, 0, sizeof *o);
     if (trk == AUX_WEAVE) {
@@ -854,8 +859,8 @@ static uint16_t ctl_track_page_hash(int trk, int page, ctl_page_t *o)
         for (int s0 = 0; s0 < slen; s0++)
             if (wv_mask(&wp->st[s0]))
                 tm |= ctl_ties(s0, wp->st[s0].len, slen, b0);
-        hm = (sel_trk() == AUX_WEAVE && steps_page(ui.page) && ui.wv_step < WV_NSTEP && ui.wv_step / 16 == page)
-             ? (uint16_t)(1u << (ui.wv_step % 16)) : 0u;
+        if (ui.wv_step < WV_NSTEP && ui.wv_step / 16 == page)
+            hm = (uint16_t)(1u << (ui.wv_step % 16));
         h = hash_tag((uint32_t)wp_i | (uint32_t)slen << 8 | (uint32_t)page << 20 | 0x40000000u);
     } else if (trk == AUX_MOD) {
         if (mod_none())
@@ -868,7 +873,6 @@ static uint16_t ctl_track_page_hash(int trk, int page, ctl_page_t *o)
             for (int i = 0; i < 16; i++)
                 if (b0 + i < slen && mval(l, b0 + i) != LOCK_NONE)
                     sm |= (uint16_t)(1u << i);
-        hm = (mod_sel() && ui.page == P_MOD && page == ui.bar) ? ui.held : 0u;
         h = hash_u(hash_tag((uint32_t)pt | (uint32_t)slen << 8 | (uint32_t)page << 20 | 0x80000000u), (uint32_t)(l + 1));
     } else {
         if ((unsigned)trk >= NSEQT || pat_none(trk))
@@ -891,9 +895,12 @@ static uint16_t ctl_track_page_hash(int trk, int page, ctl_page_t *o)
             if (!step_empty(st) && st->len)
                 tm |= ctl_ties(s0, (step_len_q(st->len) + 3) / 4, plen, b0);
         }
-        hm = (trk == sel_trk() && steps_page(ui.page) && page == ui.bar) ? ui.held : 0u;
         h = hash_tag((uint32_t)cur_pat(trk) | (uint32_t)slen << 8 | (uint32_t)page << 20);
     }
+    if (trk != AUX_WEAVE && page == ui.bar)
+        hm = ui.held;
+    if (!ctl_on_steps(trk))
+        hm = 0;
     o->m[0] = sm; o->m[1] = tm; o->m[2] = hm;
     o->len = slen;
     o->pg = page;
@@ -1143,7 +1150,7 @@ static int ctl_loads(int i)                      /* a sound to load (ENGINE, PRE
 static uint8_t ctl_menu_type(int i)
 {
     const int k = lst.row[i].kind, id = lst.row[i].id;
-    uint8_t t = k == LK_NOTE ? LCP_MR_NOTE : k == LK_HEAD ? LCP_MR_HEAD : k == LK_MENU ? LCP_MR_MENU
+    uint8_t t = k == LK_NOTE ? LCP_MR_NOTE : k == LK_HEAD ? LCP_MR_HEAD : row_opens(i) ? LCP_MR_MENU
               : k == LK_KNOB || ctl_loads(i) || (k == LK_PICK && pick_sets(id)) ? LCP_MR_VALUE
               : k == LK_PICK ? LCP_MR_CHOICE : LCP_MR_ACTION;
     if (lst.row[i].off || (k == LK_ACTION && id == A_EFFECT && lst.row[i].val[0] == 'n'))
@@ -1327,7 +1334,7 @@ static void ctl_sync_menu(uint32_t to)
             ctl_opts_t o;
             ctl_opts(i, &o);
             if (o.n > 1)
-                b[2] |= o.lst && o.n <= CTL_MAX_OPTS ? LCP_MR_LIST : LCP_MR_AMOUNT;
+                b[2] |= lst.row[i].two ? LCP_MR_SWITCH : o.lst && o.n <= CTL_MAX_OPTS ? LCP_MR_LIST : LCP_MR_AMOUNT;
             else if (lst.row[i].kind == LK_KNOB || ctl_loads(i))   /* (nothing to turn there: a slot the song hasn't, a
                                                   * kit's sends, a MIDI track's preset) */
                 b[2] |= LCP_MR_OFF;
@@ -1835,27 +1842,37 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         ctl_page_t o;                            /* (the bar asked for, within the track's length) */
         ctl_track_page_hash(t, a[1] == LCP_NONE_7 ? (int)ui.bar : (int)a[1], &o);
         pg = o.pg;
-        int on_t = (t == AUX_MOD) ? (mod_sel() && ui.page == P_MOD) : (t == sel_trk() && steps_page(ui.page));
-        if (on_t && a[1] != LCP_NONE_7)
+        if (a[1] != LCP_NONE_7 && ctl_on_steps(t))
             ui.bar = (uint8_t)pg;
         to = src;                                /* (asked for: to whom asked) */
         goto steps;
     }
     case LCP_CMD_STEP_PAD: {
-        int w = a[2], down = a[3];
+        const int w = a[2], down = a[3];
+        wvpat_t *wp = 0;
+        int slen;
         t = ctl_pat_trk(a[0]);
         if (t < 0 || w >= 16 || down > 1 || (a[1] >= NSTEP / 16 && a[1] != LCP_NONE_7)) { rc = LCP_ERR_RANGE; break; }
-        if (t == AUX_WEAVE) {
-            wvpat_t *wp = ctl_wv();
-            int slen = ctl_wv_len(wp);
-            if (sel_trk() != AUX_WEAVE || mod_sel()) track_select(AUX_WEAVE);
-            if (!steps_page(ui.page)) ctl_show_page(P_STEPS);
-            pg = down && a[1] != LCP_NONE_7 ? (int)a[1] : (int)ui.bar;
-            pg = clampi(pg, 0, (slen - 1) / 16);
-            int s = pg * 16 + w;
+        const int mod = t == AUX_MOD;
+        if (t == AUX_WEAVE)
+            wp = ctl_wv();
+        else if (mod ? mod_none() : pat_none(t)) { rc = LCP_ERR_STATE; break; }
+        if (mod ? !mod_sel() : t != sel_trk() || mod_sel()) track_select(t);
+        if (mod)
+            ctl_show_mod();
+        else if (!steps_page(ui.page))
+            ctl_show_page(P_STEPS);
+        slen = wp ? ctl_wv_len(wp) : mod ? ctl_mod_len() : shown_len(t);
+        pg = clampi(down && a[1] != LCP_NONE_7 ? (int)a[1] : (int)ui.bar, 0, (slen - 1) / 16);
+        const int s = pg * 16 + w;
+        if (!wp && !mod)
+            ui.freeplay = 0;
+        if (down) {
+            ui.bar = (uint8_t)pg;
+            if (s >= slen) { rc = LCP_ERR_RANGE; break; }
+        }
+        if (wp) {                                /* WEAVE: one step held at a time */
             if (down) {
-                ui.bar = (uint8_t)pg;
-                if (s >= slen) { rc = LCP_ERR_RANGE; break; }
                 ui.touched = -1;
                 if (ui.wv_step >= WV_NSTEP) {
                     ui.wv_step = (uint8_t)s;
@@ -1886,50 +1903,12 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                 ctl.flags &= (uint8_t)~CTL_F_STEP_HLD;
                 ui.touched = -1;
             }
-            goto steps;
-        }
-        if (t == AUX_MOD) {
-            if (mod_none()) { rc = LCP_ERR_STATE; break; }
-            if (!mod_sel()) track_select(AUX_MOD);
-            ctl_show_mod();
-            int slen = ctl_mod_len();
-            pg = down && a[1] != LCP_NONE_7 ? (int)a[1] : (int)ui.bar;
-            pg = clampi(pg, 0, (slen - 1) / 16);
-            if (down) {
-                ui.bar = (uint8_t)pg;
-                if (pg * 16 + w >= slen) { rc = LCP_ERR_RANGE; break; }
-                ui.touched = -1;
-                if (!ui.held) {
-                    ui.held_first = (uint8_t)w;
-                    ui.held_used = ui.held_multi = 0;
-                    ctl.step_t = (uint16_t)plat_ms();
-                } else {
-                    ui.held_multi = 1;
-                }
-                ui.held |= (uint16_t)(1u << w);
-                ctl.flags |= CTL_F_STEP_HLD;
-            } else if (ui.held >> w & 1u) {
-                if (!ui.held_multi && ctl_tapped())
-                    mod_step_tap(w);
-                ctl_pad_up(w);
-            }
-            goto steps;
-        }
-        if (pat_none(t)) { rc = LCP_ERR_STATE; break; }
-        if (t != sel_trk() || mod_sel()) track_select(t);
-        if (!steps_page(ui.page)) ctl_show_page(P_STEPS);
-        ui.freeplay = 0;
-        int slen = shown_len(t);
-        pg = down && a[1] != LCP_NONE_7 ? (int)a[1] : (int)ui.bar;
-        pg = clampi(pg, 0, (slen > 0 ? slen - 1 : 0) / 16);
-        if (down) {
-            ui.bar = (uint8_t)pg;
-            if (pg * 16 + w >= slen) { rc = LCP_ERR_RANGE; break; }
+        } else if (down) {
             if (ui.held && smv.keys) break;
             ui.touched = -1;
             smv.keys = 0;
-            if (ui.held) {
-                ui.len_key = (uint8_t)(!(ui.held & (ui.held - 1u)) && !ui.len_key && w > ui.held_first ? w + 1 : 0);
+            if (ui.held) {                       /* (MOD's steps have no length) */
+                ui.len_key = (uint8_t)(!mod && !(ui.held & (ui.held - 1u)) && !ui.len_key && w > ui.held_first ? w + 1 : 0);
                 if (ui.len_key) ui.held_used = 0;
                 ui.held_multi = 1;
             } else {
@@ -1949,8 +1928,10 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
                 ui.held_used = 1;
                 ui.len_key = 0;
             }
-            if (!ui.held_multi && ctl_tapped())
-                step_toggle(w);
+            if (!ui.held_multi && ctl_tapped()) {
+                if (mod) mod_step_tap(w);
+                else step_toggle(w);
+            }
             ctl_pad_up(w);
         }
         goto steps;
@@ -2160,8 +2141,7 @@ __attribute__((noinline)) static void ctl_frame(void)
         }
         if (ctl.tw_trk > 0) {
             int tt = ctl_pat_trk(LCP_NONE_7);
-            int on_steps = (tt == AUX_MOD) ? (mod_sel() && ui.page == P_MOD)
-                                           : (tt == sel_trk() && !mod_sel() && steps_page(ui.page));
+            const int on_steps = ctl_on_steps(tt);
             int tpg = on_steps ? (int)ui.bar : (int)ctl.tw_pg;
             if (ctl.tw_trk != (uint8_t)(tt + 1)) {
                 ctl.tw_trk = (uint8_t)(tt + 1);

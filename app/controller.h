@@ -130,6 +130,7 @@ enum {
 #define LCP_MR_OPENS  (1u << 4)  /* a value SEL opens a list for */
 #define LCP_MR_AMOUNT (1u << 6)  /* a value from a first to a last: MENU_ROW opt 0x7F sends them */
 #define LCP_MR_LIST   (1u << 5)  /* a value out of a few names: MENU_ROW opt 0x7F sends them */
+#define LCP_MR_SWITCH (LCP_MR_LIST | LCP_MR_AMOUNT)   /* both: on or off, SEL changes it (its two names as LIST's) */
 
 /* Logical parameter IDs: Row 1 = FM-1 Top 4 Encoders, Row 2 = Screen-mirrored K1..K4 */
 enum {

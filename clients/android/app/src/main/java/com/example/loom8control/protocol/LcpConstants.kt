@@ -291,8 +291,8 @@ object LcpConstants {
         "Tom 1", "Tom 2", "Perc 1", "Perc 2", "Perc 3", "Perc 4",
     )
 
-    val DEFAULT_R1_NAMES = listOf("master", "select", "presets", "algo")
-    val DEFAULT_R2_NAMES = listOf("attack", "decay", "sustain", "release")
+    val DEFAULT_R1_NAMES = listOf("Master", "Select", "Presets", "Algo")
+    val DEFAULT_R2_NAMES = listOf("Attack", "Decay", "Sustain", "Release")
 
     data class Rgb8(val r: Int, val g: Int, val b: Int) {
         fun toArgb(): Int = (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)

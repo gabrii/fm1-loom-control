@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,10 +117,13 @@ fun MenuScreen(
                 val columns = if (maxWidth >= 640.dp && menu.rows.size > 4) 2 else 1
                 key(menu.title, menu.depth) {
                     val scroll = rememberScrollState()
+                    val places = remember { mutableListOf<IntRange>() }
+                    FollowSelection(menu, scroll, places)
                     MenuGrid(
                         columns = columns,
                         kindOf = { menu.rows.getOrNull(it)?.kind },
                         scroll = scroll,
+                        places = places,
                         modifier = Modifier
                             .fillMaxSize()
                             .scrollBar(scroll, palette, 7.dp)
@@ -148,6 +153,34 @@ fun MenuScreen(
             )
         }
     }
+}
+
+/**
+ * Keeps the FM-1's cursor in view as SELECT turns, on the FM-1 or the keyboard: a line at a time, no further than it takes.
+ * A list just opened starts there at once (its rows arrive a few at a time). A finger's scrolling is left alone until then.
+ */
+@Composable
+private fun FollowSelection(menu: MenuUi, scroll: ScrollState, places: List<IntRange>) {
+    var opened by remember { mutableStateOf(false) }
+    val arrived = menu.rows.count { it != null }
+    val density = LocalDensity.current
+    LaunchedEffect(menu.gen, menu.selected, arrived) {
+        withFrameNanos {} // (the rows have their places by now)
+        val row = places.getOrNull(menu.selected) ?: return@LaunchedEffect
+        val to = with(density) {
+            scrollToShow(row, scroll.value, scroll.viewportSize, over = (HEAD + LINE_GAP).roundToPx(), under = LINE_GAP.roundToPx())
+        }
+        val jump = !opened
+        opened = arrived == menu.rows.size
+        if (jump) scroll.scrollTo(to) else if (to != scroll.value) scroll.animateScrollTo(to)
+    }
+}
+
+/** Where to scroll to, from [scroll], for [row] to be seen whole: clear of the section's name [over] it, and with [under] below. */
+internal fun scrollToShow(row: IntRange, scroll: Int, height: Int, over: Int, under: Int): Int = when {
+    row.first - over < scroll -> maxOf(0, row.first - over)
+    row.last + under > scroll + height -> row.last + under - height
+    else -> scroll
 }
 
 /** Where the list is (track, section, the lists above it), with the way back on the left and the way out on the right. */
@@ -210,18 +243,20 @@ private fun MenuHeader(
     }
 }
 
+private val HEAD = 30.dp
 private val LINE = 56.dp
 private val LINE_GAP = 6.dp
 
 /**
  * Rows in order, each in the column with room first: two single rows stand beside one of two lines. The name of the
- * section at the top stays there as its rows scroll under it.
+ * section at the top stays there as its rows scroll under it. [places] is told from where to where each row is.
  */
 @Composable
 private fun MenuGrid(
     columns: Int,
     kindOf: (Int) -> MenuRowKind?,
     scroll: ScrollState,
+    places: MutableList<IntRange>,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -245,6 +280,8 @@ private fun MenuGrid(
                 Triple(row, col * (cell + gapX), y)
             }
         }
+        places.clear()
+        placed.mapTo(places) { (row, _, y) -> y..y + row.height }
         // (at least the height of the place: a short list stays at its top)
         layout(constraints.maxWidth, maxOf(bottoms.max(), constraints.minHeight)) {
             val heads = placed.indices.filter { kindOf(it) == MenuRowKind.HEAD }
@@ -271,7 +308,7 @@ private fun MenuRow(
 ) {
     if (row?.kind == MenuRowKind.HEAD) {
         Row(
-            modifier = Modifier.fillMaxWidth().background(palette.bg).height(30.dp).padding(start = 6.dp),
+            modifier = Modifier.fillMaxWidth().background(palette.bg).height(HEAD).padding(start = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -290,7 +327,7 @@ private fun MenuRow(
         )
         return
     }
-    val turns = row != null && !row.isOff && (row.kind == MenuRowKind.VALUE || row.kind == MenuRowKind.CHOICE)
+    val turns = row != null && !row.isOff && !row.isSwitch && (row.kind == MenuRowKind.VALUE || row.kind == MenuRowKind.CHOICE)
     // A value set from a list or on a slider. (A sample's or a target's has the FM-1's own list instead.)
     val lists = turns && row?.hasOptions == true && !row.opens
     val taps = row != null && !row.isOff && (lists || row.opens || !turns)
@@ -300,10 +337,11 @@ private fun MenuRow(
     val value = row?.value.orEmpty()
     val hasValue = value.isNotEmpty() || turns
     val hasOk = turns && row?.kind == MenuRowKind.CHOICE // (a value to choose first: nothing is done before this)
-    val okText = verbOf(name)
-    // Set by its value's two triangles, a list by its arrow, an action by its enter key: as the FM-1 marks them
+    // Set by its value's two triangles, a list by its arrow, an action by its enter key, on or off by a switch: as the
+    // FM-1 marks them
     val glyph = when {
         row == null || row.isOff || turns && !row.opens -> null
+        row.isSwitch -> if (row.value.startsWith("on")) MenuGlyph.ON else MenuGlyph.OFF
         row.kind == MenuRowKind.MENU || row.opens -> MenuGlyph.OPENS
         else -> MenuGlyph.DOES
     }
@@ -330,7 +368,7 @@ private fun MenuRow(
 
         val room = maxWidth
         val gap = INSET
-        val okWidth = maxOf(BUTTON, width(okText, valueStyle.copy(fontSize = 19.sp)) + 24.dp)
+        val okWidth = maxOf(BUTTON, width(APPLY, valueStyle.copy(fontSize = 19.sp)) + 24.dp)
         val turnButtons = if (lists) DROP_EXTRA else if (turns) (BUTTON + gap) * 2 else 0.dp
         val margin = if (turns || glyph != null) 0.dp else 8.dp // (a button or a glyph brings its own)
         val end = if (hasOk) okWidth + gap else if (glyph != null) GLYPH + gap else margin
@@ -386,7 +424,7 @@ private fun MenuRow(
                 if (turns) RepeatButton(MenuGlyph.MORE, "More $name", palette, isSelected) { onTurn(1) }
             }
             if (hasOk) {
-                MenuButton(okText, palette, onTap, Modifier.width(okWidth), background = palette.text, ink = palette.bg)
+                MenuButton(APPLY, palette, onTap, Modifier.width(okWidth), background = palette.text, ink = palette.bg)
             }
         }
         val line = Modifier.fillMaxWidth().height(LINE)
@@ -427,11 +465,8 @@ private val BUTTON = 52.dp
 private val GLYPH = 28.dp // (with its margin on the right)
 private val DROP_EXTRA = 38.dp // (beside a value that opens: its glyph and margins)
 
-/** What the button of a choice says: its own verb ("SAVE TO": Save), or "Load" (KIT, ENGINE, PRESET before they loaded by themselves). */
-private fun verbOf(name: String): String =
-    name.substringBefore(' ').lowercase().takeIf { it in VERBS }?.replaceFirstChar { it.uppercase() } ?: "Load"
-
-private val VERBS = setOf("save", "clear", "paste", "rotate", "shift", "forget", "start", "add", "copy")
+/** The button of a choice: its row says what it does ("ROTATE", "SAVE TO"). */
+private const val APPLY = "Apply"
 
 @Composable
 private fun Question(title: String, palette: LoomUiPalette, onYes: () -> Unit, onNo: () -> Unit) {
@@ -529,6 +564,8 @@ fun MenuScreenPreview() {
                     MenuRowUi(4, MenuRowKind.CHOICE, "CLEAR", "notes and locks", hasOptions = true),
                     MenuRowUi(5, MenuRowKind.MENU, "MORE"),
                     MenuRowUi(6, MenuRowKind.VALUE, "CLOCK", "receive", hasOptions = true),
+                    MenuRowUi(7, MenuRowKind.VALUE, "MIDI OUT", "on", hasOptions = true, isSwitch = true),
+                    MenuRowUi(8, MenuRowKind.VALUE, "KIT FILTER", "off", hasOptions = true, isSwitch = true),
                 ),
             ),
             state = LoomDashboardState(),
