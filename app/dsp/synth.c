@@ -136,6 +136,10 @@ static const char *const CANE_N[NCANE] = {"pluck", "bow", "reed", "flute", "bell
 static const char *const VOILE_N[NVOILE] = {"vosim", "vowel", "choir", "whisper"};
 static const char *const LACE_N[NLACE] = {"bar", "marimba", "church", "glass", "plate", "string", "wood", "gong", "bowl"};
 static const char *const LACEX_N[NLX] = {"mallet", "noise", "bow"};
+/* strum's CHORD (chords.h): words follow the scale, chord symbols are fixed */
+static const char *const CHORD_N[NCHORD] = {"held", "triad", "7th", "9th", "sus2", "sus4",
+                                            "maj", "m", "5", "6", "m6", "7", "maj7", "m7", "dim", "aug", "9", "m9", "add9",
+                                            "cond"};
 static const char *const TT_CHORD_N[TT_NCHORD] = {"octaves", "fifth", "minor", "min7", "min9", "min11", "major", "maj7",
                                                   "maj9", "sus4", "6/9", "min6", "10th", "dom7", "7b9", "half-dim",
                                                   "in key", "cond"};   /* ("cond": the conductor's chord) */
@@ -2094,12 +2098,13 @@ static const uint8_t TT_WAVES[TT_NWAVES][4] = {   /* (the sets Chordism's preset
 /* the conductor as the engine gave it (synth_conductor): read by tt_iv only, written between blocks */
 static uint8_t cd_key;
 static uint16_t cd_mask = 0xFFFu;
-static uint32_t cd_chord;
-void synth_conductor(int key, uint16_t scale_mask, uint32_t chord)
+static uint8_t cd_nt[4], cd_n;                       /* (four voices: a chord's lowest four) */
+void synth_conductor(int key, uint16_t scale_mask, const uint8_t *chord, int n)
 {
     cd_key = (uint8_t)(((key % 12) + 12) % 12);
     cd_mask = scale_mask & 0xFFFu ? (uint16_t)(scale_mask & 0xFFFu) : 0xFFFu;
-    cd_chord = chord;
+    for (cd_n = 0; cd_n < n && cd_n < 4; cd_n++)
+        cd_nt[cd_n] = chord[cd_n];
 }
 /* a chord's four intervals above the note n (before spread and rotation): its type's; "in key", thirds stacked in the
  * conductor's scale from the note's degree (the note itself if outside the scale, the scale's notes above it); 
@@ -2113,15 +2118,10 @@ static void tt_iv(int ch, int n, int *iv)
             iv[k] = TT_CHORD[ch][k];
         return;
     }
-    if (ch == TT_COND && cd_chord) {
-        int pc[4], np = 0;
-        for (k = 0; k < 4; k++) {
-            int note = (int)(cd_chord >> (8 * k) & 0xFFu);
-            if (note)
-                pc[np++] = note % 12;
-        }
+    if (ch == TT_COND && cd_n) {
+        const int np = cd_n;
         for (k = 0; k < np; k++)                 /* each above the note, the nearest */
-            iv[k] = ((pc[k] - n % 12) % 12 + 12) % 12;
+            iv[k] = ((cd_nt[k] - n) % 12 + 12) % 12;
         for (int a = 0; a < np; a++)             /* (ascending) */
             for (int b = a + 1; b < np; b++)
                 if (iv[b] < iv[a]) {

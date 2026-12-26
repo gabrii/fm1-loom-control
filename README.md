@@ -94,7 +94,7 @@ Wire protocol implemented by the LOOM-8 Control firmware (`app/controller.h`, `a
 | `0x40` | `HELLO_REPLY` | `req, ver, fw_maj, fw_min, caps_lo, caps_hi, ntrk(8), nscene(32), kit_note0, proj_gen, proj_slot, rev` (`kit_note0` = active/primary kit's `kit_note0()`, default `36`) |
 | `0x41` | `ACK` | `req, cmd, status, rev` (`status`: `0` OK, `1` RANGE, `2` UNSUP, `3` STATE, `4` EMPTY, `5` FORMAT, `6` KIND, `7` PART) |
 | `0x42` | `STATE_BOUNDARY` | `kind(0=BEGIN,1=END), req, proj_gen, proj_slot, rev` |
-| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..41)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit, `41` Effects/`P_NOFX`) |
+| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..42)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit, `41` Effects/`P_NOFX`, `42` Pads) |
 | `0x44` | `TRACK_INFO` | `rev, trk, ch(0..15), midi_out, eng, kit_slot(0..3|0x7F), r7, g7, b7, pkind, pid_lo, pid_hi, name_str[, kit0]` (optional trailing `kit0` = `kit_note0` `0..127` on drum kits, `0x7F` otherwise) |
 | `0x45` | `PARAM_DESC` | `rev, trk, pid, pflags, lo_lo, lo_hi, hi_lo, hi_hi, val_lo, val_hi, name_str, txt_str` (`pflags`: bit0 `AVAIL`, bit1 `REL_ONLY`, bit2 `BIPOLAR`, bit3 `LIVE`, bit4 `INACTIVE`, bit5 `LIST`, bit6 `GLOBAL`) |
 | `0x46` | `PARAM_STATE` | `rev, trk, pid, pflags, val_lo, val_hi, live_lo, live_hi, txt_str` (`live=0x3FFF` when no lock/modulation active) |

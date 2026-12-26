@@ -188,7 +188,11 @@ Press **SEQ** to write a track's patterns. The 16 cells are one bar, and the whi
 
 Hold **SEQ** and play the note or chord you want. Let go, and press white keys to write it on those steps. Press a step again to clear it. The line above the cells shows what a press will write. If you write past the end of the pattern, the pattern grows to fit.
 
+A step holds up to eight notes. With five or more, they have to sit within two octaves, lowest to highest. If they don't all fit, the step takes the ones that do, in the order you played them, and the line above the cells shows which. Four notes or fewer can be as far apart as you like. Most sounds play up to six notes at once on a track, and the lighter ones eight, so a bigger chord on a heavy sound leaves out some of its inner notes.
+
 On a drum track, press a black key to choose the sound, then press white keys.
+
+To pick from eight ready-made chords instead of playing the notes, press **SEL** and set INPUT to "pads". Hold **SEQ**, and white keys 1 to 8 are the [chord pads](#chord-pads). INPUT goes back to "notes" when you leave Steps or change track.
 
 To play along without writing anything, tap **SEQ**. The keys now play the track while the steps stay on screen, and **SEQ** blinks. Tap it again to go back to writing steps.
 
@@ -406,7 +410,7 @@ While you record, the knobs you turn on a sound page are recorded too, as locks 
 
 ### Step by step
 
-With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
+With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord, up to eight notes, to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
 
 With no key held, press **OCT+** to skip a step or **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish.
 
@@ -535,7 +539,7 @@ Tartan plays a four-note chord from every key, so one finger gives you stabs and
 | Voices | WAVES sets the waves of the four voices, and SHAPE changes them. WIDTH spreads them left and right, and FM adds bells and metal |
 | Morph | MORPH and AMOUNT set how loud each voice is. PAN places them, and SWAY keeps them moving |
 
-The last two chords in the list follow the conductor. With "in key", each key plays the chord that belongs there in the scale. With "cond", every key plays the conductor's chord of the moment, starting from the note you press.
+The last two chords in the list follow the conductor. With "in key", each key plays the chord that belongs there in the scale. With "cond", every key plays the conductor's chord of the moment, starting from the note you press. Tartan has four voices, so from a bigger chord it takes the lowest four notes.
 
 A tartan track plays two chords at a time.
 
@@ -869,7 +873,7 @@ A player changes what a track does with the notes you hold or write. Press **ARP
 
 Players work on a synth track's steps as well as its keys. Give a step a chord and a long length, and the arp plays it.
 
-On Players the keyboard shows the notes the track is holding, after the conductor and the player. A step or a chord change lights those pitches even with your hands off the keys, on the screen and on the FM-1's keys. Held keys stay marked. A remembered Strum shape stays as dots; the bright keys are what is sounding now. The line above the keyboard names that sounding set, and a leftover count when not every pitch fits. **OCT−** and **OCT+** move the window; a note outside it shows as an arrow at the edge. A MIDI track shows the notes it sent. With lookahead on, that MIDI line can move a block before the USB note leaves. The FM-1's keys light the same way on the pages of EDIT, ENV, FX and LFO, except Throws, whose keys throw.
+On Players the keyboard shows the notes the track is holding, after the conductor and the player. A step or a chord change lights those pitches even with your hands off the keys, on the screen and on the FM-1's keys. Held keys stay marked. A remembered Strum shape stays as dots; the bright keys are what is sounding now. The line above the keyboard names that sounding set, and a leftover count when not every pitch fits. **OCT−** and **OCT+** move the window; a note outside it shows as an arrow at the right of that line. A MIDI track shows the notes it sent. With lookahead on, that MIDI line can move a block before the USB note leaves. The FM-1's keys light the same way on the pages of EDIT, ENV, FX and LFO, except Throws, whose keys throw.
 
 ### Arp
 
@@ -885,7 +889,7 @@ converge C G E C G E C G E C G E
 diverge  E G C E G C E G C E G C
 ```
 
-Converge works from the outside in and diverge from the middle out, which shows best with four or more notes. There are two more. "played" keeps the order you pressed the keys, and "random" has none. RATE sets the speed, and RANGE repeats the notes over up to four octaves.
+Converge works from the outside in and diverge from the middle out, which shows best with four or more notes. There are two more. "played" keeps the order you pressed the keys, and "random" has none. A step remembers that order for up to four notes; with five or more, "played" goes from the lowest up. RATE sets the speed, and RANGE repeats the notes over up to four octaves.
 
 On the third page, GATE sets how short the notes are, and STYLE changes the order within the pattern:
 
@@ -911,6 +915,8 @@ Strum plays a chord from one key. In C major, the white keys give you the chords
 
 ROLL spreads the notes out, and PATTERN sets which way they go. To choose the chord, turn **KNOB 4**. The first shapes (triad, 7th, 9th, sus2 and sus4) stay in the key. The rest, such as maj, m7 and dim, are the same on every key. At "held", it uses the last chord you held on the keys, up to eight notes. The knob names that remembered shape when it can, the same name as the heading: Cdim7 reads "dim7", not a note count. The heading still lists the pitches that sounded. A single-voice sound may play fewer of them. At "cond", the last one, every key plays the conductor's chord of the moment, starting from the key you press. A step with one note plays the chord too.
 
+A [chord pad](#chord-pads) gives strum its chord as it is, in the pattern and the roll you've set. The arp runs through a pad's notes in the same way.
+
 ### Hold
 
 Hold keeps your notes sounding until you play new ones.
@@ -935,7 +941,7 @@ Turn **ALGORITHM** past T8 to COND and press **EDIT**. Set the key with **KNOB 1
 
 ### Write a progression
 
-Press **SEQ**. Write chords here as you would on any track: hold **SEQ**, play the chord, let go, and press a step. Each step lasts a beat, so a chord on steps 1, 5, 9 and 13 gives you a chord a bar.
+Press **SEQ**. Write chords here as you would on any track: hold **SEQ**, play the chord, let go, and press a step. Each step lasts a beat, so a chord on steps 1, 5, 9 and 13 gives you a chord a bar. A chord here can have up to eight notes too, so a ninth keeps its ninth, and the tracks that follow in harmony can land on it.
 
 ```steps
 #     1 . . . 5 . . . 9 . . . 13 . . .
@@ -943,6 +949,25 @@ COND  C . . . Am . . . F . . . G . . .
 ```
 
 You can record the chords too. Turn **KNOB 3** (SCALE) to 16, and each step lasts a whole bar, which is good for slow changes.
+
+### Chord pads
+
+The Pads page gives you eight chords that go together, one on each of the first eight white keys. On COND, press **EDIT** and turn **SELECT** to Pads, the last page. On a synth track, it's the last page under **ARP**.
+
+Turn **KNOB 1** or **PRESETS** to choose the set. There are 24, three each of pop, ballad, soul, lofi, jazz, cinema, house and dark. The chords are in the scene's key, so a new key moves them all. This is pop 1 in C:
+
+```notes
+key    1         | 2         | 3         | 4         | 5         | 6         | 7            | 8
+chord  C4 E4 G4  | G3 B3 D4  | A3 C4 E4  | F3 A3 C4  | D4 F4 A4  | E4 G4 B4  | F3 A3 C4 G4  | G3 C4 D4
+```
+
+The first line under the pads shows the notes of the last one you pressed. The next shows what the track is holding, or what a MIDI track sent. A sound with one voice holds only one of them, but a step still takes the whole chord. The other keys play as usual, and **OCT−** and **OCT+** move the pads too. One pad plays at a time.
+
+On COND, a pad sets the chord for every track that follows. Choose a track with **KNOB 3** (HEAR) to hear it. If another track [leads](#let-a-track-lead), the page says so. You can still hear the pads and write them, but they don't change the chord.
+
+To write a pad, press it, press **SEQ** and tap an empty step. To write several, press **SEL** on Steps and set INPUT to "pads". Then hold **SEQ**, press a pad, let go, and tap a step. To change the chord on a step, hold the step, tap **SEQ** and press a pad. Tap **SEQ** again when you're done. Recording works from the Pads page as it does from any other.
+
+The set is saved with the project. Changing it, or the key, changes only the pads: the steps you've written keep their notes.
 
 ### How a track follows
 
@@ -1439,6 +1464,7 @@ The backup page saves projects 1 to 3, your presets and your kits. Projects 4 to
 | put a knob back to its default | Hold **HOME** and turn it. <!-- hint: hold HOME; turn KNOB 1 --> |
 | load my own samples | Open [the samples page](https://charlesvestal.github.io/fm1-loom/samples/) with the FM-1 connected by USB. |
 | add an effect | Press **FX** and turn **PRESETS**. <!-- hint: press FX; turn PRESETS --> |
+| play ready-made chords | Press **ARP**, turn **SELECT** to Pads and press white keys 1 to 8. <!-- hint: press ARP; turn SELECT; white 1-8 --> |
 | turn on the arp | Press **ARP** and turn **KNOB 1**. <!-- hint: press ARP; turn KNOB 1 --> |
 | play a throw | Press **FX**, turn **SELECT** to Throws and hold a key. <!-- hint: press FX; turn SELECT; white 1-7; black 1-5 --> |
 | play a chord progression | Turn **ALGORITHM** to COND, press **SEQ** and write chords on the steps. <!-- hint: turn ALGORITHM; press SEQ; white 1,5,9,13 --> |
@@ -1480,6 +1506,7 @@ Turn **SELECT** to go from one page to the next, in this order.
 | **EDIT**, COND | Engine | key, scale, hear, snap |
 | | Routing | black keys choose which tracks follow |
 | | Follow | the track the chords come from |
+| | Pads | set, hear (on **KNOB 3**) |
 | **EDIT**, THROW | Throws | latch, drum filter, melodic filter, mix filter |
 | **ENV** | Amp env | attack, decay, sustain, release |
 | | Filter | cutoff, resonance, envelope, key tracking |
@@ -1499,6 +1526,7 @@ Turn **SELECT** to go from one page to the next, in this order.
 | **ARP** | Players | player, then its own |
 | | Weave | from, pattern, keep, plays |
 | | Players 2 and up | the rest of the player's knobs |
+| | Pads (synth tracks, but not with random) | set |
 | **GLO** | Mix | to FX I, to FX II, pan, level |
 | | FX I, FX II | the effect's three, return |
 | | Master EQ | low, mid, high, drive |
