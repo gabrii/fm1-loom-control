@@ -621,6 +621,22 @@ static int lane_top(int trk, int p)
 }
 /* the patterns came from the flash whole (CRC): only the fields the sequencer indexes with are
  * clamped, so a stray value never reaches past an array */
+/* a song saved before 0.44: a slot's riser led into it; now it is at the end of the slot before. The first slot's (heard
+ * only in a looping song) goes to the last; a tail left without a riser goes, or it would be a cut */
+static void song_ends(song_t *sg)
+{
+    const song_slot_t first = sg->slot[0];
+    if (sg->ends == SONG_ENDS)
+        return;
+    sg->ends = SONG_ENDS;
+    for (int k = 0; k < sg->len; k++) {
+        song_slot_t from = k + 1 < sg->len ? sg->slot[k + 1] : first;
+        if (k + 1 == sg->len && !sg->loop)
+            from.rise = 0;
+        sg->slot[k].rise = from.rise;
+        slot_tail_set(&sg->slot[k], from.rise ? slot_tail(&from) : 0);
+    }
+}
 static void patterns_clamp(void)
 {
     uint32_t cuts = 0, pg_seen[3] = {0, 0, 0};       /* the tracks with slice points (bits); the pages named */
@@ -744,6 +760,7 @@ static void patterns_clamp(void)
         if (pats.song.slot[k].rep > SONG_BARS)
             pats.song.slot[k].rep = SONG_BARS;
     }
+    song_ends(&pats.song);
 }
 
 /* ---- objects -------------------------------------------------------------------------------- */
@@ -808,6 +825,17 @@ static uint8_t store_held;
  * 10 the patterns do not fit, 11 no room in the pool, 12 the settings, 13 held by a backup */
 static int store_err;
 int project_store_err(void) { return -store_err; }
+/* the projects' objects this save has written (bit: past OBJ_PROJ0), taken back if it fails before the patterns are whole:
+ * the flash holds the last whole save again, whatever cuts off the next one (project_write, project_load) */
+static uint32_t save_wrote;
+static void save_back(void)
+{
+    for (uint32_t k = 0; k < 32u; k++)
+        if (save_wrote >> k & 1u) {
+            stored_known[OBJ_PROJ0 + k] = 0;
+            plat_store_revert(OBJ_PROJ0 + k);
+        }
+}
 static int save_buf(uint32_t obj, uint32_t n)
 {
     uint32_t h = hash_of(io_buf, n);
@@ -819,6 +847,8 @@ static int save_buf(uint32_t obj, uint32_t n)
     rc = loom_store_save(obj, io_buf, n);
     if (rc)
         store_err = rc;
+    else if (obj - OBJ_PROJ0 < 32u)
+        save_wrote |= 1u << (obj - OBJ_PROJ0);
     slot_known = 0;
     stored_known[obj] = rc == 0;
     stored_hash[obj] = h;
@@ -892,8 +922,10 @@ static int save_stream(void)
     put32(io_buf + 4, RAW_LEN);
     put32(io_buf + 8, crc);
     put32(io_buf + 12, packed_len);
-    if (lz_compress(raw, RAW_LEN, &sink) || o.err || st_flush(&o))
+    if (lz_compress(raw, RAW_LEN, &sink) || o.err || st_flush(&o)) {
+        save_back();
         return -3;
+    }
     while (o.k < NSTREAM)                             /* the objects past the stream: empty (none: in a pooled store
                                                        * they take no sector; nothing reads past the packed length) */
         if (save_buf(stream_obj[o.k++], 0))
@@ -1226,6 +1258,9 @@ int project_load(int slot)
                 if (fx_pick_type(proj.trk[t].par[TP_ENGINE] % NFXPICK) == FXT_DELAY)
                     proj.trk[t].par[TP_E1] = OLD_DLY[(proj.trk[t].par[TP_E1] & 127u) >> 4];
         }
+        for (int t = 0; t < NTRK; t++)                /* (an arp from before its hits: what a random player left there) */
+            if (proj.trk[t].par[TP_PLAYER] == PL_ARP && !(proj.trk[t].rsv[3] >> 4))
+                proj.trk[t].par[TP_RUP] = 0;
         if (load_format < 33u)                        /* (31..32: the master filter's second value was the drums'
                                                        * resonance, now the melodic filter: off; the fourth, the mix's
                                                        * resonance, now the three's) */
@@ -1293,6 +1328,10 @@ int project_load(int slot)
                         continue;
                     n = stream_obj_load(0, prev);
                     ok = n >= 4 && get32(io_buf) == PROJ_STREAM && load_stream(n, prev) == 0;
+                    for (int k = 0; ok && !store_held && k < NSTREAM; k++)   /* the torn save's parts away: these
+                                                       * copies are the current ones, safe from the next save */
+                        if (prev >> k & 1u)
+                            plat_store_revert(stream_obj[k]);
                 }
             if (!ok) {                                /* nothing checks out: the defaults, not garbage */
                 patterns_init(&pats);
@@ -1405,6 +1444,7 @@ static int project_write(int slot)
         if (room >= 0 && room < save_objects())
             return store_err = -11, -7;
     }
+    save_wrote = 0;
     if ((rc = save_buf(OBJ_SLOT(slot, 0), (uint32_t)n)) != 0)
         return rc < 0 ? -1 : rc;
     rc = save_stream();
