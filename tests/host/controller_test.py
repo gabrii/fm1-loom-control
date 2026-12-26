@@ -178,7 +178,7 @@ def decode_lcp(frame: bytes) -> dict | None:
                    total=d[7] | (d[8] << 7), title=d[10 : 10 + d[9]].decode("ascii"))
     elif msg == MSG_MENU_ROW:
         nlen = d[3]
-        out.update(gen=d[0], row=d[1], type=d[2] & 7, off=bool(d[2] & 8), opens=bool(d[2] & 16), lst=bool(d[2] & 32),
+        out.update(gen=d[0], row=d[1], type=d[2] & 7, off=bool(d[2] & 8), opens=bool(d[2] & 16), lst=bool(d[2] & 32), amount=bool(d[2] & 64),
                    name=d[4 : 4 + nlen].decode("ascii"), val=d[5 + nlen : 5 + nlen + d[4 + nlen]].decode("ascii"))
     elif msg == MSG_MENU_OPTS:
         names, o = [], 6
@@ -186,6 +186,8 @@ def decode_lcp(frame: bytes) -> dict | None:
             names.append(d[o + 1 : o + 1 + d[o]].decode("ascii"))
             o += 1 + d[o]
         out.update(gen=d[0], row=d[1], n=d[2], cur=d[3], start=d[4], names=names)
+        if not d[2]:                                                    # an amount: its last place, its place
+            out.update(hi=d[o] | (d[o + 1] << 7), val=d[o + 2] | (d[o + 3] << 7))
     return out
 
 
@@ -1503,7 +1505,7 @@ def test_menu_values():
                 if q["type"] == 3 and q["name"] != "Bluetooth":
                     yield q["name"], [*sub, sx(CMD_MENU_ROW, 5, h2["gen"], j, 0), "wait 400"]
 
-    seen, missed = {}, []
+    seen, missed, unnamed = {}, [], {}
     for where, way in lists():
         h, rows = menu_state(run_scenario(way)[1])
         for i, r in enumerate(rows):
@@ -1512,6 +1514,9 @@ def test_menu_values():
                 continue
             ask = [*way, sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 300"]
             names, cur = options_of(run_scenario(ask)[1], i)
+            if not any(names):                                          # (counted, not named: the app writes them)
+                unnamed.setdefault(r["name"], (r["val"], cur, len(names)))
+                continue
             assert names[cur] == r["val"], (where, r, names)
             seen[f"{where}: {r['name']}"] = names
             if r["name"] in ("USB PORT", "CARD"):
@@ -1524,9 +1529,121 @@ def test_menu_values():
             assert acks_of(run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, len(names)), "wait 100"])[1])[7] == 1
     assert not missed, "\n".join(map(str, missed))
     assert len(seen) >= 10, seen
+    print("         counted:", unnamed)
     for k, v in seen.items():
         print(f"         {k}: {', '.join(v)}")
     print("  ok   SEL menus' values (0x1F opt, 0x56): every name listed, picked, and a keepalive changes nothing")
+
+
+def test_picks():
+    """What the top four and the page's knobs are one of: dots, names, ranges; PARAM_SET picks one."""
+    hello = ["wait 100", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 400"]
+
+    def last(msgs, pid):
+        d = {}
+        for m in msgs:
+            if m.get("msg") in (MSG_PARAM_DESC, MSG_PARAM_STATE) and m["pid"] == pid:
+                d.update(m)
+        return d
+
+    def ask(way, pid):
+        return run_scenario([*hello, *way, "wait 200", sx(CMD_MENU_ROW, 9, 0, 0x40 + pid, 0, 0x7F), "wait 500"])[1]
+
+    def pick(way, pid, v):
+        msgs = run_scenario([*hello, *way, "wait 200", sx(CMD_PARAM_SET, 9, 0x7F, pid, *len14(v)), "wait 300"])[1]
+        return acks_of(msgs)[9], last(msgs, pid)
+
+    synth = [sx(CMD_SELECT_TRACK, 2, 1), "wait 60", sx(CMD_UI_NAV, 3, 6), "wait 100"]          # T2's Engine page
+    glo = [sx(CMD_UI_NAV, 3, 14), "wait 100"]                                                  # Mix
+    # SELECT: a row of pages, the one shown among them; its pages by number, one picked at once
+    d = last(run_scenario([*hello, *synth, "wait 200"])[1], 1)
+    assert d["flags"] & 0x10 and d["val"] == 0 and d["hi"] >= 2 and d["txt"] == f"1/{d['hi'] + 1}", d
+    names, cur = options_of(ask(synth, 1), 0x41)
+    assert cur == 0 and names[0] == "#4" and all(n[0] == "#" for n in names), names
+    assert pick(synth, 1, 2)[1]["val"] == 2
+    # PRESETS: the engine's sounds by name, the track's among them, one loaded at once
+    for way, least in ((synth, 5), ([sx(CMD_SELECT_TRACK, 2, 0), "wait 60", sx(CMD_UI_NAV, 3, 6)], 10)):
+        names, cur = options_of(ask(way, 2), 0x42)
+        d = last(run_scenario([*hello, *way, "wait 200"])[1], 2)
+        assert len(names) >= least and d["hi"] == len(names) - 1 and d["flags"] & 0x20, (names, d)
+        if cur == 0x7F:                                                 # (T1's kit as it starts: none by name)
+            assert d["val"] == 0x3FFF and way is not synth, d
+        else:
+            assert d["val"] == cur and names[cur].lower() == d["txt"].lower(), (names, cur, d)
+        rc, d = pick(way, 2, 3)
+        assert rc == 0 and d["val"] == 3 and d["txt"].lower() == names[3].lower(), (rc, d, names)
+        assert pick(way, 2, len(names))[0] == 1
+    # an effect (the catalog's), a filter's type, a scene, on Mix a track (as ALGORITHM)
+    fx = [sx(CMD_SELECT_TRACK, 2, 1), "wait 60", "tap FX", "wait 60"]
+    names, _ = options_of(ask(fx, 2), 0x42)
+    rc, d = pick(fx, 2, 4)
+    assert "drive" in names and rc == 0 and d["txt"] == names[4], (names, rc, d)
+    names, _ = options_of(ask([], 2), 0x42)
+    a, b = (options_of(ask(glo, p), 0x40 + p) for p in (2, 3))
+    assert a == b and a[0][:2] == ["T1", "T2"] and len(a[0]) == 10, (a, b)
+    assert pick(glo, 2, 4)[1]["txt"] == "T5" and pick(glo, 3, 4)[1]["txt"] == "T5"
+    names, _ = options_of(ask(synth, 3), 0x43)
+    assert len(names) == 12 and names[-1] == "MOD", names
+    assert pick(synth, 3, 9)[1]["txt"] == "THROW"
+    # the page's knobs: an amount from its first to its last, set in one go; a list by its names
+    env = [sx(CMD_SELECT_TRACK, 2, 1), "wait 60", sx(CMD_UI_NAV, 3, 16), "wait 100"]
+    for pid in (4, 6):
+        r = [m for m in ask(env, pid) if m.get("msg") == MSG_MENU_OPTS][-1]
+        assert r["n"] == 0 and r["row"] == 0x40 + pid and r["hi"] >= 100 and all(r["names"]), r
+        top = r["hi"]
+        for v in (0, 100, top, top + 1):
+            rc, d = pick(env, pid, v)
+            assert (rc, d["val"]) == ((0, v) if v <= top else (1, d["val"])), (pid, v, rc, d)
+        assert pick(env, pid, top)[1]["txt"] == r["names"][1] and pick(env, pid, 0)[1]["txt"] == r["names"][0], r
+    lfo = [sx(CMD_SELECT_TRACK, 2, 1), "wait 60", sx(CMD_UI_NAV, 3, 17), "wait 100"]
+    for pid in range(4, 8):
+        d = last(run_scenario([*hello, *lfo, "wait 200"])[1], pid)
+        if not d["flags"] & 0x20 or not d["hi"]:
+            continue
+        names, cur = options_of(ask(lfo, pid), 0x40 + pid)
+        assert len(names) == d["hi"] + 1 and names[cur] == d["txt"], (d, names)
+        for v in {0, len(names) - 1}:
+            rc, d = pick(lfo, pid, v)
+            assert rc == 0 and d["val"] == v and d["txt"] == names[v], (pid, v, rc, d, names)
+    # a SEL list's amount: its range, then a value past what one byte holds
+    way = [*hello, *glo, sx(CMD_UI_NAV, 4, 1), "wait 100", sx(CMD_UI_NAV, 5, 0), "wait 500"]
+    seen = 0
+    for nav in ([], [sx(CMD_UI_NAV, 6, 1), "wait 60"], [sx(CMD_UI_NAV, 6, 1), "wait 60", sx(CMD_UI_NAV, 7, 1), "wait 60"]):
+        for trk, op in ((1, 16), (0, 6), (1, 15), (1, 4)):
+            way = [*hello, sx(CMD_SELECT_TRACK, 2, trk), "wait 60", sx(CMD_UI_NAV, 3, op), "wait 60", *nav, sx(CMD_UI_NAV, 5, 0), "wait 500"]
+            h, rows = menu_state(run_scenario(way)[1])
+            for i, row in enumerate(rows):
+                if not row["amount"]:
+                    continue
+                q = [m for m in run_scenario([*way, sx(CMD_MENU_ROW, 9, h["gen"], i, 0, 0x7F), "wait 200"])[1]
+                     if m.get("msg") == MSG_MENU_OPTS][-1]
+                assert q["n"] == 0 and 0 <= q["val"] <= q["hi"], (row, q)
+                for v in (0, q["hi"]):
+                    msgs = run_scenario([*way, sx(CMD_MENU_ROW, 9, h["gen"], i, 0, 0, *len14(v)), "wait 300",
+                                         sx(CMD_MENU_ROW, 10, h["gen"], i, 0, 0x7F), "wait 200"])[1]
+                    now = [m for m in msgs if m.get("msg") == MSG_MENU_OPTS][-1]
+                    assert acks_of(msgs)[9] == 0 and now["val"] == v, (row, v, now)
+                seen += 1
+    assert seen > 20, seen
+    print(f"  ok   Picks (0x08, 0x1F row 0x40+, 0x56 ranges): pages, presets, effects, tracks, knobs; {seen} list amounts")
+
+
+def test_knob_feel():
+    """A knob of few values takes two clicks a value on the FM-1, however fast; one of many none more; HOME back."""
+    def val(way, k):
+        out, msgs = run_scenario(["wait 100", "knobfeel 1", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 300", sx(CMD_SELECT_TRACK, 2, 1),
+                                  "wait 60", sx(CMD_UI_NAV, 3, 17), "wait 200", *way, "wait 300"])
+        d = {}
+        for m in msgs:
+            if m.get("msg") in (MSG_PARAM_DESC, MSG_PARAM_STATE) and m["pid"] == 3 + k:
+                d.update(m)
+        return d["val"]
+    few = val([], 1)
+    assert val(["turn K1 1"], 1) == few
+    assert val(["turn K1 1", "wait 50", "turn K1 1"], 1) == few + 1
+    assert val(["turn K1 1", "wait 50", "turn K1 -1", "wait 50", "turn K1 1"], 1) == few
+    assert val(["turn K1 1", "wait 50", "turn K1 1", "wait 50", "turn K1 -1", "wait 50", "turn K1 -1"], 1) == few
+    print("  ok   Few values, two clicks each (knobfeel)")
 
 
 def main():
@@ -1554,6 +1671,8 @@ def main():
     test_clip_paste_scenes()
     test_menu_mirror()
     test_menu_values()
+    test_picks()
+    test_knob_feel()
     print("ALL LCP HOST TESTS PASSED")
 
 

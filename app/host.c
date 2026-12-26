@@ -2161,6 +2161,9 @@ static int song_cmd(const char *cmd)
             printf("LIST\t%s\t%s\t%s\t%s\t%s\n", page_name_of(ui.page, sel_trk()), KIND[k % 6],
                    k == LK_PICK ? (set ? "setting" : "choice") : "", row_name(i, rnb), lst.row[i].val);
         }
+    } else if (!strcmp(cmd, "knobfeel")) {          /* knobfeel 0|1: a knob of few values takes two clicks each, as on the
+                                                     * FM-1 (off: one, as the scenarios count them) */
+        knob_feel = (uint8_t)(n > 1 && atoi(w[1]) != 0);
     } else if (!strcmp(cmd, "large")) {             /* large 0|1: large type (Setup > SEL > LARGE TYPE) off or on */
         large_type_set(n > 1 && atoi(w[1]) != 0);
         run_ms(40);

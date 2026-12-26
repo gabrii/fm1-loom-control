@@ -2914,8 +2914,8 @@ static void page_knobs(knob_t *k)
             kv0(&k[1], "SCENE", "-");
             kv0(&k[2], "BARS", "-");
         }
-        kv(&k[3], "AT END", sg->loop ? "loop" : "stop", sg->loop != 0, 1);
-        k[3].lst = 1;
+        static const char *const ATEND[2] = {"stop", "loop"};
+        kname(&k[3], "AT END", ATEND, sg->loop != 0, 2);
         break;
     }
     case P_STEPS:
@@ -3001,8 +3001,8 @@ static void page_knobs(knob_t *k)
     case P_WEAVE: {                                  /* the track's weave: the track and pattern woven in, the rule */
         int f = wv_from(trk);
         static char wt[8];
-        kv(&k[0], "FROM", f ? TRACK_NAME[f - 1] : "off", f, NSEQT);
-        k[0].lst = 1;
+        static const char *const FROM[NSEQT + 1] = {"off", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "COND", "THROW"};
+        kname(&k[0], "FROM", FROM, f, NSEQT + 1);
         s_num(wt, "P", (uint32_t)wv_pat(trk) + 1u);
         kv(&k[1], "PATTERN", f ? wt : "-", wv_pat(trk), NPATT - 1);
         k[1].lst = 1;
@@ -3084,12 +3084,12 @@ static void page_knobs(knob_t *k)
         if (!is_aux(trk))
             ktp_page(k, trk, p);
         if (p == P_PLAY2 && grp_knob(trk)) {         /* KNOB 1: the track's group (trk_drums) */
-            kv(&k[0], "GROUP", trk_drums(trk) ? "drums" : "melodic", trk_drums(trk), 1);
-            k[0].lst = 1;
+            static const char *const GRP[2] = {"melodic", "drums"};
+            kname(&k[0], "GROUP", GRP, trk_drums(trk), 2);
         }
         if (p == P_PLAYERS3 && pl_type(trk) == PL_ARP) {   /* KNOB 2: the arp's keys (arp_chords) */
-            kv(&k[1], "KEYS", arp_chords(trk) ? "chords" : "notes", arp_chords(trk), 1);
-            k[1].lst = 1;
+            static const char *const AKEYS[2] = {"notes", "chords"};
+            kname(&k[1], "KEYS", AKEYS, arp_chords(trk), 2);
             kn(&k[3], "STEPS", arp_steps(trk), ARP_STEPS);
         }
         if (p == P_PLAYERS && pl_type(trk) == PL_STRUM && proj.trk[trk].par[TP_P3] == CH_HELD) {   /* KNOB 4, chord, on held:
