@@ -146,11 +146,11 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun discreteEnumEncoderQuantizesFiveTicksPerStepAndReversesCleanly() {
+    fun discreteEnumEncoderTakesSevenTicksPerStep() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport, LoomConfig(sensitivity = 1))
         bootLinkedSession(engine, transport, t0 = 1000L)
-        // Describe PID 0 (K1) as a 5-option enum (lo=0, hi=4 -> span=4 -> 5 ticks per step)
+        // Describe PID 0 (K1) as a 5-option enum (lo=0, hi=4 -> span=4 -> 7 ticks per step)
         val nameBytes = "mode".toByteArray()
         val txtBytes = "sine".toByteArray()
         val descPayload = mutableListOf(
@@ -164,13 +164,13 @@ class LoomControlEngineTest {
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_PARAM_DESC, *descPayload.toIntArray()), 1100L)
         transport.drainLcpCommands()
 
-        // 4 positive ticks should not send yet
-        repeat(4) {
+        // 6 positive ticks should not send yet
+        repeat(6) {
             engine.onApcControlMessage(byteArrayOf(0xB0.toByte(), 48, 1), 1200L + it)
         }
         assertTrue(transport.drainLcpCommands().isEmpty())
 
-        // 5th positive tick sends PARAM_DELTA +1
+        // 7th positive tick sends PARAM_DELTA +1
         engine.onApcControlMessage(byteArrayOf(0xB0.toByte(), 48, 1), 1210L)
         val cmds = transport.drainLcpCommands()
         assertEquals(1, cmds.size)
@@ -773,7 +773,7 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun volumeButtonTogglesFixedKeyVelocityToFm1BuiltIn127() {
+    fun shiftVolumeTogglesFixedKeyVelocityToFm1BuiltIn127() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
@@ -786,9 +786,14 @@ class LoomControlEngineTest {
         val liveNotes = transport.drainMidiNotes()
         assertEquals(42, liveNotes[0][2].toInt() and 0x7F)
 
-        // Tap VOLUME (68) -> enables fixed velocity (127), lights button 68 white, sets fixedVelocity UI flag
-        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 68, 127), 1300L)
-        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[68])
+        // SHIFT + VOLUME (68) -> fixed velocity (127), told on the screen only
+        val shiftVolume = { ms: Long ->
+            engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), ms)
+            engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 68, 127), ms + 10)
+            engine.onApcControlMessage(byteArrayOf(0x80.toByte(), 98, 0), ms + 20)
+        }
+        shiftVolume(1300L)
+        assertTrue(transport.apcBtns[68] != LcpConstants.BTN_WHITE)
         assertTrue(engine.buildUiState().fixedVelocity)
 
         engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 64, 31), 1350L)
@@ -796,9 +801,8 @@ class LoomControlEngineTest {
         val fixedNotes = transport.drainMidiNotes()
         assertEquals(LcpConstants.FM1_DEFAULT_KEY_VEL, fixedNotes[0][2].toInt() and 0x7F)
 
-        // Tap VOLUME (68) again -> disables fixed velocity
-        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 68, 127), 1400L)
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[68])
+        // Once more -> as played again
+        shiftVolume(1400L)
         assertTrue(!engine.buildUiState().fixedVelocity)
         engine.onApcKeysMessage(byteArrayOf(0x90.toByte(), 64, 31), 1450L)
         assertEquals(31, transport.drainMidiNotes()[0][2].toInt() and 0x7F)
@@ -813,29 +817,25 @@ class LoomControlEngineTest {
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 1, 0, 0, 0, 0), 1050L)
         transport.drainLcpCommands()
 
-        // 1st presses: PAN -> ARP (5), SEND -> GLO_MIX (14), DEVICE -> EDIT (6)
+        // 1st presses: VOLUME -> GLO_MIX (14), PAN -> ARP (5), SEND -> FX_SENDS (15), DEVICE -> EDIT (6)
+        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 68, 127), 1090L)
+        assertEquals(LcpConstants.UI_NAV_GLO_MIX, transport.drainLcpCommands().single()[7].toInt() and 0xFF)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 69, 127), 1100L)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1120L)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 71, 127), 1150L)
         val firstCmds = transport.drainLcpCommands()
         assertEquals(3, firstCmds.size)
         assertEquals(LcpConstants.UI_NAV_ARP, firstCmds[0][7].toInt() and 0xFF)
-        assertEquals(LcpConstants.UI_NAV_GLO_MIX, firstCmds[1][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_FX_SENDS, firstCmds[1][7].toInt() and 0xFF)
         assertEquals(LcpConstants.UI_NAV_EDIT, firstCmds[2][7].toInt() and 0xFF)
 
-        // GLO Mix (page 28) -> SEND (70) solid white; 2nd press on SEND -> FX_SENDS (15)
+        // GLO Mix (page 28) lights VOLUME, FX Sends (page 18) SEND; pressing SEND again stays there
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2, 0, 0, 0, 28), 1200L)
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[69])
-        assertEquals(LcpConstants.BTN_WHITE, transport.apcBtns[70])
-        assertEquals(LcpConstants.BTN_OFF, transport.apcBtns[71])
-        engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1210L)
-        assertEquals(LcpConstants.UI_NAV_FX_SENDS, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
-
-        // FX Sends (page 18) -> SEND (70) blinking; pressing SEND again returns to GLO_MIX (14)
+        assertEquals(listOf(LcpConstants.BTN_WHITE, LcpConstants.BTN_OFF, LcpConstants.BTN_OFF, LcpConstants.BTN_OFF), (68..71).map { transport.apcBtns[it] })
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 3, 0, 0, 0, 18), 1220L)
-        assertEquals(LcpConstants.BTN_BLINK, transport.apcBtns[70])
+        assertEquals(listOf(LcpConstants.BTN_OFF, LcpConstants.BTN_OFF, LcpConstants.BTN_WHITE, LcpConstants.BTN_OFF), (68..71).map { transport.apcBtns[it] })
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 70, 127), 1230L)
-        assertEquals(LcpConstants.UI_NAV_GLO_MIX, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
+        assertEquals(LcpConstants.UI_NAV_FX_SENDS, transport.drainLcpCommands()[0][7].toInt() and 0xFF)
 
         // ARP Players (page 24) -> PAN (69) solid white; 2nd press on PAN -> LFO (17)
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 4, 0, 0, 0, 24), 1250L)
@@ -1307,11 +1307,11 @@ class LoomControlEngineTest {
         val th = LcpConstants.themeAt(2)
         val t2Ink = th.ink[1]
 
-        // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1 stays in T2 ink
+        // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1 stays T2's
         for (page in listOf(21, 19, 29)) { // Throws, FX I, Master EQ
             engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2 + page, 1, 1, 0, page), 1100L + page)
             val ui = engine.buildUiState()
-            assertTrue("Row 1 should stay in T2 ink on page $page", ui.row1Knobs.all { it.accentRgb == t2Ink })
+            assertEquals("Row 1 stays white (master) or in T2 ink on page $page", listOf(th.text, t2Ink, t2Ink, t2Ink), ui.row1Knobs.map { it.accentRgb })
             assertTrue("Row 2 should use theme.aux on project-wide page $page", ui.row2Knobs.all { it.accentRgb == th.aux })
         }
 
@@ -1374,7 +1374,7 @@ class LoomControlEngineTest {
     }
 
     @Test
-    fun row1AlwaysTopEncodersWithoutBarsAndRow2MirrorsGlobalAccent() {
+    fun row1AlwaysTopEncodersAndRow2MirrorsGlobalAccent() {
         val transport = FakeTransport()
         val engine = LoomControlEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
@@ -1403,13 +1403,13 @@ class LoomControlEngineTest {
         desc(6, LcpConstants.PF_AVAIL or LcpConstants.PF_BIPOLAR, 198, 99, "AMOUNT", "0")
         desc(7, LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, 8, 1, "T2 PAT", "P1")
 
-        // Hold SHIFT (98) -> Row 1 stays "FM-1 > Top" with no progress bars
+        // Hold SHIFT (98) -> Row 1 stays "FM-1 > Top"; a bar where the firmware tells a range
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1150L)
         val ui = engine.buildUiState()
         val th = LcpConstants.themeAt(2)
         assertEquals("FM-1 > Top", ui.row1Title)
         assertEquals("HOME > Arrange", ui.row2Title)
-        assertTrue(ui.row1Knobs.all { !it.showBar })
+        assertEquals(listOf(true, false, false, false), ui.row1Knobs.map { it.showBar })
         assertEquals(listOf("master", "select", "presets", "algo"), ui.row1Knobs.map { it.name })
         // Row 2 mirrors Arrange: TEMPO/GROOVE use aux lime accent via PF_GLOBAL; AMOUNT/T2 PAT use T2 ink!
         assertEquals(th.aux, ui.row2Knobs[0].accentRgb)

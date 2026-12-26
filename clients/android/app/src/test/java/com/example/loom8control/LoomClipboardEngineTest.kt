@@ -1,8 +1,10 @@
 package com.example.loom8control
 
+import com.example.loom8control.engine.AmountUi
 import com.example.loom8control.engine.LoomConfig
 import com.example.loom8control.engine.LoomControlEngine
 import com.example.loom8control.engine.MenuRowKind
+import com.example.loom8control.engine.OptionsUi
 import com.example.loom8control.protocol.LcpConstants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -298,17 +300,79 @@ class LoomClipboardEngineTest {
         boot()
         menu(1, 5, 0, 2, "Steps")
         row(5, 0, 4 or LcpConstants.MR_LIST, "CLOCK", "send"); row(5, 1, 4, "SWING", "12 %")
-        engine.menuAskOptions(1); engine.menuPick(1, 0); assertTrue("an amount has none", sent().isEmpty())
-        engine.menuAskOptions(0)
+        engine.askOptions(1); engine.pickOption(1, 0, now); assertTrue("it said nothing of a range", sent().isEmpty())
+        engine.askOptions(0)
         assertEquals(listOf(listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0, LcpConstants.MENU_OPTS_ASK)), sent())
         fm1(LcpConstants.MSG_MENU_OPTS, 5, 0, 3, 2, 0, 2, *str("internal"), *str("receive"))
-        assertEquals(listOf("internal", "receive", null), engine.buildUiState().menu?.options?.names)
+        assertEquals(listOf("internal", "receive", null), engine.buildUiState().options?.names)
         fm1(LcpConstants.MSG_MENU_OPTS, 5, 0, 3, 2, 2, 1, *str("send"))
-        val o = engine.buildUiState().menu?.options!!
+        val o = engine.buildUiState().options!!
         assertEquals(listOf("internal", "receive", "send"), o.names); assertEquals(2, o.current)
-        engine.menuPick(0, 1)
+        engine.pickOption(0, 1, now)
         assertEquals(listOf(listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0, 1)), sent())
-        menu(1, 6, 1, 1, "Other"); assertNull(engine.buildUiState().menu?.options)
+        menu(1, 6, 1, 1, "Other"); assertNull(engine.buildUiState().options)
+    }
+
+    private fun param(pid: Int, flags: Int, n: Int, value: Int, name: String, text: String) = fm1(
+        LcpConstants.MSG_PARAM_DESC, 1, 0, pid, LcpConstants.PF_AVAIL or flags,
+        0, 0, (n - 1) and 0x7F, (n - 1) shr 7, value and 0x7F, value shr 7, *str(name), *str(text),
+    )
+
+    private fun ask(row: Int, gen: Int = 0) = listOf(LcpConstants.CMD_MENU_ROW, gen, row, 0, LcpConstants.MENU_OPTS_ASK)
+
+    @Test
+    fun amountsAreDraggedAndOnlyTheLatestPlaceIsSent() {
+        boot()
+        menu(1, 5, 0, 1, "Steps"); row(5, 0, 4 or LcpConstants.MR_AMOUNT, "SWING", "12 %")
+        engine.askOptions(0); assertEquals(listOf(ask(0, 5)), sent())
+        fm1(LcpConstants.MSG_MENU_OPTS, 5, 0, 0, 0x7F, 0, 2, *str("0 %"), *str("75 %"), 75, 1, 12, 0)
+        assertEquals(OptionsUi(0, 12, emptyList(), AmountUi(203, "0 %", "75 %")), engine.buildUiState().options)
+        now += 100; engine.pickOption(0, 130, now)
+        val set = { v: Int -> listOf(LcpConstants.CMD_MENU_ROW, 5, 0, 0, 0, v and 0x7F, v shr 7) }
+        engine.pickOption(0, 131, now + 5); engine.pickOption(0, 132, now + 9); engine.pickOption(0, 204, now + 10)
+        assertEquals(listOf(set(130)), sent())
+        now += 60; engine.tick(now); assertEquals(listOf(set(132)), sent())
+        row(5, 0, 4 or LcpConstants.MR_AMOUNT, "SWING", "48 %")
+        assertEquals("where it is now", listOf(ask(0, 5)), sent())
+        menu(0, 6, 0, 0, ""); assertNull(engine.buildUiState().options)
+    }
+
+    @Test
+    fun knobsAreAskedAndSetLikeRows() {
+        boot(); selected(0)
+        val knob = LcpConstants.ROW_KNOB
+        param(1, LcpConstants.PF_REL_ONLY or LcpConstants.PF_PAGES, 3, 1, "select", "2/3")
+        param(3, LcpConstants.PF_REL_ONLY or LcpConstants.PF_LIST, 4, 2, "algo", "MOD L3")
+        param(4, 0, 128, 64, "cutoff", "50%")
+        val dots = engine.buildUiState().row1Knobs[1]
+        assertTrue(dots.isPages); assertEquals(3 to 1, dots.optionCount to dots.valueIndex)
+
+        engine.askOptions(knob + 1); assertEquals(listOf(ask(knob + 1)), sent())
+        fm1(LcpConstants.MSG_MENU_OPTS, 0, knob + 1, 3, 1, 0, 3, *str("#24"), *str("#25"), *str("#22"))
+        assertEquals(listOf(24, 25, 22).map { LcpConstants.pageNameFor(it, 1) }, engine.buildUiState().options?.names)
+        now += 100; engine.pickOption(knob + 1, 2, now)
+        assertEquals(listOf(listOf(LcpConstants.CMD_PARAM_SET, 0x7F, 1, 2, 0)), sent())
+
+        engine.askOptions(knob + 3); sent()
+        fm1(LcpConstants.MSG_MENU_OPTS, 0, knob + 3, 4, 2, 0, 4, 0, 0, 0, 0)
+        assertEquals("names left to be counted", listOf("MOD L1", "MOD L2", "MOD L3", "MOD L4"), engine.buildUiState().options?.names)
+        param(3, LcpConstants.PF_REL_ONLY or LcpConstants.PF_LIST, 12, 2, "algo", "T3")
+        assertNull("it picks from others by now", engine.buildUiState().options)
+
+        engine.askOptions(knob + 4)
+        val req = tx.drainLcpCommands().single()[6].toInt()
+        ack(LcpConstants.CMD_MENU_ROW, LcpConstants.ERR_UNSUP, req)
+        assertEquals("older firmware: a slider without words", OptionsUi(knob + 4, 64, emptyList(), AmountUi(127, "", "")), engine.buildUiState().options)
+        selected(0, 5); assertNull(engine.buildUiState().options)
+    }
+
+    @Test
+    fun fewValuesTakeMoreTurning() {
+        boot(); selected(0)
+        val turns = { d: Int -> engine.onApcControlMessage(byteArrayOf(0xB0.toByte(), 52, d.toByte()), now); now += 50; engine.tick(now); sent().sumOf { it[3] } }
+        param(4, 0, 128, 64, "cutoff", "50%"); assertEquals(1, turns(1))
+        param(4, 0, 8, 3, "voices", "4"); assertEquals(listOf(0, 0, 0, 0, 0, 1), List(6) { turns(1) })
+        assertEquals("a fast turn doesn't jump over them", 0, turns(5)); assertEquals(1, turns(5))
     }
 
     @Test

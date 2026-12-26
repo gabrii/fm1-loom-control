@@ -68,7 +68,12 @@ data class KnobCellUi(
     val accentRgb: Rgb8,
     val isTouched: Boolean = false,
     val isList: Boolean = false,
+    /** How many values it has; 0 when the FM-1 doesn't say. */
     val optionCount: Int = 0,
+    /** Its values are the pages of the screen: drawn as the FM-1's page dots. */
+    val isPages: Boolean = false,
+    /** The value it has now, counted from 0; -1 when it is none of them. */
+    val valueIndex: Int = -1,
 )
 
 data class HeaderPillUi(
@@ -89,12 +94,18 @@ data class MenuRowUi(
     val isOff: Boolean = false,
     /** A value whose name opens a list of its own. */
     val opens: Boolean = false,
-    /** Its value is one of a few names, which can be asked for ([MenuOptionsUi]). */
+    /** What it can be set to can be asked for ([OptionsUi]): a few names, or an amount. */
     val hasOptions: Boolean = false,
 )
 
-/** The values of the row they were asked for; null for names still on their way. */
-data class MenuOptionsUi(val row: Int, val current: Int, val names: List<String?>)
+/**
+ * What a row of the SEL list, or a knob ([row] = `ROW_KNOB` + its pid), can be set to: one of [names] (null for those
+ * still on their way), or an [amount]. [current] is the one it has, counted from 0; -1 for none of them.
+ */
+data class OptionsUi(val row: Int, val current: Int, val names: List<String?>, val amount: AmountUi? = null)
+
+/** An amount from 0 to [most], with the FM-1's own words for both ends ("" when it has none). */
+data class AmountUi(val most: Int, val leastText: String, val mostText: String)
 
 /** The list, question or file window the FM-1 has open; [rows] holds null for rows still on their way. */
 data class MenuUi(
@@ -109,7 +120,6 @@ data class MenuUi(
     val total: Int = 0,
     /** The lists it was opened from, outermost first. */
     val path: List<String> = emptyList(),
-    val options: MenuOptionsUi? = null,
 )
 
 data class LoomDashboardState(
@@ -145,6 +155,8 @@ data class LoomDashboardState(
     /** The footer is asking for a press or telling what just happened: drawn brighter. */
     val footerProminent: Boolean = false,
     val menu: MenuUi? = null,
+    /** What the last knob or row asked about can be set to. */
+    val options: OptionsUi? = null,
 ) {
     companion object {
         private fun defaultTracks(): List<TrackRowUi> {

@@ -84,7 +84,7 @@ private enum class OverviewZone(
 ) {
     PADS("8×5 RGB Pads", "Scenes, Patterns, Track & Drum Sequencers, live meters & Track Select (lime Pad 8 = Aux)", GuideTab.SEQUENCER),
     SOFT_KEYS("Soft Keys Strip", "Clip Stop, Solo, Mute, Rec Arm (hold settings), Select & Stop All (Seq)", GuideTab.SOLO_MUTE),
-    BOTTOM("Arrows & Shortcuts", "▲▼ presets · ◀▶ page · Vol vel · Pan Arp/LFO · Send Mix/FX · Dev Edit/Env", GuideTab.KNOBS),
+    BOTTOM("Arrows & Shortcuts", "▲▼ presets · ◀▶ page · Vol Mix · Pan Arp/LFO · Send Sends · Dev Edit/Env", GuideTab.KNOBS),
     KNOBS("8 Encoders (K1–K8)", "K1–K4: Master, Select, Presets, Algorithm · K5–K8: Always mirror FM-1", GuideTab.KNOBS),
     RIGHT_CTRL("Sustain, Shift & Transport", "Sustain, Oct −/+, Play/Pause, Rec (hold settings) & Shift (tap views)", GuideTab.TRANSPORT),
 }
@@ -1574,7 +1574,7 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "kn_direct",
             title = "Top 4 Encoders & Live FM-1 Knobs",
-            detail = "K1–K4 are always Master, Select, Presets & Algorithm. K5–K8 always mirror the 4 bottom knobs on your current FM-1 screen (including Home, Mix & Sends).",
+            detail = "K1–K4 are always Master, Select, Presets & Algorithm. K5–K8 always mirror the 4 bottom knobs on your current FM-1 screen (including Home, Mix & Sends). In the app, tap any value to pick it from a list or drag it on a slider.",
             durationMs = 4_400L,
         ),
         GuideActionInfo(
@@ -1591,8 +1591,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "kn_shortcuts",
-            title = "Dual-Tap Shortcuts (Solid / Blink)",
-            detail = "Under T6–T8: Pan → Arp (solid) / LFO (blink) · Send → [GLO] Mix (solid) / [FX] Sends (blink) · Device → Edit (solid) / Env (blink). Stop All lights solid in Sequencer.",
+            title = "View Shortcuts (Solid / Blink)",
+            detail = "Under T5–T8: Volume → [GLO] Mix · Pan → Arp (solid) / 2nd tap LFO (blink) · Send → [FX] Sends · Device → Edit (solid) / 2nd tap Env (blink). Stop All lights solid in Sequencer.",
             durationMs = 5_200L,
         ),
     )
@@ -1618,8 +1618,8 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         ),
         GuideActionInfo(
             id = "tr_vel",
-            title = "Fixed Velocity (Volume)",
-            detail = "Tap Volume on the bottom row right of ▶ to disable key velocity and send every key at FM-1's full built-in velocity.",
+            title = "Fixed Velocity (Shift + Volume)",
+            detail = "Hold Shift and tap Volume (bottom row, right of ▶) to send every key at the FM-1's full built-in velocity; once more for your own. The app's status row shows VEL while it is on.",
             durationMs = 3_800L,
         ),
         GuideActionInfo(
@@ -2857,27 +2857,30 @@ private fun buildFrame(
                 }
             }
 
-            else -> { // kn_shortcuts (Pan -> Arp/LFO, Send -> Mix/Sends, Device -> Edit/Env)
+            else -> { // kn_shortcuts (Volume -> Mix, Pan -> Arp/LFO, Send -> Sends, Device -> Edit/Env)
                 fillTracksAnd4RowMeters(selectedTrackCol = 1)
-                val pan1 = timeMs in 600L until 1_400L
-                val pan2 = timeMs in 1_400L until 2_200L
-                val send1 = timeMs in 2_200L until 3_000L
-                val send2 = timeMs in 3_000L until 3_800L
+                val vol = timeMs in 600L until 1_400L
+                val pan1 = timeMs in 1_400L until 2_200L
+                val pan2 = timeMs in 2_200L until 3_000L
+                val send = timeMs in 3_000L until 3_800L
                 val dev1 = timeMs in 3_800L until 4_500L
                 val dev2 = timeMs >= 4_500L
                 val panLit = pan1 || (pan2 && arrowBlinkOn)
-                val sendLit = send1 || (send2 && arrowBlinkOn)
                 val devLit = dev1 || (dev2 && arrowBlinkOn)
+                bottomBg[4] = if (vol) brightWhite else redBtnLit
+                bottomFg[4] = if (vol) palette.bg else brightWhite
+                if (vol) bottomGlow[4] = brightWhite
                 bottomBg[5] = if (panLit) brightWhite else redBtnLit
                 bottomFg[5] = if (panLit) palette.bg else brightWhite
                 if (panLit) bottomGlow[5] = brightWhite
-                bottomBg[6] = if (sendLit) brightWhite else redBtnLit
-                bottomFg[6] = if (sendLit) palette.bg else brightWhite
-                if (sendLit) bottomGlow[6] = brightWhite
+                bottomBg[6] = if (send) brightWhite else redBtnLit
+                bottomFg[6] = if (send) palette.bg else brightWhite
+                if (send) bottomGlow[6] = brightWhite
                 bottomBg[7] = if (devLit) brightWhite else redBtnLit
                 bottomFg[7] = if (devLit) palette.bg else brightWhite
                 if (devLit) bottomGlow[7] = brightWhite
                 primaryFinger = { m ->
+                    val pVol = m.touchPointOf(ApcTarget.Bottom(4))
                     val pPan = m.touchPointOf(ApcTarget.Bottom(5))
                     val pSend = m.touchPointOf(ApcTarget.Bottom(6))
                     val pDev = m.touchPointOf(ApcTarget.Bottom(7))
@@ -2885,17 +2888,20 @@ private fun buildFrame(
                         timeMs < 600L -> {
                             val k = easeInOut(timeMs / 600f)
                             val p0 = m.touchPointOf(ApcTarget.Pad(4, 5))
-                            FingerPose(lerp(p0.x, pPan.x, k), lerp(p0.y, pPan.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                            FingerPose(lerp(p0.x, pVol.x, k), lerp(p0.y, pVol.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        timeMs < 1_050L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 600L) / 450f, badge = "ARP", alpha = fingerAlpha)
-                        timeMs < 1_400L -> FingerPose(pPan.x, pPan.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                        timeMs < 1_850L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 1_400L) / 450f, badge = "LFO", alpha = fingerAlpha)
-                        timeMs < 2_200L -> {
-                            val k = easeInOut((timeMs - 1_850L) / 350f)
+                        timeMs < 1_050L -> FingerPose(pVol.x, pVol.y, FingerPhase.PRESS, tapPulse = (timeMs - 600L) / 450f, badge = "MIX", alpha = fingerAlpha)
+                        timeMs < 1_400L -> {
+                            val k = easeInOut((timeMs - 1_050L) / 350f)
+                            FingerPose(lerp(pVol.x, pPan.x, k), lerp(pVol.y, pPan.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
+                        }
+                        timeMs < 1_850L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 1_400L) / 450f, badge = "ARP", alpha = fingerAlpha)
+                        timeMs < 2_200L -> FingerPose(pPan.x, pPan.y, FingerPhase.HOVER, alpha = fingerAlpha)
+                        timeMs < 2_650L -> FingerPose(pPan.x, pPan.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_200L) / 450f, badge = "LFO", alpha = fingerAlpha)
+                        timeMs < 3_000L -> {
+                            val k = easeInOut((timeMs - 2_650L) / 350f)
                             FingerPose(lerp(pPan.x, pSend.x, k), lerp(pPan.y, pSend.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
                         }
-                        timeMs < 2_650L -> FingerPose(pSend.x, pSend.y, FingerPhase.PRESS, tapPulse = (timeMs - 2_200L) / 450f, badge = "MIX", alpha = fingerAlpha)
-                        timeMs < 3_000L -> FingerPose(pSend.x, pSend.y, FingerPhase.HOVER, alpha = fingerAlpha)
                         timeMs < 3_450L -> FingerPose(pSend.x, pSend.y, FingerPhase.PRESS, tapPulse = (timeMs - 3_000L) / 450f, badge = "SENDS", alpha = fingerAlpha)
                         timeMs < 3_800L -> {
                             val k = easeInOut((timeMs - 3_450L) / 350f)
@@ -2910,11 +2916,11 @@ private fun buildFrame(
                 caption = when {
                     dev2 -> "Device 2nd tap → ENV (blinks)"
                     dev1 -> "Device 1st tap → EDIT (solid)"
-                    send2 -> "Send 2nd tap → [FX] Sends (blinks)"
-                    send1 -> "Send 1st tap → [GLO] Mix (solid)"
+                    send -> "Send → [FX] Sends"
                     pan2 -> "Pan 2nd tap → LFO (blinks)"
                     pan1 -> "Pan 1st tap → Arp / Players (solid)"
-                    else -> "Dual shortcuts: solid = 1st destination · blink = 2nd destination"
+                    vol -> "Volume → [GLO] Mix"
+                    else -> "Each lights on its pages: solid = 1st tap's · blink = 2nd tap's"
                 }
             }
         }
@@ -3006,25 +3012,10 @@ private fun buildFrame(
 
             "tr_vel" -> {
                 fillTracksAnd4RowMeters(selectedTrackCol = 1)
-                val active = timeMs >= 1_200L
-                if (active) {
-                    bottomBg[4] = brightWhite; bottomFg[4] = palette.bg; bottomGlow[4] = brightWhite
-                } else {
-                    bottomBg[4] = redBtnLit; bottomFg[4] = brightWhite
-                }
-                primaryFinger = { m ->
-                    val pVol = m.touchPointOf(ApcTarget.Bottom(4))
-                    when {
-                        timeMs < 950L -> {
-                            val k = easeInOut(timeMs / 950f)
-                            val p0 = m.touchPointOf(ApcTarget.Pad(4, 4))
-                            FingerPose(lerp(p0.x, pVol.x, k), lerp(p0.y, pVol.y, k), FingerPhase.HOVER, alpha = fingerAlpha)
-                        }
-                        timeMs < 1_600L -> FingerPose(pVol.x, pVol.y, FingerPhase.PRESS, tapPulse = (timeMs - 950L) / 650f, badge = "FIXED VEL", alpha = fingerAlpha)
-                        else -> FingerPose(pVol.x, pVol.y, FingerPhase.HOVER, alpha = fingerAlpha)
-                    }
-                }
-                caption = if (active) "Volume lit white → Fixed Velocity ON (matches FM-1's built-in keys)" else "Tap Volume (bottom row under T5, right of ▶) to fix key velocity"
+                rightBg[5] = brightWhite; rightFg[5] = palette.bg; rightGlow[5] = brightWhite
+                holdAnchor = HoldAnchor(ApcTarget.RightCtrl(5), "HOLD SHIFT")
+                primaryFinger = fingerOver(ApcTarget.Pad(4, 4), Triple(ApcTarget.Bottom(4), 1_300L, "FIXED VEL"))
+                caption = if (timeMs >= 1_300L) "Every key at full velocity, like the FM-1's own keys (VEL in the app)" else "Hold Shift, then tap Volume (bottom row under T5, right of ▶)"
             }
 
             "tr_undo" -> {

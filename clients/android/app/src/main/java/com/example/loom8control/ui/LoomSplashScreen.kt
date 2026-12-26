@@ -53,7 +53,7 @@ fun LoomSplashScreen(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer { alpha = overlayAlpha.value }
-            .background(Color(0xFF101014))
+            .background(Color.Black)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -81,7 +81,7 @@ private fun LoomSplashScreenPreview() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF101014)),
+                .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             Image(

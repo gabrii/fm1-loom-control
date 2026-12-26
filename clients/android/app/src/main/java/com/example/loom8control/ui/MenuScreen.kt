@@ -72,7 +72,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.loom8control.engine.LoomDashboardState
-import com.example.loom8control.engine.MenuOptionsUi
 import com.example.loom8control.engine.MenuRowKind
 import com.example.loom8control.engine.MenuRowUi
 import com.example.loom8control.engine.MenuUi
@@ -82,9 +81,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The list the FM-1 opened with SEL, filling the screen and made for fingers: tap an action or a submenu, pick a value
- * from its names, − and + on an amount. It knows no menu by name: whatever the firmware lists is drawn by the kind of
- * each row.
+ * The list the FM-1 opened with SEL, filling the screen and made for fingers: tap an action or a submenu, or a value to
+ * set it ([Picker]: from its names, or on a slider). It knows no menu by name: whatever the firmware lists is drawn by
+ * the kind of each row.
  */
 @Composable
 fun MenuScreen(
@@ -93,27 +92,22 @@ fun MenuScreen(
     onTap: (Int) -> Unit,
     onTurn: (row: Int, delta: Int) -> Unit,
     onAskOptions: (Int) -> Unit,
-    onPick: (row: Int, option: Int) -> Unit,
+    onPick: (row: Int, value: Int) -> Unit,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(state.themeIx) { loomPaletteFor(state.themeIx) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    // The row whose values are shown, and where its value is on the screen
-    var picking by remember(menu.gen, menu.isQuestion) { mutableStateOf<Pair<Int, Rect>?>(null) }
-    BackHandler(enabled = picking != null) { picking = null }
+    var tapped by remember(menu.gen, menu.isQuestion) { mutableStateOf<Tapped?>(null) }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bg)
             // (nothing behind the list is tapped through it)
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {})
-            .safeDrawingPadding()
-            .onGloballyPositioned { origin = it.boundsInRoot().topLeft },
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 10.dp, vertical = 6.dp)) {
             if (menu.isQuestion) {
                 Question(menu.title, palette, onYes = onConfirm, onNo = onBack)
                 return@Column
@@ -138,22 +132,22 @@ fun MenuScreen(
                                 row, i == menu.selected, palette,
                                 onTap = { onTap(i) },
                                 onTurn = { onTurn(i, it) },
-                                onOpen = { bounds -> picking = i to bounds; onAskOptions(i) },
+                                onOpen = { bounds -> tapped = Tapped(i, bounds); onAskOptions(i) },
                             )
                         }
                     }
                 }
             }
         }
-        val options = menu.options
-        picking?.let { (row, bounds) ->
-            if (options?.row == row) {
-                OptionList(
-                    options, bounds.translate(-origin), palette,
-                    onPick = { picking = null; if (it != options.current) onPick(row, it) },
-                    onDismiss = { picking = null },
-                )
-            }
+        val at = tapped
+        val options = state.options
+        val row = at?.let { menu.rows.getOrNull(it.row) }
+        if (at != null && row != null && options?.row == at.row) {
+            Picker(
+                options, row.name, row.value, at.bounds, palette.text, palette,
+                onPick = { onPick(at.row, it) },
+                onDismiss = { tapped = null },
+            )
         }
     }
 }
@@ -216,95 +210,6 @@ private fun MenuHeader(
         MenuButton("Close", palette, onClose, Modifier.widthIn(min = 84.dp))
     }
 }
-
-/** How far a list is scrolled, [outside] its right edge; nothing when all of it fits. */
-private fun Modifier.scrollBar(scroll: ScrollState, palette: LoomUiPalette, outside: Dp): Modifier = drawWithContent {
-    drawContent()
-    if (scroll.maxValue in 1 until Int.MAX_VALUE) {
-        val w = 4.dp.toPx()
-        val x = size.width + outside.toPx() - w
-        val whole = size.height + scroll.maxValue
-        val thumb = (size.height * size.height / whole).coerceAtLeast(28.dp.toPx())
-        val round = CornerRadius(w / 2)
-        drawRoundRect(palette.panel2, Offset(x, 0f), Size(w, size.height), round)
-        drawRoundRect(
-            palette.dim, Offset(x, (size.height - thumb) * scroll.value / scroll.maxValue), Size(w, thumb), round,
-        )
-    }
-}
-
-/** A row's values by name, under it or over it, wherever there is room. */
-@Composable
-private fun OptionList(
-    options: MenuOptionsUi,
-    anchor: Rect,
-    palette: LoomUiPalette,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val density = LocalDensity.current
-    val shape = RoundedCornerShape(10.dp)
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
-    ) {
-        val most = maxHeight - 16.dp
-        val scroll = rememberScrollState(with(density) { (OPTION * (options.current - 2)).roundToPx() }.coerceAtLeast(0))
-        Box(
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val margin = 8.dp.roundToPx()
-                    val near = 4.dp.roundToPx()
-                    val list = measurable.measure(
-                        Constraints(
-                            minWidth = anchor.width.roundToInt().coerceAtMost(constraints.maxWidth - 2 * margin),
-                            maxWidth = constraints.maxWidth - 2 * margin,
-                            maxHeight = most.roundToPx(),
-                        ),
-                    )
-                    val under = anchor.bottom.roundToInt() + near
-                    val over = anchor.top.roundToInt() - near - list.height
-                    val lowest = constraints.maxHeight - margin - list.height
-                    val y = if (under <= lowest) under else if (over >= margin) over else lowest
-                    val x = (anchor.right.roundToInt() - list.width).coerceAtLeast(margin)
-                    layout(constraints.maxWidth, constraints.maxHeight) { list.place(x, y) }
-                }
-                .clip(shape)
-                .background(palette.panel)
-                .border(1.dp, palette.dim, shape)
-                .scrollBar(scroll, palette, (-4).dp),
-        ) {
-            Column(Modifier.width(IntrinsicSize.Max).verticalScroll(scroll).padding(vertical = 4.dp)) {
-                options.names.forEachIndexed { i, name ->
-                    val now = i == options.current
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(OPTION)
-                            .background(if (now) palette.panel2 else Color.Transparent)
-                            .clickable(enabled = name != null) { onPick(i) }
-                            .padding(start = 12.dp, end = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("✓", color = if (now) palette.text else Color.Transparent, fontSize = 18.sp, modifier = Modifier.width(26.dp))
-                        Text(
-                            text = name.orEmpty(),
-                            color = if (now) palette.text else palette.dim,
-                            fontSize = 20.sp,
-                            fontWeight = if (now) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private val OPTION = 46.dp
 
 private val LINE = 56.dp
 private val LINE_GAP = 6.dp
@@ -371,7 +276,7 @@ private fun MenuRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(row.name, color = palette.dim, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(row.name, color = palette.dim, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             Box(Modifier.weight(1f).height(1.dp).background(palette.line))
         }
         return
@@ -386,9 +291,8 @@ private fun MenuRow(
         )
         return
     }
-    val shape = RoundedCornerShape(10.dp)
     val turns = row != null && !row.isOff && (row.kind == MenuRowKind.VALUE || row.kind == MenuRowKind.CHOICE)
-    // A value with names: picked from their list. (A sample's or a target's has the FM-1's own list instead.)
+    // A value set from a list or on a slider. (A sample's or a target's has the FM-1's own list instead.)
     val lists = turns && row?.hasOptions == true && !row.opens
     val taps = row != null && !row.isOff && (lists || row.opens || !turns)
     var valueBounds by remember { mutableStateOf(Rect.Zero) }
@@ -398,16 +302,15 @@ private fun MenuRow(
     val hasOk = turns && row?.kind == MenuRowKind.CHOICE // (a value to choose first: nothing is done before this)
     val okText = verbOf(name)
     val hasArrow = row != null && !row.isOff && !hasOk && (row.kind == MenuRowKind.MENU || row.opens)
-    val nameStyle = LocalTextStyle.current.copy(fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+    val nameStyle = LocalTextStyle.current.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium)
     val valueStyle = LocalTextStyle.current.copy(fontSize = 21.sp, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(palette.panel)
-            .border(1.dp, if (isSelected) palette.dim else palette.line, shape)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) palette.panel2 else palette.panel)
             .then(if (taps) Modifier.clickable { if (lists) onOpen(valueBounds) else onTap() } else Modifier)
             .padding(horizontal = INSET),
     ) {
@@ -442,9 +345,9 @@ private fun MenuRow(
             val small = width(value, valueStyle) > most
             Text(
                 text = value,
-                color = if (row?.isOff == true) palette.faint else if (turns) palette.text else palette.dim,
+                color = if (row?.isOff == true) palette.faint else palette.text,
                 style = if (small) valueStyle.copy(fontSize = 16.sp, lineHeight = 18.sp) else valueStyle,
-                textAlign = if (turns) TextAlign.Center else TextAlign.Start,
+                textAlign = if (lists) TextAlign.End else if (turns) TextAlign.Center else TextAlign.Start,
                 maxLines = if (small) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = modifier,
@@ -453,7 +356,7 @@ private fun MenuRow(
         val arrow: @Composable () -> Unit = {
             Text("›", color = palette.dim, fontSize = 30.sp, textAlign = TextAlign.Center, modifier = Modifier.width(ARROW))
         }
-        // − value +, or the value as a button that opens its names; then what does it, where something does
+        // The value, tapped to set it (− value + when the FM-1 can't tell its range); then what does it, where something does
         val switcher: @Composable RowScope.(fills: Boolean) -> Unit = { fills ->
             val most = if (fills) room - turnButtons - if (hasOk) okWidth + gap else 0.dp else valueWidth
             if (lists) {
@@ -462,22 +365,19 @@ private fun MenuRow(
                         .then(if (fills) Modifier.weight(1f) else Modifier.width(valueWidth + DROP_EXTRA))
                         .fillMaxHeight()
                         .padding(vertical = INSET)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.panel2)
                         .onGloballyPositioned { valueBounds = it.boundsInRoot() }
-                        .clickable { onOpen(valueBounds) }
                         .semantics { contentDescription = "$name: $value" }
-                        .padding(horizontal = 12.dp),
+                        .padding(end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     valueText(Modifier.weight(1f), most)
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(10.dp))
                     DropArrow(palette.dim)
                 }
             } else {
-                if (turns) RepeatButton("−", "Less $name", palette) { onTurn(-1) }
+                if (turns) RepeatButton("−", "Less $name", palette, isSelected) { onTurn(-1) }
                 if (hasValue) valueText(if (fills) Modifier.weight(1f) else Modifier.padding(end = margin).width(valueWidth), most)
-                if (turns) RepeatButton("+", "More $name", palette) { onTurn(1) }
+                if (turns) RepeatButton("+", "More $name", palette, isSelected) { onTurn(1) }
             }
             if (hasOk) {
                 MenuButton(okText, palette, onTap, Modifier.width(okWidth), background = palette.text, ink = palette.bg)
@@ -519,7 +419,7 @@ private val INSET = 6.dp
 private val NAME_START = 8.dp // (after INSET)
 private val BUTTON = 52.dp
 private val ARROW = 28.dp
-private val DROP_EXTRA = 42.dp // (a value button's, over its text: its margins and arrow)
+private val DROP_EXTRA = 32.dp // (beside a value that opens: its arrow and margin)
 
 /** What the button of a choice says: its own verb ("SAVE TO": Save), or "Load" ("KIT", "ENGINE", "PRESET"). */
 private fun verbOf(name: String): String =
@@ -577,7 +477,7 @@ private fun MenuButton(
 
 /** − or +: once on touch, then again and again while it is held. */
 @Composable
-private fun RepeatButton(text: String, label: String, palette: LoomUiPalette, onStep: () -> Unit) {
+private fun RepeatButton(text: String, label: String, palette: LoomUiPalette, onSelected: Boolean, onStep: () -> Unit) {
     val step by rememberUpdatedState(onStep)
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
@@ -587,7 +487,7 @@ private fun RepeatButton(text: String, label: String, palette: LoomUiPalette, on
             .fillMaxHeight()
             .padding(vertical = INSET)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (pressed) palette.line else palette.panel2)
+            .background(if (pressed) palette.faint else if (onSelected) palette.panel else palette.panel2)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -627,7 +527,7 @@ fun MenuScreenPreview() {
                     MenuRowUi(0, MenuRowKind.HEAD, "PATTERN"),
                     MenuRowUi(1, MenuRowKind.ACTION, "COPY PATTERN"),
                     MenuRowUi(2, MenuRowKind.ACTION, "PASTE", isOff = true),
-                    MenuRowUi(3, MenuRowKind.VALUE, "SWING", "12 %"),
+                    MenuRowUi(3, MenuRowKind.VALUE, "SWING", "12 %", hasOptions = true),
                     MenuRowUi(4, MenuRowKind.CHOICE, "CLEAR", "notes and locks", hasOptions = true),
                     MenuRowUi(5, MenuRowKind.MENU, "MORE"),
                     MenuRowUi(6, MenuRowKind.VALUE, "CLOCK", "receive", hasOptions = true),
