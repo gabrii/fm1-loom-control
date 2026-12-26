@@ -5403,26 +5403,29 @@ static int pat_copy_lanes(int st, int sp, int dt, int dp)
         }
     return full;
 }
-/* PASTE: the pattern copied, its steps and its lanes (locks, motion, a kit's tunes) over pattern pt of track trk (SEL's:
- * the one shown; the controller's: any). 1: some locks found no room */
+/* PASTE: the pattern copied, its steps and its lanes (locks, motion, a kit's tunes) over this one's (paste_pat: the
+ * controller's, over pattern pt of any track; 1: some locks found no room) */
 static int paste_pat(int trk, int pt)
 {
-    int full = 0;
-    if (clip_trk != trk || clip_pat != pt) {
-        if (pat_kind(clip_trk) != pat_kind(trk)) {
-            say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_PATTERN : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
-            return 0;
-        }
-        undo_pat(trk, pt, 0);
-        full = pat_copy_lanes(clip_trk, clip_pat, trk, pt);
-        mark_dirty();
+    int full;
+    if (clip_trk == trk && clip_pat == pt) {
+        say_bb(S_PASTED, S_PATTERN_2);
+        return 0;
     }
+    if (pat_kind(clip_trk) != pat_kind(trk)) {
+        say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_PATTERN : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
+        return 0;
+    }
+    undo_pat(trk, pt, 0);
+    full = pat_copy_lanes(clip_trk, clip_pat, trk, pt);
+    mark_dirty();
     if (full)
         say_no_bb(S_PASTED_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
     else
         say_bb(S_PASTED, S_PATTERN_2);
     return full;
 }
+static void act_paste_pat(void) { paste_pat(sel_trk(), cur_pat(sel_trk())); }
 /* N steps of the copied pattern from FROM in place of this pattern's AT, with their locks; locks_only: the locks and
  * motion alone (not a kit's tunes: they are notes). Returns 0 when a lock found no lane free */
 static int paste_steps(int trk, int pt, int at, int from, int n, int locks_only)
@@ -5658,6 +5661,7 @@ static void paste_scene(int n)
     s_num(t, "S", (uint32_t)src + 1u);
     say_bs(S_PASTED, t);
 }
+static void act_paste_scene(void) { paste_scene(cur_scene()); }
 /* LOOP BAR: the track plays the bar on screen over and over, from the next bar line (at once while stopped); off: the
  * whole pattern again, where it would be by then. Not saved: a project opens with its patterns whole */
 static void bar_loop_set(int trk, int on)
@@ -5961,9 +5965,9 @@ static __attribute__((noinline)) void act_kit_trk(int trk, int k)
 {
     uint8_t img[KIT_LEN];
     char t[24];
-    int dev = 0;
     if (!is_drum(trk))
         return;
+    int dev = 0;
     if (k < NFKITS)
         kit_factory(k, img);
     else if ((dev = kit_load(k - NFKITS, img)) < 0) {
@@ -6055,64 +6059,6 @@ static void kit_step(int trk, int d)
     if (at < 0 && (k = kit_stored(trk)) < NKITS) /* (no name of one: the kit its sounds are) */
         at = k;
     kit_from(trk, at, d);
-}
-/* step a single drum key's sound (snd: 0..DL_NSOUND-1) across factory & user kits without touching the other keys */
-static uint8_t kit_snd_last[DL_NSOUND];
-static uint8_t kit_snd_trk = 0xFFu;
-static int kit_snd_load(int k, uint8_t *img)
-{
-    if (k < NFKITS) {
-        kit_factory(k, img);
-        return 0;
-    }
-    return kit_load(k - NFKITS, img);
-}
-static int kit_snd_match(const uint8_t *par, const uint8_t *img, int snd)
-{
-    const int o1 = NAME_LEN + NTP_SOUND + (TP_DRUM(snd, 0) - TP_DRUM0);
-    const int o2 = NAME_LEN + NTP_SOUND + (TP_DRUMX(snd, 0) - TP_DRUM0);
-    return !memcmp(par + TP_DRUM(snd, 0), img + o1, DP_N) &&
-           !memcmp(par + TP_DRUMX(snd, 0), img + o2, DPX_N) &&
-           !memcmp(par + TP_DFE(snd, 0), img + KIT_LEN17 + snd * DFE_N, DFE_N);
-}
-static void kit_sound_step(int trk, int snd, int d)
-{
-    uint8_t img[KIT_LEN], *par = proj.trk[trk].par;
-    char t[24], a[24];
-    int at = -1, to, all, k;
-    if (!is_drum(trk) || snd < 0 || snd >= DL_NSOUND)
-        return;
-    for (int i = -2; i < NKITS && at < 0; i++) {
-        k = i == -2 ? (kit_snd_trk == (uint8_t)trk ? kit_snd_last[snd] : NKITS)
-          : i == -1 ? ui.pick_kit
-                    : i;
-        if (k < NKITS && (k < NFKITS || user_kit_name[k - NFKITS][0]) &&
-            kit_snd_load(k, img) >= 0 && kit_snd_match(par, img, snd))
-            at = k;
-    }
-    k = kit_next_slot(at, d, &to, &all);
-    if (kit_snd_load(k, img) < 0)
-        return;
-    if (!(plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND && undo.trk == trk)) {
-        undo.t = plat_ms() - UNDO_RUN_MS;
-        undo_sound(trk);
-    }
-    memcpy(par + TP_DRUM(snd, 0), img + NAME_LEN + NTP_SOUND + (TP_DRUM(snd, 0) - TP_DRUM0), DP_N);
-    memcpy(par + TP_DRUMX(snd, 0), img + NAME_LEN + NTP_SOUND + (TP_DRUMX(snd, 0) - TP_DRUM0), DPX_N);
-    memcpy(par + TP_DFE(snd, 0), img + KIT_LEN17 + snd * DFE_N, DFE_N);
-    if (par[TP_DRUM(snd, DP_MODEL)] >= NDM)
-        par[TP_DRUM(snd, DP_MODEL)] = DM_KICK;
-    engine_set_all(trk);
-    mark_dirty();
-    kit_step_t = plat_ms();
-    if (kit_snd_trk != (uint8_t)trk) {
-        memset(kit_snd_last, NKITS, sizeof kit_snd_last);
-        kit_snd_trk = (uint8_t)trk;
-    }
-    kit_snd_last[snd] = (uint8_t)k;
-    kit_label(k, t);
-    s_num(s_num(s_cat(a, DL_SOUND_NAME[snd]), " ", (uint32_t)to + 1u), "/", (uint32_t)all);
-    say(a, t);
 }
 static void kit_custom(void)                      /* custom back (the visit's undo step: the kit as it was), the step kept */
 {
@@ -6893,7 +6839,7 @@ static void action_run(int a)
         ui.held_used = 1;
         say_bb(S_COPIED, a == A_COPY_PAT ? S_PATTERN_2 : a == A_COPY_BAR ? S_BAR_3 : S_STEP_2);
         break;
-    case A_PASTE_PAT: paste_pat(sel_trk(), cur_pat(sel_trk())); break;
+    case A_PASTE_PAT: act_paste_pat(); break;
     case A_SL_ADD: case A_SL_REMOVE: sl_edit(a == A_SL_ADD ? CE_ADD : CE_REMOVE, 0); break;
 #if FM1B_MAPPS
     case A_REC_SAMPLE: act_rec_sample(); return;
@@ -6930,7 +6876,7 @@ static void action_run(int a)
         else if (clip_kind == CK_BAR)
             act_paste(0);
         else
-            paste_pat(sel_trk(), cur_pat(sel_trk()));
+            act_paste_pat();
         break;
     case A_COPY_EMPTY: act_copy_empty(); break;
     case A_COPY_SOUND: snd_clip = (uint8_t)(sel_trk() + 1); say_bb(S_COPIED, is_drum(sel_trk()) ? S_KIT_2 : S_SOUND_2); break;
@@ -6948,7 +6894,7 @@ static void action_run(int a)
         say_bs(S_COPIED, t);
         break;
     }
-    case A_PASTE_SCENE: paste_scene(cur_scene()); break;
+    case A_PASTE_SCENE: act_paste_scene(); break;
     case A_DUP_SLOT: case A_INSERT_SLOT: case A_DELETE_SLOT:
         if (!song_slot_edit(a))
             return;
@@ -7139,84 +7085,11 @@ static void save_key(int k)
     }
     act_save_slot(w);
 }
-static void ui_enc(int role, int32_t e)
-{
-    if (!e || ui.ask)
-        return;
-    if (role == EN_SELECT) {
-        if (!lst.open && (ui.trickpg || (pl_lock_page() && !is_drum(sel_trk())))) {
-            /* held steps' ARP: tricks, their chances, then the steps' Players pages (locks: the player and its knobs), the
-             * ones with knobs for the step's player; a kit's: tricks and chances */
-            static const uint8_t RING[5] = {0, 0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
-            const int nr = is_drum(sel_trk()) ? 2 : 5;
-            int i = ui.trickpg ? ui.trickpg - 1 : ui.lockpg - 1 - P_PLAYERS + 2;
-            for (int n = 0; n < nr; n++) {
-                i = ((i + (e > 0 ? 1 : -1)) % nr + nr) % nr;
-                if (i < 2)
-                    break;
-                ui.lockpg = RING[i];                 /* (pl_type: the step's player decides which have knobs) */
-                if (tp_page_param(RING[i] - 1, 0, sel_trk()) >= 0)
-                    break;
-            }
-            ui.lockpg = RING[i];
-            ui.trickpg = (uint8_t)(i < 2 ? i + 1 : 0);
-            ui.touched = -1;
-            return;
-        }
-        if (ui.lockpg && !lst.open) {                /* the lock editor: the module's other pages (the
-                                                      * track's own); a list open over it keeps SELECT for its rows */
-            int g = page_group(ui.lockpg - 1), f = PAGE_BTN[g].first, n = group_n(g), pg = ui.lockpg - 1 - f;
-            if (PAGE_BTN[g].btn == B_FX) {           /* the track's own: Character, Insert and Sends */
-                f = P_CHARACTER;
-                n = 3;
-                pg = ui.lockpg - 1 - f;
-            }
-            if (PAGE_BTN[g].btn == B_EDIT || PAGE_BTN[g].btn == B_ENV) {   /* EDIT's and ENV's in the track's own
-                                                      * order and set (knit: Osc 2 second; acid: no Env 2)*/
-                pg = grp_index(ui.lockpg - 1);
-                pg = ((pg < 0 ? 0 : pg + (e > 0 ? 1 : -1)) % n + n) % n;
-                ui.lockpg = (uint8_t)(grp_page(g, pg) + 1);
-            } else {
-                pg = ((pg + (e > 0 ? 1 : -1)) % n + n) % n;
-                ui.lockpg = (uint8_t)(f + pg + 1);
-            }
-            return;
-        }
-        if (home_held())
-            set_tempo_x10((int)proj.tempo_x10 + accel(EN_SELECT, e) * 10);
-#if LOOM_CARD
-        else if (cfb.on)
-            fb_move((int)e);
-#endif
-        else if (lst.open)
-            list_move(e);
-        else
-            page_turn(e > 0 ? 1 : -1);
-    } else if (role == EN_ALGO) {
-#if LOOM_CARD
-        if (cfb.on)
-            fb_move((int)e * FB_ROWS);             /* (a screen at a time) */
-        else
-#endif
-        if (lst.open)
-            list_change(e);
-        else if (page_btn_held(B_EDIT) && !is_aux(sel_trk())) {   /* EDIT held: ALGORITHM picks the engine */
-            ui.pick_engine = (uint8_t)eg_step(proj.trk[sel_trk()].par[TP_ENGINE], e > 0 ? 1 : -1);
-            if (ui.pick_engine != proj.trk[sel_trk()].par[TP_ENGINE])
-                action_run(A_ENGINE);
-        } else
-            track_step((int)e);
-    } else if (role == EN_PRESET) {
-        if (home_held())
-            scene_go(scene_next(e > 0 ? 1 : -1), scene_when());
-        else
-            presets(e);
-    }
-}
+static void encoders(const int32_t *ev);
 static void input(void)
 {
     uint32_t btn = plat_buttons(), keys = tk_keys, ch, i;   /* (the keys as the tick saw them: app_tick) */
-    int32_t e, ev[NE];
+    int32_t ev[NE];
     ch = btn ^ ui.btn;
     ui.btn = btn;
     if (ch || keys != ui.keys)
@@ -7354,9 +7227,83 @@ static void input(void)
         ui.act_t = plat_ms();
     if (ui.ask)
         return;
-    ui_enc(EN_SELECT, ev[EN_SELECT]);
-    ui_enc(EN_ALGO, ev[EN_ALGO]);
-    ui_enc(EN_PRESET, ev[EN_PRESET]);
+    encoders(ev);
+}
+static void encoders(const int32_t *ev)          /* (the controller's turns too: controller.c ctl_enc) */
+{
+    int32_t e;
+    uint32_t i;
+    if ((e = ev[EN_SELECT]) != 0 && !lst.open && (ui.trickpg || (pl_lock_page() && !is_drum(sel_trk())))) {
+        /* held steps' ARP: tricks, their chances, then the steps' Players pages (locks: the player and its knobs), the
+         * ones with knobs for the step's player; a kit's: tricks and chances */
+        static const uint8_t RING[5] = {0, 0, P_PLAYERS + 1, P_PLAYERS2 + 1, P_PLAYERS3 + 1};
+        const int nr = is_drum(sel_trk()) ? 2 : 5;
+        int i = ui.trickpg ? ui.trickpg - 1 : ui.lockpg - 1 - P_PLAYERS + 2;
+        for (int n = 0; n < nr; n++) {
+            i = ((i + (e > 0 ? 1 : -1)) % nr + nr) % nr;
+            if (i < 2)
+                break;
+            ui.lockpg = RING[i];                 /* (pl_type: the step's player decides which have knobs) */
+            if (tp_page_param(RING[i] - 1, 0, sel_trk()) >= 0)
+                break;
+        }
+        ui.lockpg = RING[i];
+        ui.trickpg = (uint8_t)(i < 2 ? i + 1 : 0);
+        ui.touched = -1;
+        e = 0;
+    }
+    if (e && ui.lockpg && !lst.open) {           /* the lock editor: the module's other pages (the
+                                                  * track's own); a list open over it keeps SELECT for its rows */
+        int g = page_group(ui.lockpg - 1), f = PAGE_BTN[g].first, n = group_n(g), pg = ui.lockpg - 1 - f;
+        if (PAGE_BTN[g].btn == B_FX) {           /* the track's own: Character, Insert and Sends */
+            f = P_CHARACTER;
+            n = 3;
+            pg = ui.lockpg - 1 - f;
+        }
+        if (PAGE_BTN[g].btn == B_EDIT || PAGE_BTN[g].btn == B_ENV) {   /* EDIT's and ENV's in the track's own
+                                                  * order and set (knit: Osc 2 second; acid: no Env 2)*/
+            pg = grp_index(ui.lockpg - 1);
+            pg = ((pg < 0 ? 0 : pg + (e > 0 ? 1 : -1)) % n + n) % n;
+            ui.lockpg = (uint8_t)(grp_page(g, pg) + 1);
+        } else {
+            pg = ((pg + (e > 0 ? 1 : -1)) % n + n) % n;
+            ui.lockpg = (uint8_t)(f + pg + 1);
+        }
+        e = 0;
+    }
+    if (e) {
+        if (home_held())
+            set_tempo_x10((int)proj.tempo_x10 + accel(EN_SELECT, e) * 10);
+#if LOOM_CARD
+        else if (cfb.on)
+            fb_move((int)e);
+#endif
+        else if (lst.open)
+            list_move(e);
+        else
+            page_turn(e > 0 ? 1 : -1);
+    }
+    if ((e = ev[EN_ALGO]) != 0) {
+#if LOOM_CARD
+        if (cfb.on)
+            fb_move((int)e * FB_ROWS);             /* (a screen at a time) */
+        else
+#endif
+        if (lst.open)
+            list_change(e);
+        else if (page_btn_held(B_EDIT) && !is_aux(sel_trk())) {   /* EDIT held: ALGORITHM picks the engine */
+            ui.pick_engine = (uint8_t)eg_step(proj.trk[sel_trk()].par[TP_ENGINE], e > 0 ? 1 : -1);
+            if (ui.pick_engine != proj.trk[sel_trk()].par[TP_ENGINE])
+                action_run(A_ENGINE);
+        } else
+            track_step((int)e);
+    }
+    if ((e = ev[EN_PRESET]) != 0) {
+        if (home_held())
+            scene_go(scene_next(e > 0 ? 1 : -1), scene_when());
+        else
+            presets(e);
+    }
     for (i = 0; i < 4; i++)
         if ((e = ev[EN_K1 + i]) != 0) {
             if (lst.open && !ui.card)

@@ -68,7 +68,7 @@ Before merging, scan the upstream commit log for changes that **auto-merge witho
 
 - **Previously fork-only features now upstream:** Check if any fork UX tweak, optimization, or MIDI fix has landed upstream — remove our fork duplicate cleanly in favor of upstream's version.
 - **`PAGE_NAME` enum (`app/pages.c`):** Did upstream insert, remove, or reorder pages? Update `ctl_wire_page()` in `app/controller.c` so existing LCP v1 wire page IDs (`0..37`, `38` Euclid, `39` Record Settings, `40` Step Edit, `41` `P_NOFX`) remain stable for installed Android APKs, and check `LcpConstants.kt` (`pageNameFor`, `sectionFor`, `isProjectWidePage`).
-- **Top 4 encoders & always-mirrored Row 2 (`app/ui.c`, `app/pages.c`, `app/controller.c`):** Check `ui_enc()` against `input()` in `app/ui.c`, `ctl_presets_text()`, `kn->lst` / `kn->glb` (`LCP_PF_LIST` / `LCP_PF_GLOBAL`), and `ctl_sync_sel()`.
+- **Top 4 encoders & always-mirrored Row 2 (`app/ui.c`, `app/pages.c`, `app/controller.c`):** Check that `input()` in `app/ui.c` still ends in `encoders(ev)` (upstream's encoder code, in place, split off so `ctl_enc()` in `app/controller.c` can call it), `ctl_presets_text()`, `kn->lst` / `kn->glb` (`LCP_PF_LIST` / `LCP_PF_GLOBAL`), and `ctl_sync_sel()`.
 - **Patterns, scenes, aux tracks, kits, and MIDI routing (`app/ui.c`, `app/midicc.c`, `app/seq/`):** Check `pat_none()` / `PAT_NONE`, `pats.weave[]` / `pats.mod[]` / `pats.scene_mod[]`, `kit_note0()` (trailing `kit0` byte in `TRACK_INFO`), `NPROJ`, `solo_begin()`/`solo_end()`, `heard[128]`, and `eng_kit_hit`.
 - **Build & packing config (`app/fm1.toml`, `tools/size_fns.py`, `base/`):** Watch for new `fm1.toml` keys, toolchain bumps, and ensure `app/controller.c` stays in `SIZE_FILES` in `tools/size_fns.py`.
 
@@ -96,7 +96,8 @@ git submodule update --init --recursive
 - **`.gitmodules`:** Keep fork URL (`git checkout --ours .gitmodules && git add .gitmodules` — `base` stays on `https://github.com/gabrii/fm1-base`).
 - **`README.md`:** Keep fork README (`git checkout --ours README.md && git add README.md`).
 - **`app/app.c`:** Keep upstream changes alongside `#include "controller.h"`, `#include "controller.c"`, `ctl_sysex(p, n) || smp_frame(p, n)`, and the 2-strip `C O N T R O L` `app_splash()`.
-- **`app/ui.c`:** Keep all upstream UI/LED/audition improvements while preserving `ui_enc()`, `ctl_init()`, `ctl_frame()`, `ctl_ext_keys_mask()`, and fork snap-LED behavior.
+- **`app/ui.c`:** Keep all upstream UI/LED/audition improvements while preserving `encoders()`, `ctl_init()`, `ctl_frame()`, `ctl_ext_keys_mask()`, and fork snap-LED behavior.
+- **Keep the difference small:** code only the controller uses lives in `app/controller.c`; in upstream's files only hooks and splits, made in place with upstream's lines and names left where they are. When upstream merges something the fork had early, take upstream's version. Check with `git diff --stat upstream/main -- app/ui.c app/pages.c`.
 - **`app/fm1.toml`:** Keep **both** upstream runtime/packer flags **and** fork URLs (`repo`, `install`, `site` pointing to `gabrii/fm1-loom-control`).
 
 ## 3. Adapt Firmware & Minimal App Compatibility
