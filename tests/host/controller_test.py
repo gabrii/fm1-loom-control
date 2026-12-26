@@ -1422,17 +1422,18 @@ def test_menu_mirror():
     h, rows = menu_state(run_scenario(pre)[1])
     assert h["flags"] == 1 and h["depth"] == 0 and all(rows), (h, rows)
     names = [r["name"] for r in rows]
-    st = names.index("Settings")
+    st = names.index("SETTINGS")
     assert rows[st]["type"] == 3
     step = [*pre, sx(CMD_MENU_ROW, 4, h["gen"], st, 0), "wait 400"]
     h2, rows2 = menu_state(run_scenario(step)[1])
     assert h2["title"] == "Settings" and h2["depth"] == 1 and all(rows2) and h2["gen"] != h["gen"]
-    mi = next(i for i, r in enumerate(rows2) if r["name"] == "Playing")
+    mi = next(i for i, r in enumerate(rows2) if r["name"] == "PLAYING")
     step += [sx(CMD_MENU_ROW, 5, h["gen"], 0, 0), "wait 60",            # a tap on the list before: refused
              sx(CMD_MENU_ROW, 6, h2["gen"], mi, 0), "wait 400"]
     _, msgs = run_scenario(step)
     h3, rows3 = menu_state(msgs)
     assert acks_of(msgs)[5] == 3 and h3["depth"] == 2 and all(rows3), h3
+    assert all(r["name"] == r["name"].upper() for r in rows + rows2 + rows3 if r["type"] > 1), "a row's name: as the FM-1 shows it"
     v = next(i for i, r in enumerate(rows3) if r["type"] == 4)          # a value: turned at once, the list stays
     turn = [*step, sx(CMD_MENU_ROW, 7, h3["gen"], v, 1), "wait 200", sx(CMD_MENU_ROW, 8, h3["gen"], v, 0x7F), "wait 200"]
     _, msgs = run_scenario(turn)
@@ -1594,7 +1595,7 @@ def test_menu_loads():
     slid(1, 6, "SAVE AS PRESET", 2, "U3 (empty)")
     # nothing to turn there: off (a kit's sends are its keys')
     _, rows = menu_state(run_scenario(way(0, 14))[1])
-    assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "pan", "level")] == [True, True, False, False], rows
+    assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "PAN", "LEVEL")] == [True, True, False, False], rows
     print("  ok   SEL menus: ENGINE, PRESET, KIT load as they are picked; every other value has its names or its range")
 
 

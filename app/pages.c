@@ -4207,6 +4207,17 @@ static const char *row_name(int i, char *buf)
 {
     return lst.row[i].bpe ? bpe_str(lst.row[i].u.off, buf) : lst.row[i].u.name;
 }
+static __attribute__((noinline)) const char *row_caps(int i, char nm[24])   /* and as it is shown, in capitals (not a
+                                                  * section's or a note): here and in the app (controller.c) */
+{
+    char nb[BPE_STR_MAX + 1];
+    const char *rn = row_name(i, nb);
+    uint32_t j;
+    for (j = 0; rn[j] && j < 23u; j++)
+        nm[j] = (char)(rn[j] >= 'a' && rn[j] <= 'z' ? rn[j] - 32 : rn[j]);
+    nm[j] = 0;
+    return nm;
+}
 /* 4-arg core row builder (fits r0..r3): offs = name_off | (val_off << 16) (BPE_PTR -> use ptr), ki = kind | (id << 8). */
 static __attribute__((noinline)) void list_add_raw(const char *name, const char *val, uint32_t offs, uint32_t ki)
 {
@@ -5253,18 +5264,10 @@ static void list_paint(int32_t oy)
              * (an action, a choice), ◂▸ where ALGORITHM changes it at once (a setting, a knob), a switch
              * where it is on or off (SEL changes it too), → a submenu */
             char nm[24];
-            uint32_t j;
             int now = k == LK_KNOB || (k == LK_PICK && pick_sets(lst.row[i].id));
             const int32_t gy = y + (LIST_RH - 1 - 9) / 2;   /* the glyphs, 9 high, in the row's middle */
             int32_t ne, room, w;
-            {
-                char nb[BPE_STR_MAX + 1];
-                const char *rn = row_name(i, nb);
-                for (j = 0; rn[j] && j < sizeof nm - 1u; j++)
-                    nm[j] = (char)(rn[j] >= 'a' && rn[j] <= 'z' ? rn[j] - 32 : rn[j]);
-            }
-            nm[j] = 0;
-            ne = cv_text(8, ty, &FONT_S, nm, fg);
+            ne = cv_text(8, ty, &FONT_S, row_caps(i, nm), fg);
             room = 208 - (ne + 6);
             if (*v && room > 8) {                    /* (too long bold: regular, then 15 px, then cut) */
                 const felucca_font_t *vf = ui_tw(FT_B, v) <= room ? &FONT_B : ui_tw(FT_S, v) <= room ? &FONT_S

@@ -473,12 +473,10 @@ class LoomControlEngine(
         val type = b(msg, 8)
         val (name, next) = readStr(msg, 9)
         val kind = MenuRowKind.entries.getOrElse(type and 7) { MenuRowKind.NOTE }
-        // The firmware sends a row's name as its table spells it ("pan", "Settings"): in capitals here, as the FM-1 draws it
-        val asItIs = kind == MenuRowKind.NOTE || kind == MenuRowKind.HEAD || m.isFiles
         val item = MenuRowUi(
             index = row,
             kind = kind,
-            name = name.trim().let { if (asItIs) it else it.uppercase() },
+            name = name.trim(),
             value = readStr(msg, next).first.trim(),
             isOff = flagHas(type, LcpConstants.MR_OFF),
             opens = flagHas(type, LcpConstants.MR_OPENS),
