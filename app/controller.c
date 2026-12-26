@@ -193,6 +193,75 @@ static int ctl_pat_trk(uint8_t x)
     return (x < NSEQT || x == AUX_WEAVE || x == AUX_MOD) ? (int)x : -1;
 }
 
+static void ctl_enc(int role, int32_t e)         /* an encoder turned, as if by hand (SELECT, PRESETS, ALGORITHM) */
+{
+    int32_t ev[NE] = {0};
+    ev[role] = e;
+    if (e && !ui.ask)
+        encoders(ev);
+}
+/* step a single drum key's sound (snd: 0..DL_NSOUND-1) across factory & user kits without touching the other keys */
+static uint8_t kit_snd_last[DL_NSOUND];
+static uint8_t kit_snd_trk = 0xFFu;
+static int kit_snd_load(int k, uint8_t *img)
+{
+    if (k < NFKITS) {
+        kit_factory(k, img);
+        return 0;
+    }
+    return kit_load(k - NFKITS, img);
+}
+static int kit_snd_part(uint8_t *par, const uint8_t *img, uint32_t n, int put)
+{
+    if (put)
+        memcpy(par, img, n);
+    return put || !memcmp(par, img, n);
+}
+static __attribute__((noinline)) int kit_snd_io(uint8_t *par, const uint8_t *img, int snd, int put)   /* the key's
+                                                  * parameters from the kit's; put 0: the same as they are? */
+{
+    const uint8_t *im = img + NAME_LEN + NTP_SOUND - TP_DRUM0;
+    return kit_snd_part(par + TP_DRUM(snd, 0), im + TP_DRUM(snd, 0), DP_N, put) &&
+           kit_snd_part(par + TP_DRUMX(snd, 0), im + TP_DRUMX(snd, 0), DPX_N, put) &&
+           kit_snd_part(par + TP_DFE(snd, 0), img + KIT_LEN17 + snd * DFE_N, DFE_N, put);
+}
+static void kit_sound_step(int trk, int snd, int d)
+{
+    uint8_t img[KIT_LEN], *par = proj.trk[trk].par;
+    char t[24], a[24];
+    int at = -1, to, all, k;
+    if (!is_drum(trk) || snd < 0 || snd >= DL_NSOUND)
+        return;
+    for (int i = -2; i < NKITS && at < 0; i++) {
+        k = i == -2 ? (kit_snd_trk == (uint8_t)trk ? kit_snd_last[snd] : NKITS)
+          : i == -1 ? ui.pick_kit
+                    : i;
+        if (k < NKITS && (k < NFKITS || user_kit_name[k - NFKITS][0]) &&
+            kit_snd_load(k, img) >= 0 && kit_snd_io(par, img, snd, 0))
+            at = k;
+    }
+    k = kit_next_slot(at, d, &to, &all);
+    if (kit_snd_load(k, img) < 0)
+        return;
+    if (!(plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND && undo.trk == trk)) {
+        undo.t = plat_ms() - UNDO_RUN_MS;
+        undo_sound(trk);
+    }
+    kit_snd_io(par, img, snd, 1);
+    if (par[TP_DRUM(snd, DP_MODEL)] >= NDM)
+        par[TP_DRUM(snd, DP_MODEL)] = DM_KICK;
+    engine_set_all(trk);
+    mark_dirty();
+    kit_step_t = plat_ms();
+    if (kit_snd_trk != (uint8_t)trk) {
+        memset(kit_snd_last, NKITS, sizeof kit_snd_last);
+        kit_snd_trk = (uint8_t)trk;
+    }
+    kit_snd_last[snd] = (uint8_t)k;
+    kit_label(k, t);
+    s_num(s_num(s_cat(a, DL_SOUND_NAME[snd]), " ", (uint32_t)to + 1u), "/", (uint32_t)all);
+    say(a, t);
+}
 static int ctl_kit_trk(int pref)
 {
     if (pref >= 0 && is_drum(pref))
@@ -545,7 +614,10 @@ static void ctl_opt_name(const ctl_opts_t *o, int i, char *t)   /* the i-th's na
     }
     case PQ_COND:    cond_text(i, t); break;
     case PQ_DIV:     dl_name(t, i, 0); break;
-    default: break;
+    default:                                     /* (a switch: lst.row[].two) */
+        if (o->id && o->n == 2)
+            s_cat(t, CTL_OFF_ON[i & 1]);
+        break;
     }
 }
 /* knob j of page pg, as it stands: what it is one of */
@@ -1174,12 +1246,11 @@ static uint16_t ctl_h16(const uint8_t *b, uint32_t n)
 static void ctl_opts(int r, ctl_opts_t *o)
 {
     static const char *const LEAD[3] = {"2 bars", "4 bars", "8 bars"};
-    static const char *const *const NAMES[] = {0, CTL_OFF_ON, FOLLOW_NAME, LANE_SHAPE_NAME, USBA_NAME, AUDITION_TEXT,
+    static const char *const *const NAMES[] = {0, FOLLOW_NAME, LANE_SHAPE_NAME, USBA_NAME, AUDITION_TEXT,
                                                END_NAME, TAIL_NAME, CLEAR_WHAT, LEAD};
     static const struct { uint8_t id, n, nm; } TAB[] = {         /* (nm: its names in NAMES; 0: by id) */
-        {A_FOLLOW, NBM, 2}, {A_MOD_KIND, NLS, 3}, {A_USB_AUDIO, 3, 4}, {A_AUDITION, 3, 5}, {A_RISE, NENDING, 6},
-        {A_TAIL, NTAIL, 7}, {A_CLEAR, 3, 8}, {A_LOOP_LEAD, 3, 9}, {A_MIDI_OUT, 2, 1}, {A_PUMP_ACC, 2, 1},
-        {A_BT_MIDI, 2, 1}, {A_BT_AUDIO, 2, 1}, {A_KIT_FILTER, 2, 1}, {A_LARGE_TYPE, 2, 1},
+        {A_FOLLOW, NBM, 1}, {A_MOD_KIND, NLS, 2}, {A_USB_AUDIO, 3, 3}, {A_AUDITION, 3, 4}, {A_RISE, NENDING, 5},
+        {A_TAIL, NTAIL, 6}, {A_CLEAR, 3, 7}, {A_LOOP_LEAD, 3, 8},
         {A_THEME, NTHEMES, 0}, {A_ENGINE, NENGINE - !LOOM_CARD, 0}, {A_METER, NMETER, 0}, {A_SCENE_AT, 4, 0},
         {A_PUMP_BY, NPB, 0}, {A_KSWTO, 2, 0}, {A_USB_HOST, 2, 0}, {A_SAVE_TO, NPROJ, 0}, {A_SAVE_KIT, NUSER_KITS, 0},
         {A_SAVE_PRESET, NUSER_PRESETS, 0}, {A_MIDI_CH, 16, 0}, {A_SL_START, 4, 0}, {A_SYNC, 16, 0}, {A_PASTE, 2, 0},
@@ -1209,9 +1280,8 @@ static void ctl_opts(int r, ctl_opts_t *o)
     for (uint32_t i = 0; i < sizeof TAB / sizeof TAB[0]; i++)
         if (TAB[i].id == id)
             o->nm = NAMES[TAB[i].nm], o->n = TAB[i].n;
-    for (uint32_t i = 0; i < sizeof BIT_SET / sizeof BIT_SET[0]; i++)
-        if (BIT_SET[i].id == id)
-            o->n = 2;
+    if (lst.row[r].two)                          /* (on or off, by ctl_opt_name) */
+        o->n = 2;
     if (id == A_KIT || id == A_PRESET) {
         ctl_sound(o);
         return;
@@ -1316,7 +1386,10 @@ static void ctl_sync_menu(uint32_t to)
         {
             const char *v = lst.row[i].val;
             b[2] = ctl_menu_type(i);
-            p = b + 3 + ctl_put_str(b + 3, (b[2] & 7u) > LCP_MR_HEAD ? row_caps(i, nb) : row_name(i, nb), 40u);
+            p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
+            if ((b[2] & 7u) > LCP_MR_HEAD)       /* (a row's in capitals, as list_paint shows it) */
+                for (uint8_t *c = b + 4; c < p; c++)
+                    *c = *c >= 'a' && *c <= 'z' ? (uint8_t)(*c - 32) : *c;
             if (ctl_loads(i)) {                  /* (what the track has) */
                 ctl_opts_t o;
                 ctl_opts(i, &o);
@@ -1457,7 +1530,7 @@ static int ctl_pick(int r, int i)
             if (r >= lst.n || lst.row[r].id != id)
                 break;
         } else if (r == CTL_ROW_KNOB + LCP_P_SELECT)
-            ui_enc(EN_SELECT, d);
+            ctl_enc(EN_SELECT, d);
         else
             knob_do(r & 3, d);
         ctl_opts(r, &o);
@@ -1630,7 +1703,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             master_to(MS_LEVEL, clampi(proj.master[MS_LEVEL] + dv, 0, 127));
         else if (dv && pid < 4) {
             static const uint8_t ENC_ROLE[3] = {EN_SELECT, EN_PRESET, EN_ALGO};
-            ui_enc(ENC_ROLE[pid - 1], dv > 0 ? 1 : -1);
+            ctl_enc(ENC_ROLE[pid - 1], dv > 0 ? 1 : -1);
         } else if (dv) {
             accel_off = 1;
             knob_do(pid & 3, dv);
