@@ -96,6 +96,8 @@ data class MenuRowUi(
     val opens: Boolean = false,
     /** What it can be set to can be asked for ([OptionsUi]): a few names, or an amount. */
     val hasOptions: Boolean = false,
+    /** On or off: a tap changes it. */
+    val isSwitch: Boolean = false,
 )
 
 /**
