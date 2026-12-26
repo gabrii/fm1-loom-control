@@ -523,7 +523,7 @@ fun MenuScreenPreview() {
                 gen = 1, title = "Steps", depth = 1, selected = 2, path = listOf("Mix"),
                 rows = listOf(
                     MenuRowUi(0, MenuRowKind.HEAD, "Pattern"),
-                    MenuRowUi(1, MenuRowKind.ACTION, "Copy pattern"),
+                    MenuRowUi(1, MenuRowKind.ACTION, "Copy Pattern"),
                     MenuRowUi(2, MenuRowKind.ACTION, "Paste", isOff = true),
                     MenuRowUi(3, MenuRowKind.VALUE, "Swing", "12 %", hasOptions = true),
                     MenuRowUi(4, MenuRowKind.CHOICE, "Clear", "notes and locks", hasOptions = true),

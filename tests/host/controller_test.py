@@ -250,7 +250,7 @@ def test_t01_handshake_and_reconnect():
     assert len(pdescs) == 8 and [p["pid"] for p in pdescs] == list(range(8))
     # T1 boots on P_STEPS: slots 0..3 are Top 4 encoders (master, select, presets, algo); 4..7 always mirror current page (P_STEPS)
     assert [pdescs[i]["name"] for i in range(4)] == ["Master", "Select", "Presets", "Algo"]
-    assert [pdescs[i]["name"] for i in range(4, 8)] == ["Pattern", "Pat len", "Scale", "Play dir"]
+    assert [pdescs[i]["name"] for i in range(4, 8)] == ["Pattern", "Pat Len", "Scale", "Play Dir"]
     assert not (h["caps"] & (1 << 5))  # CAP_SHIFT_PRM retired
     smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
     assert smasks[0]["mask"] & 1 == 1
@@ -1141,11 +1141,11 @@ def test_param_list_flag():
     PF_GLOBAL = 0x40
     t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
     by_name = {m["name"]: m["flags"] for m in t2_descs}
-    for nm in ("Pattern", "Scale", "Play dir", "Groove"):
+    for nm in ("Pattern", "Scale", "Play Dir", "Groove"):
         assert nm in by_name and (by_name[nm] & PF_LIST), f"expected PF_LIST on {nm}: {by_name}"
     for nm in ("Tempo", "Groove"):
         assert nm in by_name and (by_name[nm] & PF_GLOBAL), f"expected PF_GLOBAL on {nm}: {by_name}"
-    for nm in ("Pat len", "Attack", "Decay", "Sustain", "Release", "Tempo"):
+    for nm in ("Pat Len", "Attack", "Decay", "Sustain", "Release", "Tempo"):
         assert nm in by_name and not (by_name[nm] & PF_LIST), f"unexpected PF_LIST on amount {nm}: {by_name}"
     # Mirrored LFO: pid=4 (type) & pid=7 (target) are lists; pid=5 (rate) is an amount
     p4_lfo = [m for m in t2_descs if m["pid"] == 4 and m["name"] == "Type"][-1]
@@ -1521,7 +1521,7 @@ def test_menu_values():
                 continue
             assert names[cur] == r["val"], (where, r, names)
             seen[f"{where}: {r['name']}"] = names
-            if r["name"] in ("USB port", "Card"):
+            if r["name"] in ("USB Port", "Card"):
                 continue                                                # (the port itself changes)
             for o in {0, len(names) // 2, len(names) - 1}:
                 _, msgs = run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, o), "wait 400"])
@@ -1575,14 +1575,14 @@ def test_menu_loads():
         _, msgs = run_scenario([*pre, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, *([to] if to < 127 else [to & 127, to >> 7])), "wait 400"])
         assert acks_of(msgs)[7] == 0 and menu_state(msgs)[1][i]["val"] == want, (name, menu_state(msgs)[1][i])
 
-    slid(0, 6, "First note", 0, "C-1 (0)")
-    slid(0, 6, "First note", 60, "C4 (60)")
-    slid(1, 6, "MIDI channel", 9, "10")
+    slid(0, 6, "First Note", 0, "C-1 (0)")
+    slid(0, 6, "First Note", 60, "C4 (60)")
+    slid(1, 6, "MIDI Channel", 9, "10")
     slid(1, 7, "Rotate", 0, "L16")
     slid(1, 7, "Rotate", 31, "R16")
-    slid(1, 7, "Shift notes", 23, "-1")
-    slid(1, 7, "Shift notes", 24, "+1")
-    slid(1, 6, "Save as preset", 2, "U3 (empty)")
+    slid(1, 7, "Shift Notes", 23, "-1")
+    slid(1, 7, "Shift Notes", 24, "+1")
+    slid(1, 6, "Save As Preset", 2, "U3 (empty)")
     # nothing to turn there: off (a kit's sends are its keys')
     _, rows = menu_state(run_scenario(way(0, 14))[1])
     assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "Pan", "Level")] == [True, True, False, False], rows
