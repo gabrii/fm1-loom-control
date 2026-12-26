@@ -97,7 +97,7 @@ git submodule update --init --recursive
 - **`README.md`:** Keep fork README (`git checkout --ours README.md && git add README.md`).
 - **`app/app.c`:** Keep upstream changes alongside `#include "controller.h"`, `#include "controller.c"`, `ctl_sysex(p, n) || smp_frame(p, n)`, and the 2-strip `C O N T R O L` `app_splash()`.
 - **`app/ui.c`:** Keep all upstream UI/LED/audition improvements while preserving `encoders()`, `ctl_init()`, `ctl_frame()`, `ctl_ext_keys_mask()`, and fork snap-LED behavior.
-- **Keep the difference small:** code only the controller uses lives in `app/controller.c`; in upstream's files only hooks and splits, made in place with upstream's lines and names left where they are. When upstream merges something the fork had early, take upstream's version. Check with `git diff --stat upstream/main -- app/ui.c app/pages.c`.
+- **Keep the difference small:** code only the controller uses lives in `app/controller.c`; in upstream's files only hooks and splits, made in place with upstream's lines and names left where they are. When upstream merges something the fork had early, take upstream's version, except for the tweaks the README says stay a difference of this fork (the list knobs' sliding pill, for one). Check with `git diff --stat upstream/main -- app/ui.c app/pages.c`.
 - **`app/fm1.toml`:** Keep **both** upstream runtime/packer flags **and** fork URLs (`repo`, `install`, `site` pointing to `gabrii/fm1-loom-control`).
 
 ## 3. Adapt Firmware & Minimal App Compatibility
