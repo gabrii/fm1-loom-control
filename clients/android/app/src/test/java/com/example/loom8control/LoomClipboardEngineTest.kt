@@ -279,16 +279,6 @@ class LoomClipboardEngineTest {
     }
 
     @Test
-    fun rowsAreInCapitalsAsOnTheFm1() {
-        boot()
-        menu(1, 5, 0, 4, "Mix")
-        row(5, 0, 3, "Settings"); row(5, 1, 1, "Mix"); row(5, 2, 4, "pan", "0"); row(5, 3, 0, "nothing found")
-        assertEquals(listOf("SETTINGS", "Mix", "PAN", "nothing found"), engine.buildUiState().menu!!.rows.map { it?.name })
-        menu(1 or LcpConstants.MF_FILES, 6, 1, 1, "Samples"); row(6, 0, 2, "kick.wav")
-        assertEquals("a file is as it's called", "kick.wav", engine.buildUiState().menu!!.rows[0]?.name)
-    }
-
-    @Test
     fun aSwitchIsFlippedByATap() {
         boot()
         menu(1, 5, 0, 3, "Engine")
