@@ -370,8 +370,36 @@ uint32_t plat_cycles(void)   /* the profiler's clock: nanoseconds / 10 here (LOO
 /* the store's copy before the current one (storage.c keeps two on the FM-1): kept here beside fm1-base's store */
 static uint8_t store_prev[OBJ_NOBJ][PLAT_STORE_MAX];
 static int store_prev_len[OBJ_NOBJ] = {[0 ... OBJ_NOBJ - 1] = -1};
+/* storecut N: the store's writes after the next N are lost, as when the power goes (cut: till storecut -1), or fail with
+ * the power still on (storecut N fail: the N + 1st alone) */
+static int store_cut = -1, store_cut_fail, store_cut_set;
+static int store_lost(void)
+{
+    if (store_cut < 0)
+        return 0;
+    if (store_cut) {
+        store_cut--;
+        return 0;
+    }
+    if (store_cut_fail)
+        store_cut = -1;
+    return 1;
+}
+int plat_store_revert(uint32_t obj)
+{
+    if (obj >= OBJ_NOBJ || store_prev_len[obj] < 0)
+        return 0;
+    if (store_lost())
+        return -1;
+    memcpy(store[obj], store_prev[obj], (size_t)store_prev_len[obj]);
+    store_len[obj] = store_prev_len[obj];
+    store_prev_len[obj] = -1;
+    return 0;
+}
 int loom_store_save(uint32_t obj, const void *src, uint32_t len)
 {
+    if (store_lost())
+        return -1;
     int n = obj < OBJ_NOBJ ? plat_store_size(obj) : -1, rc;
     if (n > 0) {
         memcpy(store_prev[obj], store[obj], (size_t)n);
@@ -559,6 +587,13 @@ int app_expect(const char *what, int *got)
         *got = (int8_t)seq.brain_deg;
     else if (!strcmp(what, "glfo"))                 /* the shared LFO now, -100..100 (a pump: -depth at a hit) */
         *got = (int)(engine_glfo_now() * 100.0f);
+    else if (!strcmp(what, "lfocyc") || !strcmp(what, "lfocyc0"))   /* the LFO page's curve: cycles gone by since the last ask,
+                                                     * x10 (lfocyc0: counted from now, always 0) */
+    {
+        static float was;
+        *got = what[6] ? 0 : (int)((lfo_scroll - was) * 10.0f + 0.5f);
+        was = lfo_scroll;
+    }
     else if (!strcmp(what, "sounding")) {           /* the selected track's lowest note on, as MIDI out has it (0: none) */
         const int trk = sel_trk();
         *got = 0;
@@ -718,8 +753,12 @@ int app_expect(const char *what, int *got)
         *got = seq.cl_on ? seq.cl_lead : 0;
     else if (!strcmp(what, "rise"))                 /* the riser now: 0 none, 1 rising, 2 its tail */
         *got = seq.rise_kind;
+    else if (!strcmp(what, "songcut"))              /* in the cut at a slot's end */
+        *got = seq.cut;
     else if (!strcmp(what, "chleft"))               /* (its bar lines to come before it jumps back) */
         *got = seq.cl_left;
+    else if (!strcmp(what, "saveparts"))              /* the objects a save writes: the settings and the patterns' */
+        *got = save_objects();
     else if (!strcmp(what, "used"))                 /* the scenes that exist: bit s-1 for scene s */
         for (int i = *got = 0; i < NSCENE; i++)
             *got |= (pats.scene[i].used != 0) << i;
@@ -2620,7 +2659,7 @@ static int song_cmd(const char *cmd)
             slot_tail_set(&pats.song.slot[pats.song.len], 0);
             pats.song.slot[pats.song.len++].rep = (uint8_t)r;
         }
-    } else if (!strcmp(cmd, "riser")) {             /* riser SLOT RISE TAIL: a riser into song slot SLOT (from 1): RISE
+    } else if (!strcmp(cmd, "riser")) {             /* riser SLOT RISE TAIL: a riser at the end of song slot SLOT (from 1): RISE
                                                      * 0 off, 1, 2, 4 (bars); TAIL cut, beat, bar, 2bars */
         static const char *const TN[NTAIL] = {"cut", "beat", "bar", "2bars"};
         int k = n > 1 ? atoi(w[1]) - 1 : -1, b = n > 2 ? atoi(w[2]) : -1, tl = -1;
@@ -2631,6 +2670,13 @@ static int song_cmd(const char *cmd)
             host_die("riser SLOT 0|1|2|4 [cut|beat|bar|2bars]", "");
         pats.song.slot[k].rise = (uint8_t)(b == 4 ? 3 : b);
         slot_tail_set(&pats.song.slot[k], tl < 0 ? 0 : tl);
+    } else if (!strcmp(cmd, "songcut")) {           /* songcut SLOT 0..3: the cut at the end of song slot SLOT (from 1): off, 1, 2 beats, a bar */
+        int k = n > 2 ? atoi(w[1]) - 1 : -1;
+        if (k < 0 || k >= pats.song.len || pats.song.slot[k].rise || atoi(w[2]) < 0 || atoi(w[2]) >= NCUT)
+            host_die("songcut SLOT 0..3 (a slot without a riser)", "");
+        slot_tail_set(&pats.song.slot[k], atoi(w[2]));
+    } else if (!strcmp(cmd, "songold")) {           /* the song as before 0.44 (song_ends): a slot's riser leads into it; turned at the load */
+        pats.song.ends = 0;
     } else if (!strcmp(cmd, "songloop"))
         pats.song.loop = (uint8_t)(atoi(w[1]) != 0);
     else if (!strcmp(cmd, "mst")) {                 /* mst NAME VALUE (MN: the knobs, then pumpby, release, accent,
@@ -3211,6 +3257,25 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("projdump: pats %u B, proj %u B, proj_par %u B\n", (unsigned)sizeof pats, (unsigned)sizeof proj,
                (unsigned)sizeof proj_par);
     }
+    else if (!strcmp(cmd, "storecut")) {
+        store_cut = atoi(a);
+        store_cut_set = store_cut >= 0;            /* (a save that fails is no error of the scenario then) */
+        store_cut_fail = !strcmp(b, "fail");
+    } else if (!strcmp(cmd, "patnoise")) {         /* patnoise SEED: patterns that pack badly (a project of several parts),
+                                                    * T4's first step the note SEED */
+        uint32_t r = (uint32_t)atoi(a) * 7919u + 1u;
+        for (int t = 0; t < NTRK; t++)
+            for (int p = 0; p < 8; p++)
+                for (int i = 0; i < 16; i++) {
+                    step_t *st = pat_stw(&pats, &pats.pat[t][p], i);
+                    if (!st)
+                        continue;
+                    for (int k = 0; k < 3; k++)
+                        st->note[k] = (uint8_t)(36u + ((r = r * 1103515245u + 12345u) >> 16) % 60u);
+                    st->vel = (uint8_t)(1u + ((r = r * 1103515245u + 12345u) >> 16) % 127u);
+                }
+        pat_stw(&pats, &pats.pat[3][0], 0)->note[0] = (uint8_t)atoi(a);
+    }
     else if (!strcmp(cmd, "projsave")) {           /* projsave SLOT [NAME]: saved into slot 1..3 (as SAVE there) */
         int slot = atoi(a) - 1;
         if (slot < 0 || slot >= NPROJ) {
@@ -3224,7 +3289,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         }
         if (save_project(slot) != 0) {
             printf("projsave: slot %s not saved\n", a);
-            exit(2);
+            if (!store_cut_set)
+                exit(2);
+            return 1;
         }
         printf("projsave: slot %d \"%.*s\", %d %% of the slot\n", slot + 1, NAME_LEN, proj.name, project_mem_pct());
     }

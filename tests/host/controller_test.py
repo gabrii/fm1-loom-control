@@ -1486,6 +1486,12 @@ def test_menu_values():
                 way = ["wait 100", hello, "wait 300", sx(CMD_SELECT_TRACK, 9, trk), "wait 60", sx(CMD_UI_NAV, 2, op),
                        "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 500"]
                 yield f"T{trk + 1} {menu_state(run_scenario(way)[1])[0]['title']}", way
+        for end in (0, 1, 2):                                           # a song slot's end: none, a riser, a cut
+            way = ["wait 100", "song 1:2 2:2", hello, "wait 300", sx(CMD_UI_NAV, 2, 3), "wait 100", sx(CMD_UI_NAV, 3, 3),
+                   "wait 100", "expect page Song", sx(CMD_UI_NAV, 4, 0), "wait 500"]
+            h, rows = menu_state(run_scenario(way)[1])
+            at = next(i for i, r in enumerate(rows) if r["name"] == "ENDING")
+            yield f"Song, ending {end}", [*way, sx(CMD_MENU_ROW, 5, h["gen"], at, 0, end), "wait 300"]
         h, rows = menu_state(run_scenario(glo)[1])
         for i, r in enumerate(rows):
             if r["type"] != 3:

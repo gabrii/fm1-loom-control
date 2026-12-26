@@ -167,8 +167,8 @@ Messages cover the top line for a moment. If a message ends in a question, press
 Press **SEL** on any page for a list of everything else you can do there. Turn **SELECT** to choose a row.
 
 - Rows with ↵ do something. Press **SEL** to do it. If the row shows a value, turn **ALGORITHM** to choose it first.
-- Rows with ▸ are settings. Turn **ALGORITHM** to change one.
-- Rows with › open another list. Press **SEL** to go in and **HOME** to come back.
+- Rows with ◂▸ are settings. Turn **ALGORITHM** to change one, and press **HOME** when you're done.
+- Rows with → open another list. Press **SEL** to go in and **HOME** to come back.
 
 If a row is dim, you can't use it right now, and it says why. The list opens on the row you used last.
 
@@ -869,7 +869,7 @@ A player changes what a track does with the notes you hold or write. Press **ARP
 
 Players work on a synth track's steps as well as its keys. Give a step a chord and a long length, and the arp plays it.
 
-On Players the keyboard shows the notes the track is holding, after the conductor and the player. A step or a chord change lights those pitches even with your hands off the keys, on the screen and on the FM-1's keys. Held keys stay marked. A remembered Strum shape stays as dots; the bright keys are what is sounding now. The line above the keyboard names that sounding set, and a leftover count when not every pitch fits. **OCT−** and **OCT+** move the window; a note outside it shows as an arrow at the edge. A MIDI track shows the notes it sent. With lookahead on, that MIDI line can move a block before the USB note leaves. The FM-1's keys light the same way on the pages of EDIT, ENV, FX and LFO, except Throws, whose keys throw.
+On Players the keyboard shows the notes the track is holding, after the conductor and the player. A step or a chord change lights those pitches even with your hands off the keys, on the screen and on the FM-1's keys. Held keys stay marked. A remembered Strum shape stays as dots; the bright keys are what is sounding now. The line above the keyboard names that sounding set, and a leftover count when not every pitch fits. **OCT−** and **OCT+** move the window; a note outside it shows as an arrow at the right of that line. A MIDI track shows the notes it sent. With lookahead on, that MIDI line can move a block before the USB note leaves. The FM-1's keys light the same way on the pages of EDIT, ENV, FX and LFO, except Throws, whose keys throw.
 
 ### Arp
 
@@ -899,6 +899,17 @@ hi pedal  G C G E G C G E G C G E
 ```
 
 On the fourth page, hold keeps the arp going when you let go. Set KEYS to "chords" there, and one key arpeggiates a whole chord.
+
+**KNOB 3** (HITS) on the same page gives the arp a rhythm. It spreads that many notes as evenly as it can over the number of steps on **KNOB 4** (STEPS), as [Euclid](#euclid) does. A rest doesn't skip a note of the chord: the order waits, and goes on at the next hit. Here are C, E and G going up, with STEPS at 8:
+
+```steps
+#          1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+hits off   C E G C E G C E G C  E  G  C  E  G  C
+3 hits     C . . E . . G . C .  .  E  .  .  G  .
+5 hits     C . E . G C . E G .  C  .  E  G  .  C
+```
+
+The rhythm starts with the first key you hold, or with the step that plays the chord. Turn HITS down to "off", and the arp plays every step.
 
 ### Strum
 
@@ -1122,9 +1133,12 @@ On the **SEL** list, you can insert, duplicate and delete slots, or play the son
 
 Choose the slot you're changing to, then hold **SEQ** and press **PLAY**. LOOM-8 loops the last four bars before the change and the first two after it, so you can work on your [fills](#fills) and hear them in place. Press **PLAY** to stop. LOOP LEAD-IN on the **SEL** list makes the first part two or eight bars.
 
-### Risers
+### Risers and cuts
 
-A riser is rising noise that leads into a slot. Choose the slot, press **SEL** and set RISER to 1, 2 or 4 bars. RISER TAIL decides whether it stops on the beat or fades out after it. If FX II is a reverb, the riser washes into it.
+A slot can end with a riser or a cut, to lead into the next one. Choose the slot, press **SEL** and set ENDING.
+
+- **riser** is rising noise that builds up to the next slot. Set LENGTH to 1, 2 or 4 bars. RISER TAIL decides whether it stops on the beat or fades out into the next slot. If FX II is a reverb, the riser washes into it.
+- **cut** is a short silence, so the next slot hits harder. Set LENGTH to 1 beat, 2 beats or 1 bar. T1 to T8 stop and the echoes and reverb ring on. You can still play the keys.
 
 ### Time signatures
 

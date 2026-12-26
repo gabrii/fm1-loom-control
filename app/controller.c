@@ -1048,7 +1048,7 @@ static int ctl_opts(int r, ctl_opts_t *o)        /* row r's: the one it has now,
     static const char *const LEAD[3] = {"2 bars", "4 bars", "8 bars"};
     static const struct { uint8_t id, n; const char *const *nm; } TAB[] = {
         {A_FOLLOW, NBM, FOLLOW_NAME}, {A_MOD_KIND, NLS, LANE_SHAPE_NAME}, {A_USB_AUDIO, 3, USBA_NAME},
-        {A_AUDITION, 3, AUDITION_TEXT}, {A_RISE, NRISE, RISE_NAME}, {A_TAIL, NTAIL, TAIL_NAME},
+        {A_AUDITION, 3, AUDITION_TEXT}, {A_RISE, NENDING, END_NAME}, {A_TAIL, NTAIL, TAIL_NAME},
         {A_CLEAR, 3, CLEAR_WHAT}, {A_LOOP_LEAD, 3, LEAD}, {A_MIDI_OUT, 2, OFF_ON}, {A_PUMP_ACC, 2, OFF_ON},
         {A_BT_MIDI, 2, OFF_ON}, {A_BT_AUDIO, 2, OFF_ON}, {A_KIT_FILTER, 2, OFF_ON}, {A_LARGE_TYPE, 2, OFF_ON},
         {A_ME_LOOP1, 2, OFF_ON}, {A_ME_LOOP2, 2, OFF_ON},
@@ -1090,6 +1090,8 @@ static int ctl_opts(int r, ctl_opts_t *o)        /* row r's: the one it has now,
         for (uint32_t i = 0; i < sizeof BIT_SET / sizeof BIT_SET[0]; i++)
             if (BIT_SET[i].id == id)
                 o->n = 2;
+        if (id == A_CUT && ui.name_slot < pats.song.len)   /* (a riser's lengths, or a cut's: never off) */
+            o->nm = (pats.song.slot[ui.name_slot].rise ? RISE_NAME : CUT_NAME) + 1, o->n = 3;
         if (id == A_PLAYMODE && is_drum(trk))
             o->nm = PM_NAME, o->n = NPM;
         else if (id == A_FTYPE) {
