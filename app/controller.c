@@ -457,7 +457,8 @@ static void ctl_opt_name(const ctl_opts_t *o, int i, char *t)   /* the i-th's na
 {
     t[0] = 0;
     if (o->nm) {
-        s_cat(t, o->nm[i]);
+        for (int j = 0; j < 23 && o->nm[i][j]; j++)
+            t[j] = o->nm[i][j], t[j + 1] = 0;
         return;
     }
     if (o->p >= 0) {                             /* a parameter's text at that value */
@@ -648,6 +649,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
 {
     ctl_pdesc_t d;
     uint8_t b[44];
+    char nm[LABEL_MAX];
     ctl_param_resolve(trk, pid, &d);
     uint32_t dh32 = hash_s(hash_tag((uint32_t)(d.flags & ~LCP_PF_LIVE) | (uint32_t)d.lo << 8 | (uint32_t)d.hi << 16), d.name);
     uint8_t dh = ctl_h8(dh32);
@@ -663,7 +665,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
     uint8_t *p = b + 3;
     if (desc) {
         p = ctl_p14(ctl_p14(ctl_p14(p, d.lo), d.hi), d.val);
-        p += ctl_put_str(p, d.name, 10u);
+        p += ctl_put_str(p, label(d.name, nm), 10u);   /* (as the FM-1 shows it) */
     } else {
         p = ctl_p14(ctl_p14(p, d.val), d.live >= 0 ? (uint32_t)d.live : LCP_NONE_14);
     }

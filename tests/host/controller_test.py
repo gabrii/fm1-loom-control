@@ -249,8 +249,8 @@ def test_t01_handshake_and_reconnect():
     pdescs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC][:8]
     assert len(pdescs) == 8 and [p["pid"] for p in pdescs] == list(range(8))
     # T1 boots on P_STEPS: slots 0..3 are Top 4 encoders (master, select, presets, algo); 4..7 always mirror current page (P_STEPS)
-    assert [pdescs[i]["name"] for i in range(4)] == ["master", "select", "presets", "algo"]
-    assert [pdescs[i]["name"] for i in range(4, 8)] == ["PATTERN", "PAT LEN", "SCALE", "PLAY DIR"]
+    assert [pdescs[i]["name"] for i in range(4)] == ["Master", "Select", "Presets", "Algo"]
+    assert [pdescs[i]["name"] for i in range(4, 8)] == ["Pattern", "Pat Len", "Scale", "Play Dir"]
     assert not (h["caps"] & (1 << 5))  # CAP_SHIFT_PRM retired
     smasks = [m for m in msgs if m.get("msg") == MSG_SCENE_MASK]
     assert smasks[0]["mask"] & 1 == 1
@@ -308,8 +308,8 @@ def test_t02_t03_t04_tracks_presets_params():
         assert acks[r]["status"] == 0, f"req={r} failed: {acks[r]}"
     # Verify T2 descriptors include level (pid 7 on P_SENDS) and sustain (pid 6 on P_ENV)
     t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
-    assert any(m["pid"] == 7 and m["name"] == "level" for m in t2_descs), f"expected level on P_SENDS: {t2_descs}"
-    assert any(m["pid"] == 6 and m["name"] == "sustain" for m in t2_descs), f"expected sustain on P_ENV: {t2_descs}"
+    assert any(m["pid"] == 7 and m["name"] == "Level" for m in t2_descs), f"expected level on P_SENDS: {t2_descs}"
+    assert any(m["pid"] == 6 and m["name"] == "Sustain" for m in t2_descs), f"expected sustain on P_ENV: {t2_descs}"
     # Verify PARAM_STATE confirmations reported 80, 95, 110, and undo back to 95 on pid 7 (level)
     p7_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 7]
     assert 80 in p7_vals and 95 in p7_vals and 110 in p7_vals and 95 in p7_vals[-2:], f"p7_vals={p7_vals}"
@@ -514,7 +514,7 @@ def test_ble_cin_path_and_edge_cases():
     assert acks[7]["status"] == 0 and acks[8]["status"] == 0
     # Verify EG_MIDI Row 2 knob 4 descriptor on P_ENGINE is labeled "cc ..."
     midi_d4 = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 3 and m["pid"] == 4]
-    assert any(m["name"].startswith("cc ") for m in midi_d4), f"EG_MIDI pid 4 desc: {midi_d4}"
+    assert any(m["name"].startswith("CC ") for m in midi_d4), f"EG_MIDI pid 4 desc: {midi_d4}"
     # Verify Attack (pid 4) reached 140, clamped at ENV_HI (146 > 140), and live-rec delta -10 stepped to 136
     a_vals = [m["val"] for m in msgs if m.get("msg") == MSG_PARAM_STATE and m["trk"] == 1 and m["pid"] == 4]
     assert 140 in a_vals and max(a_vals) > 140 and 136 in a_vals, f"expected ENV_HI > 140 clamp + live-rec delta, got {a_vals}"
@@ -893,7 +893,7 @@ def test_sequencer_step_pad_and_rec_hold():
     assert 39 in pages, f"expected wire page 39 (Record Settings) when REC held: {pages}"
     # Verify held-step knobs (VELOCITY, LENGTH, NUDGE) and REC-hold knobs (CLICK, COUNT, MODE)
     pnames = {m["name"] for m in msgs if m.get("msg") == MSG_PARAM_DESC}
-    for expected in ("VELOCITY", "LENGTH", "NUDGE", "CLICK", "COUNT", "MODE"):
+    for expected in ("Velocity", "Length", "Nudge", "Click", "Count", "Mode"):
         assert expected in pnames, f"missing mirrored knob {expected!r} in {sorted(pnames)}"
     print("  ok   Track Seq (0x1A/0x1B/0x52): toggle, hold+tap length, step knobs/Nudge, pagination & REC-hold settings")
 
@@ -952,7 +952,7 @@ def test_aux_tracks_and_brain_keys():
     assert (13, 37) in sels, f"MOD should land on P_MOD(37): {sels}"
     assert any(u == 12 for u, _ in sels), f"missing WEAVE in {sels}"
     pnames = {m["name"] for m in msgs if m.get("msg") == MSG_PARAM_DESC}
-    for expected in ("key", "scale", "hear", "snap"):
+    for expected in ("Key", "Scale", "Hear", "Snap"):
         assert expected in pnames, f"missing COND mirrored knob {expected!r} in {sorted(pnames)}"
     # Verify COND step 0 was written via TRACK_STEPS (trk=8, steps=0x01)
     cond_steps = [m for m in msgs if m.get("msg") == MSG_TRACK_STEPS and m["trk"] == 8]
@@ -1141,16 +1141,16 @@ def test_param_list_flag():
     PF_GLOBAL = 0x40
     t2_descs = [m for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["trk"] == 1]
     by_name = {m["name"]: m["flags"] for m in t2_descs}
-    for nm in ("PATTERN", "SCALE", "PLAY DIR", "GROOVE"):
+    for nm in ("Pattern", "Scale", "Play Dir", "Groove"):
         assert nm in by_name and (by_name[nm] & PF_LIST), f"expected PF_LIST on {nm}: {by_name}"
-    for nm in ("TEMPO", "GROOVE"):
+    for nm in ("Tempo", "Groove"):
         assert nm in by_name and (by_name[nm] & PF_GLOBAL), f"expected PF_GLOBAL on {nm}: {by_name}"
-    for nm in ("PAT LEN", "attack", "decay", "sustain", "release", "TEMPO"):
+    for nm in ("Pat Len", "Attack", "Decay", "Sustain", "Release", "Tempo"):
         assert nm in by_name and not (by_name[nm] & PF_LIST), f"unexpected PF_LIST on amount {nm}: {by_name}"
     # Mirrored LFO: pid=4 (type) & pid=7 (target) are lists; pid=5 (rate) is an amount
-    p4_lfo = [m for m in t2_descs if m["pid"] == 4 and m["name"] == "type"][-1]
-    p5_lfo = [m for m in t2_descs if m["pid"] == 5 and m["name"] == "rate"][-1]
-    p7_lfo = [m for m in t2_descs if m["pid"] == 7 and m["name"] == "target"][-1]
+    p4_lfo = [m for m in t2_descs if m["pid"] == 4 and m["name"] == "Type"][-1]
+    p5_lfo = [m for m in t2_descs if m["pid"] == 5 and m["name"] == "Rate"][-1]
+    p7_lfo = [m for m in t2_descs if m["pid"] == 7 and m["name"] == "Target"][-1]
     assert (p4_lfo["flags"] & PF_LIST) and (p7_lfo["flags"] & PF_LIST) and p7_lfo["hi"] >= 10 and not (p5_lfo["flags"] & PF_LIST)
     cond_pages = [m["page"] for m in msgs if m.get("msg") == MSG_TRACK_SEL and m["ui_trk"] == 8]
     assert 41 in cond_pages and 38 not in cond_pages, f"expected P_NOFX(41) not P_EUC(38): {cond_pages}"
@@ -1534,7 +1534,7 @@ def test_menu_values():
                 continue                                                # (the port itself changes)
             for o in {0, len(names) // 2, len(names) - 1}:
                 _, msgs = run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, o), "wait 400"])
-                now = next((q for q in menu_state(msgs)[1] if q["name"] == r["name"]), rows[i])     # (an engine has rows of its own)
+                now = next((q for q in menu_state(msgs)[1] if (q["name"], q["type"]) == (r["name"], r["type"])), rows[i])
                 if acks_of(msgs)[7] or now["val"].split(" (")[0] != names[o].split(" (")[0]:
                     missed.append((where, r["name"], names[o], now["val"], names))
             assert acks_of(run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, len(names)), "wait 100"])[1])[7] == 1
