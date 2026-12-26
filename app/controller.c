@@ -363,6 +363,19 @@ static int ctl_scene_nth(int i)                  /* the i-th scene in use */
         s++;
     return s;
 }
+static void ctl_sound(ctl_opts_t *o)             /* the kits there are, or the engine's presets, and which the track has */
+{
+    const int st = sel_trk();
+    int n, q, t;
+    if (is_drum(st)) {
+        if ((t = kit_place(st)) < 0 && lst.open && ui.pick_kit < NKITS)
+            t = ui.pick_kit;                     /* (no name of one: the kit its sounds are, as the list has it) */
+        kit_next_slot(t < 0 ? 0 : t, 0, &q, &n);
+        o->id = PQ_KITS; o->cur = (int16_t)(t < 0 ? -1 : q);
+    } else
+        o->id = PQ_SOUND, o->cur = (int16_t)preset_place(st, &n);
+    o->n = (int16_t)n;
+}
 /* The top four (pid 0..3): the level; SELECT's pages; what PRESETS picks on the page shown (as ui.c presets); ALGORITHM's
  * tracks, or the MOD page's lanes */
 static void ctl_top(int pid, ctl_opts_t *o)
@@ -431,13 +444,8 @@ static void ctl_top(int pid, ctl_opts_t *o)
         if (is_drum(st) && q == TP_FTYPE)
             o->id = PQ_KBUS, o->nm = CTL_OFF_ON, n = 2, cur = par[TP_FTYPE] == FT_DYNAMIC;
     } else if (pg >= P_ENGINE && pg <= P_PLAYERS3 && !is_aux(st) && !is_midi(st)) {
-        if (is_drum(st)) {
-            o->id = PQ_KITS;
-            t = kit_place(st);
-            kit_next_slot(t < 0 ? 0 : t, 0, &q, &n);
-            cur = t < 0 ? -1 : q;
-        } else
-            o->id = PQ_SOUND, cur = preset_place(st, &n);
+        ctl_sound(o);
+        return;
     }
     o->n = (int16_t)n; o->cur = (int16_t)cur;
 }
@@ -488,6 +496,23 @@ static void ctl_opt_name(const ctl_opts_t *o, int i, char *t)   /* the i-th's na
     case A_SAVE_TO:  proj_slot_text(i, t); break;
     case A_KIT:      kit_label(i, t); break;
     case A_SAVE_KIT: kit_label(NFKITS + i, t); break;
+    case A_SAVE_PRESET:
+        preset_name(NPRESETS + i, t);
+        if (!user_name[i][0])
+            bpe_cat(t + s_len(t), S_EMPTY_4);
+        break;
+    case A_MIDI_CH:  num_s((uint32_t)i + 1u, t); break;
+    case A_SL_START: num_s(4u << i, t); break;
+    case A_SYNC:     sync_text(i, t); break;
+    case A_KNOTE:    knote_text(36 + KNOTE_LO + i, t); break;
+    case A_K1LEVEL:  k1level_text(i, t); break;
+    case A_ROTATE: case A_SHIFT: {               /* (never 0) */
+        const int v = i - o->n / 2 + (i >= o->n / 2);
+        s_num(t, o->id == A_ROTATE ? (v < 0 ? "L" : "R") : v < 0 ? "-" : "+", (uint32_t)(v < 0 ? -v : v));
+        break;
+    }
+    case A_PASTE:    s_cat(t, i ? "locks only" : clip_kind == CK_BAR ? "bar" : "pattern"); break;
+    case A_BT_FORGET: BTA(known)(i, t); break;
     case PQ_PAGE:    s_num(t, "#", ctl_wire_page((uint8_t)grp_page(page_group(ui.page), i))); break;   /* (the app names it) */
     case PQ_SCENE:   s_num(t, "S", (uint32_t)ctl_scene_nth(i) + 1u); break;
     case PQ_SLOT:    s_num(t, "S", (uint32_t)i + 1u); break;
@@ -1110,11 +1135,17 @@ static int ctl_len_set(int t, int n)
 }
 
 /* ---- The SEL lists, mirrored: a header, then the rows that changed; a row's SEL and its turns come back ---- */
+static int ctl_loads(int i)                      /* a sound to load (ENGINE, PRESET, KIT): from the app, as it is picked */
+{
+    const int id = lst.row[i].id;
+    return lst.row[i].kind == LK_PICK && (id == A_ENGINE || id == A_PRESET || id == A_KIT);
+}
 static uint8_t ctl_menu_type(int i)
 {
     const int k = lst.row[i].kind, id = lst.row[i].id;
     uint8_t t = k == LK_NOTE ? LCP_MR_NOTE : k == LK_HEAD ? LCP_MR_HEAD : k == LK_MENU ? LCP_MR_MENU
-              : k == LK_KNOB || (k == LK_PICK && pick_sets(id)) ? LCP_MR_VALUE : k == LK_PICK ? LCP_MR_CHOICE : LCP_MR_ACTION;
+              : k == LK_KNOB || ctl_loads(i) || (k == LK_PICK && pick_sets(id)) ? LCP_MR_VALUE
+              : k == LK_PICK ? LCP_MR_CHOICE : LCP_MR_ACTION;
     if (lst.row[i].off || (k == LK_ACTION && id == A_EFFECT && lst.row[i].val[0] == 'n'))
         t |= LCP_MR_OFF;
     if (k == LK_KNOB && id == (P_LFO << 2 | 3) && lfo_aims(proj.trk[sel_trk()].par))
@@ -1141,13 +1172,14 @@ static void ctl_opts(int r, ctl_opts_t *o)
     static const struct { uint8_t id, n, nm; } TAB[] = {         /* (nm: its names in NAMES; 0: by id) */
         {A_FOLLOW, NBM, 2}, {A_MOD_KIND, NLS, 3}, {A_USB_AUDIO, 3, 4}, {A_AUDITION, 3, 5}, {A_RISE, NENDING, 6},
         {A_TAIL, NTAIL, 7}, {A_CLEAR, 3, 8}, {A_LOOP_LEAD, 3, 9}, {A_MIDI_OUT, 2, 1}, {A_PUMP_ACC, 2, 1},
-        {A_BT_MIDI, 2, 1}, {A_BT_AUDIO, 2, 1}, {A_KIT_FILTER, 2, 1}, {A_LARGE_TYPE, 2, 1}, {A_ME_LOOP1, 2, 1},
-        {A_ME_LOOP2, 2, 1},
+        {A_BT_MIDI, 2, 1}, {A_BT_AUDIO, 2, 1}, {A_KIT_FILTER, 2, 1}, {A_LARGE_TYPE, 2, 1},
         {A_THEME, NTHEMES, 0}, {A_ENGINE, NENGINE - !LOOM_CARD, 0}, {A_METER, NMETER, 0}, {A_SCENE_AT, 4, 0},
-        {A_PUMP_BY, NPB, 0}, {A_KSWTO, 2, 0}, {A_USB_HOST, 2, 0}, {A_SAVE_TO, NPROJ, 0}, {A_KIT, NKITS, 0},
-        {A_SAVE_KIT, NUSER_KITS, 0},
+        {A_PUMP_BY, NPB, 0}, {A_KSWTO, 2, 0}, {A_USB_HOST, 2, 0}, {A_SAVE_TO, NPROJ, 0}, {A_SAVE_KIT, NUSER_KITS, 0},
+        {A_SAVE_PRESET, NUSER_PRESETS, 0}, {A_MIDI_CH, 16, 0}, {A_SL_START, 4, 0}, {A_SYNC, 16, 0}, {A_PASTE, 2, 0},
+        {A_KNOTE, KNOTE_HI - KNOTE_LO + 1, 0}, {A_K1LEVEL, 128, 0}, {A_ROTATE, 32, 0}, {A_SHIFT, 48, 0},
     };
     const int trk = sel_trk();
+    const uint8_t *par = proj.trk[trk].par;
     int id, q = -1, t = trk, lo = 0, pg, st;
     char nm[24];
     memset(o, 0, sizeof *o);
@@ -1173,16 +1205,33 @@ static void ctl_opts(int r, ctl_opts_t *o)
     for (uint32_t i = 0; i < sizeof BIT_SET / sizeof BIT_SET[0]; i++)
         if (BIT_SET[i].id == id)
             o->n = 2;
+    if (id == A_KIT || id == A_PRESET) {
+        ctl_sound(o);
+        return;
+    }
     if (id == A_CUT && ui.name_slot < pats.song.len)   /* (a riser's lengths, or a cut's: never off) */
         o->nm = (pats.song.slot[ui.name_slot].rise ? RISE_NAME : CUT_NAME) + 1, o->n = 3;
-    else if (id == A_PLAYMODE && is_drum(trk))
-        o->nm = PM_NAME, o->n = NPM;
+    else if (id == A_PLAYMODE)
+        o->nm = PM_NAME, o->n = is_drum(trk) ? NPM : PM_GATED + 1;
+    else if (id == A_BT_FORGET)
+        while (o->n < 4 && BTA(known)(o->n, nm))
+            o->n++;
+    else if (id == A_KNOTE)                      /* (amounts, each with a text of its own) */
+        o->cur = (int16_t)((int8_t)par[TP_KNOTE] - KNOTE_LO), o->lst = 0;
+    else if (id == A_K1LEVEL)
+        o->cur = (int16_t)(127 - par[TP_K1CUT] % 128), o->lst = 0;
+    else if (id == A_ROTATE || id == A_SHIFT) {
+        const int v = pick_amount(id == A_ROTATE ? ui.pick_rot : ui.pick_shift);
+        o->cur = (int16_t)(v + o->n / 2 - (v > 0)); o->lst = 0;
+    }
     else if (id == A_FTYPE) {
         const tp_info_t *in = tp_info_par(is_drum(trk) ? TP_DRUM(ui.dsound % DL_NSOUND, DP_FTYPE) : ftype_param(trk, ui.page),
                                           proj.trk[trk].par);
         o->nm = in->names; o->n = (int16_t)(in->hi + 1);
-    } else if (id == A_ME_SUS1 || id == A_ME_SUS2)     /* the rest: a parameter's value */
-        q = TP_ME(id == A_ME_SUS2, ME_S);
+    } else if (id >= A_ME_TGT1 && id <= A_ME_LOOP2)    /* the rest: a parameter's value */
+        q = TP_ME((id - A_ME_TGT1) / 3, ME_ROW[(id - A_ME_TGT1) % 3]);
+    else if (id == A_MIDI_CC)
+        q = midi_cc_par((lst.row[r].u.name[5] - '1') & 7);
     else if (id >= A_SLOT_X1 && id <= A_SLOT_X4) {
         pg = slot_page(list_slot_pg(), &st);
         q = st < 0 ? MS_SLOT[SL_X1 + id - A_SLOT_X1] : TP_SLOT[pg][SL_X1 + id - A_SLOT_X1];
@@ -1203,7 +1252,8 @@ static void ctl_opts(int r, ctl_opts_t *o)
     }
     for (int i = 0; i < o->n && o->cur < 0; i++) {   /* (its text is none of them: turned by steps, as before) */
         ctl_opt_name(o, i, nm);
-        if (s_eq(nm, lst.row[r].val))
+        if (s_eq(nm, id == A_ENGINE ? EG_NAME[par[TP_ENGINE] % NENGINE] : lst.row[r].val))   /* (the track's, not the
+                                                  * one picked on the FM-1 until SEL loads it) */
             o->cur = (int16_t)i;
     }
     if (o->cur < 0)
@@ -1257,9 +1307,17 @@ static void ctl_sync_menu(uint32_t to)
         } else
 #endif
         {
+            const char *v = lst.row[i].val;
             b[2] = ctl_menu_type(i);
             p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
-            p += ctl_put_str(p, lst.row[i].val, 27u);
+            if (ctl_loads(i)) {                  /* (what the track has) */
+                ctl_opts_t o;
+                ctl_opts(i, &o);
+                v = proj.trk[sel_trk()].name;
+                if (o.cur >= 0)
+                    ctl_opt_name(&o, o.cur, nb), v = nb;
+            }
+            p += ctl_put_str(p, v[0] || !ctl_loads(i) ? v : "-", 27u);
         }
         h = ctl_h16(b, (uint32_t)(p - b));
         if (h == ctl.menu_row_h[i]) continue;
@@ -1270,6 +1328,9 @@ static void ctl_sync_menu(uint32_t to)
             ctl_opts(i, &o);
             if (o.n > 1)
                 b[2] |= o.lst && o.n <= CTL_MAX_OPTS ? LCP_MR_LIST : LCP_MR_AMOUNT;
+            else if (lst.row[i].kind == LK_KNOB || ctl_loads(i))   /* (nothing to turn there: a slot the song hasn't, a
+                                                  * kit's sends, a MIDI track's preset) */
+                b[2] |= LCP_MR_OFF;
         }
         ctl_emit(to, LCP_MSG_MENU_ROW, b, (uint32_t)(p - b), 0);
         sent++;
@@ -1335,6 +1396,27 @@ static int ctl_top_pick(const ctl_opts_t *o, int i)   /* PRESETS' or ALGORITHM's
     }
     return LCP_ERR_OK;
 }
+static void ctl_engine(int e)                    /* the track's engine, its first sound: as SEL on ENGINE, a list staying open */
+{
+    const uint8_t open = lst.open;
+    const int t = sel_trk();
+    if (e == proj.trk[t].par[TP_ENGINE])
+        return;
+    ui.pick_engine = (uint8_t)e;
+    action_run(A_ENGINE);
+    lst.open = open;
+    if (grp_index(ui.page) < 0)
+        ui.page = (uint8_t)grp_page(page_group(ui.page), 0);
+    ctl.edited &= (uint8_t)~(1u << t);
+    ctl_inv_pdesc(0, LCP_NPARAM);
+    if (open) {
+        list_build();
+        for (int i = 0; i < lst.n; i++)          /* (its row may be another now) */
+            if (lst.row[i].id == A_ENGINE && ctl_loads(i))
+                lst.sel = (uint8_t)i;
+        list_scroll(0);
+    }
+}
 /* turned to its i-th: PRESETS and ALGORITHM at once; the rest as by hand (a choice a step at a time: some skip a value,
  * some take two clicks for one; an amount in one turn, or as near as its steps go) */
 static int ctl_pick(int r, int i)
@@ -1350,8 +1432,14 @@ static int ctl_pick(int r, int i)
     }
     if (i >= o.n)
         return LCP_ERR_RANGE;
-    if (knob_r && r > CTL_ROW_KNOB + LCP_P_SELECT && r < CTL_ROW_KNOB + 4)
+    if (!knob_r && o.id == A_ENGINE) {
+        ctl_engine(EG_ORDER[i + (!LOOM_CARD && i >= CTL_MULTI_AT)]);
+        return LCP_ERR_OK;
+    }
+    if (knob_r ? r > CTL_ROW_KNOB + LCP_P_SELECT && r < CTL_ROW_KNOB + 4 : o.id == PQ_KITS || o.id == PQ_SOUND) {
+        kaud.on = kaud.soon = 0;                 /* (a kit being heard on the FM-1's own list: this one instead) */
         return i == o.cur ? LCP_ERR_OK : ctl_top_pick(&o, i);
+    }
     accel_off = 1;
     int dir = i > o.cur ? 1 : -1, still = 0;
     for (int left = 4 * o.n; o.cur != i && left; left--) {
@@ -1406,7 +1494,11 @@ static int ctl_menu_do(uint8_t gen, int r, int d, int opt)   /* opt: -1 none, 0x
         return ctl_pick(r, opt - 0x100);
     if (!d)
         list_sel();
-    else {
+    else if (ctl_loads(r)) {
+        ctl_opts_t o;
+        ctl_opts(r, &o);
+        return ctl_pick(r, clampi(o.cur + d, 0, o.n - 1));
+    } else {
         accel_off = 1;                           /* (as PARAM_DELTA: no acceleration of its own) */
         list_change(d);
         accel_off = 0;
@@ -1706,15 +1798,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         } else if (a[0] == 12u || a[0] == 13u) {
             if (mod_sel() || is_aux(sel_trk())) rc = LCP_ERR_UNSUP;
             else {
-                int t = sel_trk(), ne = eg_step(proj.trk[t].par[TP_ENGINE], a[0] == 12u ? 1 : -1);
-                if (ne != proj.trk[t].par[TP_ENGINE]) {
-                    ui.pick_engine = (uint8_t)ne;
-                    action_run(A_ENGINE);
-                    if (grp_index(ui.page) < 0)
-                        ui.page = (uint8_t)grp_page(page_group(ui.page), 0);
-                    ctl.edited &= (uint8_t)~(1u << t);
-                    ctl_inv_pdesc(0, LCP_NPARAM);
-                }
+                ctl_engine(eg_step(proj.trk[sel_trk()].par[TP_ENGINE], a[0] == 12u ? 1 : -1));
             }
         } else if (a[0] == 14u || a[0] == 15u) {
             ui.ask = 0; lst.open = 0; ui.held = 0; ui.trickpg = 0; ui.lockpg = 0; ui.chordmode = 0;

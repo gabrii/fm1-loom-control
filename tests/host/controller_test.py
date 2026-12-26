@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1506,13 +1507,14 @@ def test_menu_values():
                     yield q["name"], [*sub, sx(CMD_MENU_ROW, 5, h2["gen"], j, 0), "wait 400"]
 
     seen, missed, unnamed = {}, [], {}
-    for where, way in lists():
+
+    def one(where, way):
         h, rows = menu_state(run_scenario(way)[1])
         for i, r in enumerate(rows):
             assert r["type"] in (4, 5) or not r["lst"], r
             if not r["lst"]:
                 continue
-            ask = [*way, sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 300"]
+            ask = [*way, sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 600"]     # (64 presets take a while)
             names, cur = options_of(run_scenario(ask)[1], i)
             if not any(names):                                          # (counted, not named: the app writes them)
                 unnamed.setdefault(r["name"], (r["val"], cur, len(names)))
@@ -1523,16 +1525,68 @@ def test_menu_values():
                 continue                                                # (the port itself changes)
             for o in {0, len(names) // 2, len(names) - 1}:
                 _, msgs = run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, o), "wait 400"])
-                now = menu_state(msgs)[1][i]
+                now = next((q for q in menu_state(msgs)[1] if q["name"] == r["name"]), rows[i])     # (an engine has rows of its own)
                 if acks_of(msgs)[7] or now["val"].split(" (")[0] != names[o].split(" (")[0]:
                     missed.append((where, r["name"], names[o], now["val"], names))
             assert acks_of(run_scenario([*way, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, len(names)), "wait 100"])[1])[7] == 1
+
+    with ThreadPoolExecutor(6) as pool:
+        for done in [pool.submit(one, *x) for x in lists()]:
+            done.result()
     assert not missed, "\n".join(map(str, missed))
     assert len(seen) >= 10, seen
     print("         counted:", unnamed)
     for k, v in seen.items():
         print(f"         {k}: {', '.join(v)}")
     print("  ok   SEL menus' values (0x1F opt, 0x56): every name listed, picked, and a keepalive changes nothing")
+
+
+def test_menu_loads():
+    """ENGINE, PRESET and KIT load as they are picked and the list stays; every value can be picked or slid."""
+    hello = sx(CMD_HELLO, 1, 0x7F, 1, 50)
+
+    def way(trk, op=6):
+        return ["wait 100", hello, "wait 300", sx(CMD_SELECT_TRACK, 9, trk), "wait 60", sx(CMD_UI_NAV, 2, op),
+                "wait 100", sx(CMD_UI_NAV, 3, 0), "wait 500"]
+
+    for trk, name in ((1, "ENGINE"), (1, "PRESET"), (0, "KIT"), (0, "ENGINE")):
+        h, rows = menu_state(run_scenario(way(trk))[1])
+        i = [r["name"] for r in rows].index(name)
+        assert rows[i]["type"] == 4 and rows[i]["lst"], rows[i]                 # (a value set at once, no "Load")
+        names, cur = options_of(run_scenario([*way(trk), sx(CMD_MENU_ROW, 6, h["gen"], i, 0, 0x7F), "wait 600"])[1], i)
+        assert names[cur] == rows[i]["val"], (name, cur, rows[i])
+        to = 3 if cur != 3 else 4
+        for turn in ((0, to), (1,)):                                            # picked; a step on (an older app's +)
+            _, msgs = run_scenario([*way(trk), sx(CMD_MENU_ROW, 7, h["gen"], i, *turn), "wait 500"])
+            h2, rows2 = menu_state(msgs)
+            now = {r["name"]: r["val"] for r in rows2}
+            want = names[to] if len(turn) == 2 else names[min(cur + 1, len(names) - 1)]
+            assert acks_of(msgs)[7] == 0 and h2["flags"] == 1 and now[name] == want, (name, turn, now)
+            assert rows2[h2["sel"]]["name"] == name, (name, h2)
+            if (trk, name) != (0, "ENGINE") and len(turn) == 2:                 # (the track has it: its name)
+                nm = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO and m["trk"] == trk][-1]
+                assert nm["name"] == names[to], (name, nm)
+
+    def slid(trk, op, name, to, want, turn=0):
+        pre = way(trk, op)
+        h, rows = menu_state(run_scenario(pre)[1])
+        i = [r["name"] for r in rows].index(name)
+        assert rows[i]["amount"] or rows[i]["lst"], rows[i]
+        _, msgs = run_scenario([*pre, sx(CMD_MENU_ROW, 7, h["gen"], i, 0, *([to] if to < 127 else [to & 127, to >> 7])), "wait 400"])
+        assert acks_of(msgs)[7] == 0 and menu_state(msgs)[1][i]["val"] == want, (name, menu_state(msgs)[1][i])
+
+    slid(0, 6, "FIRST NOTE", 0, "C-1 (0)")
+    slid(0, 6, "FIRST NOTE", 60, "C4 (60)")
+    slid(1, 6, "MIDI CHANNEL", 9, "10")
+    slid(1, 7, "ROTATE", 0, "L16")
+    slid(1, 7, "ROTATE", 31, "R16")
+    slid(1, 7, "SHIFT NOTES", 23, "-1")
+    slid(1, 7, "SHIFT NOTES", 24, "+1")
+    slid(1, 6, "SAVE AS PRESET", 2, "U3 (empty)")
+    # nothing to turn there: off (a kit's sends are its keys')
+    _, rows = menu_state(run_scenario(way(0, 14))[1])
+    assert [r["off"] for r in rows if r["name"] in ("FX I", "FX II", "pan", "level")] == [True, True, False, False], rows
+    print("  ok   SEL menus: ENGINE, PRESET, KIT load as they are picked; every other value has its names or its range")
 
 
 def test_picks():
@@ -1671,6 +1725,7 @@ def main():
     test_clip_paste_scenes()
     test_menu_mirror()
     test_menu_values()
+    test_menu_loads()
     test_picks()
     test_knob_feel()
     print("ALL LCP HOST TESTS PASSED")

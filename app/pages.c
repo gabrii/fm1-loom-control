@@ -4284,6 +4284,22 @@ static void kit_label(int k, char *t)              /* "Loom", "K2 deep", "K3 (em
     else
         bpe_cat(t, S_EMPTY_4);
 }
+static void knote_text(int n, char *t)             /* FIRST NOTE's: "C2 (36)", the number too (Yamaha's names are an
+                                                   * octave off LOOM-8's) */
+{
+    s_cat(num_s((uint32_t)n, s_cat(note_name(n, t), " (")), ")");
+}
+static void sync_text(int i, char *t)              /* SYNC's: SYNC_MS's i-th, 0 auto */
+{
+    if (!i)
+        s_cat(t, "auto");
+    else
+        s_cat(num_i(SYNC_MS[i], SYNC_MS[i] > 0 ? s_cat(t, "+") : t), " ms");
+}
+static void k1level_text(int v, char *t)           /* OSC 1 LEVEL's, v 0..127 */
+{
+    s_num_s(t, (uint32_t)(v * 100 + 63) / 127u, "%");
+}
 static void list_midi_ch(int trk)                  /* the track's MIDI channel: its notes and CCs out, and in */
 {
     char v[4];
@@ -4724,11 +4740,7 @@ static void list_sound(int trk)
                                                     * kit's COPY SOUND, all eleven; the drum's own is COPY SOUND) */
         list_paste_sound(paste, sc, ACTION_NAME_OFF[A_PASTE_KEY]);   /* (PASTE KIT) */
         list_midi_out(trk);
-        {                                            /* FIRST NOTE: its sounds' MIDI notes from there up (#81): "C2 (36)",
-                                                      * the number too (Yamaha's names are an octave off LOOM-8's) */
-            const int n0 = kit_note0(proj.trk[trk].par);
-            s_cat(num_s((uint32_t)n0, s_cat(note_name(n0, t), " (")), ")");
-        }
+        knote_text(kit_note0(proj.trk[trk].par), t);   /* FIRST NOTE: its sounds' MIDI notes from there up (#81) */
         list_pick(A_KNOTE, t);
     } else if (!is_aux(trk)) {
         list_head("sound");                          /* (the engine first: it decides the presets, and a sample) */
@@ -4890,11 +4902,7 @@ static void list_settings(int sm)
         list_page_knobs(P_SETUP, 6u);                /* CLOCK, NOTES OUT */
         {   /* SYNC: the steps before (+) or after a clock followed, ms (auto: 75 before a Bluetooth clock) */
             static char sy[8];
-            const int i = proj.rsv[9] / SYNC_AT, ms = SYNC_MS[i];
-            if (!i)
-                s_cat(sy, "auto");
-            else
-                s_cat(num_i(ms, ms > 0 ? s_cat(sy, "+") : sy), " ms");
+            sync_text(proj.rsv[9] / SYNC_AT, sy);
             list_pick(A_SYNC, sy);
         }
         list_bit_sets(0, 4);
@@ -4937,7 +4945,7 @@ static void list_knit_extras(void)                /* knit's Mod page extras (the
     char lv[8];
     const uint8_t *par = proj.trk[sel_trk()].par;
     lv[0] = 0;
-    s_num_s(lv, (uint32_t)((127 - par[TP_K1CUT] % 128) * 100 + 63) / 127u, "%");
+    k1level_text(127 - par[TP_K1CUT] % 128, lv);
     list_head("more knobs");
     list_pick(A_K1LEVEL, lv);
     list_pick_b(A_KSWTO, par[TP_KSWTO] ? S_OSC_1_WIDTH : S_OSC_2_PITCH);
