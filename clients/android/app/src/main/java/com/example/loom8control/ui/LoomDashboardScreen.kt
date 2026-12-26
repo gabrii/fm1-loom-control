@@ -114,11 +114,10 @@ fun LoomDashboardScreen(
         if (at != null && options?.row == at.row) {
             val knob = (state.row1Knobs + state.row2Knobs)[at.row - LcpConstants.ROW_KNOB]
             Picker(
-                options, knob.name, knob.valueText, at.bounds, knob.accentRgb.toComposeColor(), palette,
+                options, knob.name, knob.valueText, at, knob.accentRgb.toComposeColor(), palette,
                 onPick = { onPick(at.row, it) },
                 onDismiss = { tapped = null },
                 isBipolar = knob.isBipolar,
-                centered = true,
             )
         }
     }
@@ -925,20 +924,24 @@ private fun KnobCell(
                 maxSize = 24.dp,
                 color = nameColor,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.fillMaxWidth().weight(0.44f),
+                modifier = Modifier.fillMaxWidth().weight(0.33f),
             )
-            if (knob.isPages && knob.available && knob.isLinked) {
-                PageDots(knob, palette, placed.fillMaxWidth().weight(0.56f).padding(horizontal = 6.dp))
-                return@Column
+            Column(Modifier.fillMaxWidth().weight(0.67f)) {
+                if (knob.isPages && knob.available && knob.isLinked) {
+                    PageDots(knob, palette, placed.fillMaxSize().padding(horizontal = 6.dp))
+                    return@Column
+                }
+                FitText(
+                    text = knob.valueText,
+                    maxSize = 28.dp,
+                    color = valColor,
+                    fontWeight = FontWeight.Bold,
+                    modifier = placed.fillMaxWidth().weight(1f),
+                )
+                val place = Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(BAR_PLACE)
+                // (nothing to choose from here: no bar, which would look like one at its least)
+                if (knob.showBar || !knob.isLinked) KnobValueBar(knob, palette, place) else Spacer(place)
             }
-            FitText(
-                text = knob.valueText,
-                maxSize = 28.dp,
-                color = valColor,
-                fontWeight = FontWeight.Bold,
-                modifier = placed.fillMaxWidth().weight(0.56f),
-            )
-            KnobValueBar(knob, palette, Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(BAR_PLACE))
         }
         return
     }
@@ -1131,7 +1134,7 @@ private fun PageDots(knob: KnobCellUi, palette: LoomUiPalette, modifier: Modifie
     Canvas(modifier.semantics { contentDescription = "Page ${knob.valueIndex + 1} of ${knob.optionCount}" }) {
         val n = knob.optionCount
         if (n < 1) return@Canvas
-        val gap = 0.6f
+        val gap = 0.4f
         val onOne = ((size.width / BAR.toPx() + gap) / (1 + gap)).toInt().coerceAtLeast(1)
         val lines = if (n > onOne) 2 else 1
         val perLine = (n + lines - 1) / lines

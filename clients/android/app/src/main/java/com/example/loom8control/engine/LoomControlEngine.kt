@@ -2100,7 +2100,8 @@ class LoomControlEngine(
             val pr = params[pid]
             val accent = when {
                 k == 1 || pr.isPages -> th.text // (the master's level and the pages belong to no track)
-                isAuxUi || (k >= 5 && (pr.isGlobal || LcpConstants.isProjectWidePage(r2Page))) -> th.aux
+                // (PRESETS' scenes, song slots and effects there are no track's own; ALGORITHM is the track)
+                isAuxUi || (k >= 5 && pr.isGlobal) || (k == 3 && r2Page == 0) || (k != 4 && LcpConstants.isProjectWidePage(r2Page)) -> th.aux
                 else -> tRgb
             }
             if (!linked) {

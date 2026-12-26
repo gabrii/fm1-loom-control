@@ -1307,11 +1307,11 @@ class LoomControlEngineTest {
         val th = LcpConstants.themeAt(2)
         val t2Ink = th.ink[1]
 
-        // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1 stays T2's
+        // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1's track stays T2's
         for (page in listOf(21, 19, 29)) { // Throws, FX I, Master EQ
             engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 2 + page, 1, 1, 0, page), 1100L + page)
             val ui = engine.buildUiState()
-            assertEquals("Row 1 stays white (master) or in T2 ink on page $page", listOf(th.text, t2Ink, t2Ink, t2Ink), ui.row1Knobs.map { it.accentRgb })
+            assertEquals("Row 1 on page $page: the level white, the effect aux, the track in its ink", listOf(th.text, th.aux, th.aux, t2Ink), ui.row1Knobs.map { it.accentRgb })
             assertTrue("Row 2 should use theme.aux on project-wide page $page", ui.row2Knobs.all { it.accentRgb == th.aux })
         }
 

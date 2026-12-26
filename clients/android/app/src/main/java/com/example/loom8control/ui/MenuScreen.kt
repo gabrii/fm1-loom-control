@@ -132,7 +132,7 @@ fun MenuScreen(
                                 row, i == menu.selected, palette,
                                 onTap = { onTap(i) },
                                 onTurn = { onTurn(i, it) },
-                                onOpen = { bounds -> tapped = Tapped(i, bounds); onAskOptions(i) },
+                                onOpen = { value, line -> tapped = Tapped(i, value, line); onAskOptions(i) },
                             )
                         }
                     }
@@ -144,7 +144,7 @@ fun MenuScreen(
         val row = at?.let { menu.rows.getOrNull(it.row) }
         if (at != null && row != null && options?.row == at.row) {
             Picker(
-                options, row.name, row.value, at.bounds, palette.text, palette,
+                options, row.name, row.value, at, palette.text, palette,
                 onPick = { onPick(at.row, it) },
                 onDismiss = { tapped = null },
             )
@@ -268,7 +268,7 @@ private fun MenuRow(
     palette: LoomUiPalette,
     onTap: () -> Unit,
     onTurn: (Int) -> Unit,
-    onOpen: (Rect) -> Unit,
+    onOpen: (value: Rect, line: Rect) -> Unit,
 ) {
     if (row?.kind == MenuRowKind.HEAD) {
         Row(
@@ -296,6 +296,7 @@ private fun MenuRow(
     val lists = turns && row?.hasOptions == true && !row.opens
     val taps = row != null && !row.isOff && (lists || row.opens || !turns)
     var valueBounds by remember { mutableStateOf(Rect.Zero) }
+    var lineBounds by remember { mutableStateOf(Rect.Zero) }
     val name = row?.name.orEmpty()
     val value = row?.value.orEmpty()
     val hasValue = value.isNotEmpty() || turns
@@ -309,9 +310,10 @@ private fun MenuRow(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { lineBounds = it.boundsInRoot() }
             .clip(RoundedCornerShape(10.dp))
             .background(if (isSelected) palette.panel2 else palette.panel)
-            .then(if (taps) Modifier.clickable { if (lists) onOpen(valueBounds) else onTap() } else Modifier)
+            .then(if (taps) Modifier.clickable { if (lists) onOpen(valueBounds, lineBounds) else onTap() } else Modifier)
             .padding(horizontal = INSET),
     ) {
         fun width(text: String, style: TextStyle): Dp =

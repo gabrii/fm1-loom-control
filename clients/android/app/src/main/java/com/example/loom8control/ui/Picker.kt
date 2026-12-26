@@ -60,32 +60,31 @@ import androidx.compose.ui.unit.sp
 import com.example.loom8control.engine.AmountUi
 import com.example.loom8control.engine.OptionsUi
 import com.example.loom8control.ui.theme.LOOM8ControlTheme
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** What was tapped to be set ([row] as in [OptionsUi]), and where its value is on the screen. */
-internal data class Tapped(val row: Int, val bounds: Rect)
+/** What was tapped to be set ([row] as in [OptionsUi]), and where its value and (in a list) all of its row are on the screen. */
+internal data class Tapped(val row: Int, val value: Rect, val line: Rect? = null)
 
 /**
  * What a value can be set to, over the screen and next to the value: a list of names (picking one closes it), or a
  * slider from the least to the most (it stays open). A tap anywhere else closes it. The knobs of the main screen and the
- * rows of the SEL lists use the same one.
+ * rows of the SEL lists use the same one: centered on a knob, ending where a row's value ends, a slider as wide as the row.
  */
 @Composable
 internal fun Picker(
     options: OptionsUi,
     name: String,
     value: String,
-    anchor: Rect,
+    at: Tapped,
     accent: Color,
     palette: LoomUiPalette,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     isBipolar: Boolean = false,
-    /** Centered on the value, not ending where it ends. */
-    centered: Boolean = false,
 ) {
     // (a long run of numbers is an amount with steps: nobody looks for theirs in a list of 64)
     val numbers = options.names.size > LONG && options.names.all { it == null || it.firstOrNull()?.let { c -> c in "0123456789+-." } == true }
@@ -105,14 +104,16 @@ internal fun Picker(
         Box(
             Modifier
                 .safeDrawingPadding()
-                .nextTo(anchor, centered)
+                .nextTo(if (amount != null) at.line ?: at.value else at.value, centered = at.line == null)
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
                 // (a tap beside the slider is not one outside)
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
+            propagateMinConstraints = true, // (as wide as the value's place: a picked name's row too)
         ) {
             if (amount != null) {
-                AmountSlider(amount, options.current, name, value, accent, isBipolar, palette, onPick)
+                val width = at.line?.let { with(LocalDensity.current) { it.width.toDp() } } ?: SLIDER_WIDTH
+                AmountSlider(amount, options.current, name, value, accent, isBipolar, palette, onPick, Modifier.width(width))
             } else {
                 NameList(options, palette) { onDismiss(); if (it != options.current) onPick(it) }
             }
@@ -124,7 +125,7 @@ private const val LONG = 12
 
 /** Under [anchor] (its place in the window) or over it, wherever there is room, and at least as wide. */
 private fun Modifier.nextTo(anchor: Rect, centered: Boolean): Modifier = layout { measurable, constraints ->
-    val margin = 8.dp.roundToPx()
+    val margin = 10.dp.roundToPx()
     val near = 4.dp.roundToPx()
     val box = measurable.measure(
         Constraints(
@@ -148,7 +149,7 @@ private fun Modifier.nextTo(anchor: Rect, centered: Boolean): Modifier = layout 
 private fun NameList(options: OptionsUi, palette: LoomUiPalette, onPick: (Int) -> Unit) {
     val density = LocalDensity.current
     val scroll = rememberScrollState(with(density) { (OPTION * (options.current - 2)).roundToPx() }.coerceAtLeast(0))
-    Box(Modifier.scrollBar(scroll, palette)) {
+    Box(Modifier.scrollBar(scroll, palette), propagateMinConstraints = true) {
         Column(Modifier.width(IntrinsicSize.Max).verticalScroll(scroll)) {
             options.names.forEachIndexed { i, name ->
                 val now = i == options.current
@@ -211,6 +212,7 @@ private fun AmountSlider(
     isBipolar: Boolean,
     palette: LoomUiPalette,
     onSet: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val most = amount.most.coerceAtLeast(1)
     var dragged by remember { mutableStateOf<Int?>(null) }
@@ -232,7 +234,7 @@ private fun AmountSlider(
         }
     }
     Column(
-        modifier = Modifier.width(SLIDER_WIDTH).padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = modifier.padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -272,7 +274,7 @@ private fun AmountSlider(
             val cap = h / 2
             amountBar(
                 at = if (at < 0) null else (cap + at / most.toFloat() * (size.width - h)) / size.width,
-                isBipolar = isBipolar || (amount.leastText.startsWith("-") && amount.leastText.length > 1 && most % 2 == 0),
+                isBipolar = isBipolar || amount.isAroundZero,
                 track = palette.panel2,
                 fill = if (held) Color.White else accent,
                 height = h,
@@ -287,6 +289,13 @@ private fun AmountSlider(
         }
     }
 }
+
+/** As far under zero as over it ("-64" to "+63"). */
+private val AmountUi.isAroundZero: Boolean
+    get() {
+        val (least, most) = listOf(leastText, mostText).map { t -> t.takeWhile { it in "+-.0123456789" }.toFloatOrNull() ?: return false }
+        return least < 0 && abs(least + most) <= 1
+    }
 
 private val SLIDER_WIDTH = 460.dp
 private val SLIDER_BAR = 32.dp
@@ -330,8 +339,8 @@ fun PickerSliderPreview() {
     val palette = loomPaletteFor(2)
     LOOM8ControlTheme {
         Picker(
-            OptionsUi(0x44, 64, emptyList(), AmountUi(127, "0%", "100%")), "cutoff", "50%", Rect(300f, 700f, 700f, 780f),
-            palette.ok, palette, onPick = {}, onDismiss = {}, centered = true,
+            OptionsUi(0x44, 64, emptyList(), AmountUi(127, "0%", "100%")), "cutoff", "50%",
+            Tapped(0x44, Rect(300f, 700f, 700f, 780f)), palette.ok, palette, onPick = {}, onDismiss = {},
         )
     }
 }
