@@ -138,6 +138,8 @@ class MainActivity : ComponentActivity() {
                         onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
                         onToggleTrackMute = { trackNumber1 -> svc?.toggleTrackMute(trackNumber1) },
                         onSelectAuxTrack = { trackId0 -> svc?.selectAuxTrack(trackId0) },
+                        onAskOptions = { row -> svc?.withEngine { askOptions(row) } },
+                        onPick = { row, value -> svc?.pickOption(row, value) },
                         onOpenDevices = {
                             showGuide = false
                             activeOverlayTab = ControlCenterTab.DEVICES
@@ -171,8 +173,8 @@ class MainActivity : ComponentActivity() {
                             state = dashboard,
                             onTap = { row -> svc?.withEngine { menuTap(row) } },
                             onTurn = { row, delta -> svc?.withEngine { menuTurn(row, delta) } },
-                            onAskOptions = { row -> svc?.withEngine { menuAskOptions(row) } },
-                            onPick = { row, option -> svc?.withEngine { menuPick(row, option) } },
+                            onAskOptions = { row -> svc?.withEngine { askOptions(row) } },
+                            onPick = { row, value -> svc?.pickOption(row, value) },
                             onBack = { svc?.withEngine { menuBack() } },
                             onClose = { svc?.withEngine { menuClose() } },
                             onConfirm = { svc?.withEngine { menuConfirm() } },

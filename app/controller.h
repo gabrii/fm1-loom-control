@@ -39,7 +39,7 @@ enum {
     LCP_CMD_PRESET_LOAD      = 0x05,  /* req, trk, kind (1..4), id_lo, id_hi */
     LCP_CMD_GET_PRESETS      = 0x06,  /* req, kind (1..4), eng (or 0x7F), from_lo, from_hi, count */
     LCP_CMD_PARAM_DELTA      = 0x07,  /* req, trk (or 0x7F), pid (0..7), delta (signed 7-bit) */
-    LCP_CMD_PARAM_SET        = 0x08,  /* req, trk (or 0x7F), pid (0..7), val_lo, val_hi */
+    LCP_CMD_PARAM_SET        = 0x08,  /* req, trk (or 0x7F), pid (0..7), val_lo, val_hi (0..hi, as PARAM_DESC's val) */
     LCP_CMD_SCENE_SELECT     = 0x09,  /* req, scene (0..31), flags (bit0=create, bit1=now) */
     LCP_CMD_SCENE_CREATE     = 0x0A,  /* req, scene (0..31), flags (bit0=switch) */
     LCP_CMD_SCENE_PAGE       = 0x0B,  /* req, page (0, 1, or 0x7F=toggle) */
@@ -64,8 +64,10 @@ enum {
                                        * dst_idx[, flags] — idx: the bar (0..15) or scene (0..31); flags bit0=go to dst,
                                        * bit1=write over a pattern or scene in use */
     LCP_CMD_PATTERN_LEN      = 0x1E,  /* req, trk (0..9,12,13 or 0x7F), len_lo, len_hi (1..256; WEAVE 64) */
-    LCP_CMD_MENU_ROW         = 0x1F   /* req, gen, row, delta (0=SEL on it, else signed 7-bit: its value turned)[, opt]
-                                       * — with delta 0, opt 0x7F: send its values' names; else: turn it to that one */
+    LCP_CMD_MENU_ROW         = 0x1F   /* req, gen, row, delta (0=SEL on it, else signed 7-bit: its value turned)[, opt
+                                       * [, val_lo, val_hi]] — with delta 0, opt 0x7F: send its values' names or its range;
+                                       * else: turn it to that one (val, with one: past 126). Row 0x40 + pid (0..7), any
+                                       * gen: the names or range of PARAM_DESC's pid (PARAM_SET picks one) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -93,7 +95,8 @@ enum {
     LCP_MSG_MENU             = 0x54,  /* flags (LCP_MF_*), gen, depth, n, sel, first_lo, first_hi, total_lo, total_hi,
                                        * nlen, title... */
     LCP_MSG_MENU_ROW         = 0x55,  /* gen, row, type (LCP_MR_*), nlen, name..., vlen, val... */
-    LCP_MSG_MENU_OPTS        = 0x56   /* gen, row, n, cur, from, count, count x (len, name...) */
+    LCP_MSG_MENU_OPTS        = 0x56   /* gen, row, n, cur (0x7F: none), from, count, count x (len, name...); n 0:
+                                       * an amount, its first's and last's texts ("": none), hi2, val2 */
 };
 
 /* ACK / ERROR status codes */
@@ -125,6 +128,7 @@ enum {
 };
 #define LCP_MR_OFF    (1u << 3)  /* there, not usable now */
 #define LCP_MR_OPENS  (1u << 4)  /* a value SEL opens a list for */
+#define LCP_MR_AMOUNT (1u << 6)  /* a value from a first to a last: MENU_ROW opt 0x7F sends them */
 #define LCP_MR_LIST   (1u << 5)  /* a value out of a few names: MENU_ROW opt 0x7F sends them */
 
 /* Logical parameter IDs: Row 1 = FM-1 Top 4 Encoders, Row 2 = Screen-mirrored K1..K4 */
@@ -145,7 +149,7 @@ enum {
 #define LCP_PF_REL_ONLY (1u << 1)  /* relative/stepped encoder (no absolute scalar bar) */
 #define LCP_PF_BIPOLAR  (1u << 2)  /* center-zero control (pan, bipolar amount, etc.) */
 #define LCP_PF_LIVE     (1u << 3)  /* live parameter lock / automation currently active */
-#define LCP_PF_INACTIVE (1u << 4)  /* parameter exists but module currently off (e.g. insert slot off) */
+#define LCP_PF_PAGES    (1u << 4)  /* one of a row of pages: dots, the one shown lit (SELECT) */
 #define LCP_PF_LIST     (1u << 5)  /* discrete choice list (render switch-style pill in outlined track) */
 #define LCP_PF_GLOBAL   (1u << 6)  /* project-wide knob (render in theme aux accent) */
 

@@ -77,7 +77,7 @@ Update the Android app in lockstep inside `clients/android/app/src/main/java/com
    - Update `isActivelyAnimating()` whenever a new timer is checked in `tick(nowMs)`.
    - Keep APC soft-key LEDs truthful (dual-destination buttons solid on 1st dest / blink on 2nd dest; `STOP ALL` solid white whenever in `TRACK_SEQ`; `PLAY` pulses with BPM; Lime Pad 8 alias state machine preserved across `T1–T7` clicks and restored only via Algorithm scrolling to `T8` or wrapping past `MOD` to `T1`).
    - Update `drawAllHardware()`, `drawHardwareButtons()`, `buildUiState()`, `releaseAllHeld()`, and `markDisconnected()`.
-4. **`ui/LoomDashboardScreen.kt`:** Keep Row 1 compact and bar-free (`compact = true`) and Row 2 full-height with FM-1-exact `KnobValueBar` (bars, centered bipolar, feathered 1.5 px switch pills, `PF_GLOBAL` aux accent).
+4. **`ui/LoomDashboardScreen.kt`:** Keep Row 1 compact (`compact = true`; what it draws comes from each knob's flags, not its position) and Row 2 full-height with FM-1-exact `KnobValueBar` (bars, centered bipolar, feathered 1.5 px switch pills, `PF_GLOBAL` aux accent).
 5. **`ui/LoomGuideOverlay.kt`:** Keep the interactive Visual Guide in sync (Overview zones, action cards, and animated APC mockups — zero MIDI note/CC numbers in user-facing copy).
 6. **Version bump (for user-visible feature batches):** Bump `versionCode` / `versionName` in `clients/android/app/build.gradle.kts` AND the matching version footer string in `ui/ConnectionSettingsSheet.kt`.
 7. **`clients/android/app/src/test/.../LoomControlEngineTest.kt`:** Update changed expectations and add deterministic unit tests covering every new gesture, LED color/blink state, alias transition, and disconnect path.

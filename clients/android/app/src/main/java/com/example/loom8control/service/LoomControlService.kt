@@ -524,6 +524,8 @@ class LoomControlService : Service() {
 
     fun selectTrack(trackNumber1: Int) = withEngine { selectTrack(trackNumber1, SystemClock.elapsedRealtime()) }
 
+    fun pickOption(row: Int, value: Int) = withEngine { pickOption(row, value, SystemClock.elapsedRealtime()) }
+
     fun toggleTrackMute(trackNumber1: Int) = withEngine { toggleTrackMute(trackNumber1, SystemClock.elapsedRealtime()) }
 
     fun selectAuxTrack(trackId0: Int) = withEngine { selectAuxTrack(trackId0, SystemClock.elapsedRealtime()) }

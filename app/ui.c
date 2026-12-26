@@ -273,7 +273,8 @@ static void set_tp(int trk, int p, int v)
         mod_learned(trk, p);
     if (!is_aux(trk)) {
         const tp_info_t *in = tp_info_par(p, par);
-        v = clampi(v, in->lo, in->hi);
+        if (p != TP_KNOTE || !is_drum(trk))      /* (a kit's FIRST NOTE: signed, below C2 too) */
+            v = clampi(v, in->lo, in->hi);
     } else
         v = clampi(v, 0, 127);
     if (par[p] == v)
@@ -500,38 +501,55 @@ static int name_is(const char *a, const char *b) /* two preset names (NAME_LEN, 
     return 1;
 }
 static int preset_apply(int trk, int i);
-/* PRESETS: the next sound of the track's own engine (its factory presets, then the user presets saved from it);
- * the message says what it is for and where: "PAD 3/16 MUSLIN PAD" (a user preset: "PRESET 17/18") */
-static void preset_step(int trk, int d)
+/* the track's own engine's presets (its factory ones, then the user presets saved from it): how many (*n), and where the
+ * track is among them (-1: none of them). The preset picked last while the track still has its name (a user preset keeps
+ * the name of the factory sound it came from: by name alone it is that sound, and its neighbours came next), else the
+ * first of that name */
+static int preset_place(int trk, int *n)
 {
-    int eng = proj.trk[trk].par[TP_ENGINE], n = 0, at = -1, i, to, all, last = ui.preset_i;
-    char a[16], b[24];
-    /* where it is: the preset picked last while the track still has its name (a user preset keeps the name of the
-     * factory sound it came from: by name alone it is that sound, and its neighbours came next), else the first of
-     * that name */
+    const int eng = proj.trk[trk].par[TP_ENGINE];
+    int at = -1, last = ui.preset_i;
     if (last >= presets_all() || preset_engine(last) != eng ||
         !name_is(last < NPRESETS ? PRESETS[last].name : user_name[last - NPRESETS], proj.trk[trk].name))
         last = -1;
-    for (i = 0; i < presets_all(); i++)
+    *n = 0;
+    for (int i = 0; i < presets_all(); i++)
         if (preset_engine(i) == eng) {
             if (last >= 0 ? i == last : at < 0 && i < NPRESETS && name_is(PRESETS[i].name, proj.trk[trk].name))
-                at = n;
-            n++;
+                at = *n;
+            ++*n;
         }
-    if (!n) {
-        say_no_bb(S_NO_PRESETS, S_FOR_THIS_ENGINE);
-        return;
-    }
-    all = n;
-    to = at < 0 ? (d > 0 ? 0 : n - 1) : ((at + d) % n + n) % n;
-    for (i = 0, n = 0; i < presets_all(); i++)
-        if (preset_engine(i) == eng && n++ == to)
+    return at;
+}
+static int preset_nth(int eng, int nth)          /* the nth of them */
+{
+    int i = 0;
+    for (; i < presets_all(); i++)
+        if (preset_engine(i) == eng && !nth--)
             break;
+    return i;
+}
+/* the nth of its n loaded; the message says what it is for and where: "PAD 3/16 MUSLIN PAD" (a user preset: "PRESET
+ * 17/18") */
+static void preset_put(int trk, int nth, int n)
+{
+    char a[16], b[24];
+    const int i = preset_nth(proj.trk[trk].par[TP_ENGINE], nth);
     preset_apply(trk, i);
     ui.preset_i = (uint16_t)i;
     ui.pick_preset = (uint16_t)(i < NPRESETS ? i : 0);
-    s_num(s_num(s_cat(a, i < NPRESETS ? RL_NAME[PRESETS[i].role % NRL] : "PRESET"), " ", (uint32_t)to + 1u), "/", (uint32_t)all);
+    s_num(s_num(s_cat(a, i < NPRESETS ? RL_NAME[PRESETS[i].role % NRL] : "PRESET"), " ", (uint32_t)nth + 1u), "/", (uint32_t)n);
     say(a, preset_name(i, b));
+}
+/* PRESETS: the next sound, or the one before, round */
+static void preset_step(int trk, int d)
+{
+    int n;
+    const int at = preset_place(trk, &n);
+    if (!n)
+        say_no_bb(S_NO_PRESETS, S_FOR_THIS_ENGINE);
+    else
+        preset_put(trk, at < 0 ? (d > 0 ? 0 : n - 1) : ((at + d) % n + n) % n, n);
 }
 static void preset_apply_u(int trk, const user_preset_t *up)   /* a user preset's sound on track trk */
 {
@@ -2265,13 +2283,24 @@ static void track_select(int t)
         ui.dsound = 0;
 }
 /* ALGORITHM (and PRESETS on Mix) through the tracks the page has: Mix its strips (T1-T8, FX I, FX II), every other
- * page the tracks that play (T1-T8, the conductor, the throws, the weave) */
+ * page the tracks that play (T1-T8, the conductor, the throws, the weave, MOD). track_here: Arrange has no WEAVE row,
+ * nor GLO's pages anything of MOD's (its keys play T1 there): passed */
+static int track_here(int t)
+{
+    return !(t == AUX_WEAVE && ui.page == P_ARRANGE) && !(t == AUX_MOD && page_group(ui.page) == G_GLO);
+}
+static int track_ring(uint8_t L[NALLTRK + 1], int here)
+{
+    int n = 0;
+    for (int t = 0; t <= AUX_MOD; t++)
+        if ((ui.page == P_MIX ? t < NTRK || is_fx(t) : !is_fx(t)) && (!here || track_here(t)))
+            L[n++] = (uint8_t)t;
+    return n;
+}
 static void track_step(int e)
 {
-    static const uint8_t MIXT[10] = {0, 1, 2, 3, 4, 5, 6, 7, AUX_FX1, AUX_FX2};
-    static const uint8_t SEQT[12] = {0, 1, 2, 3, 4, 5, 6, 7, AUX_BRAIN, AUX_PUNCH, AUX_WEAVE, AUX_MOD};
-    const uint8_t *L = ui.page == P_MIX ? MIXT : SEQT;
-    int N = ui.page == P_MIX ? 10 : 12, cur = mod_sel() && ui.page != P_MIX ? AUX_MOD : sel_trk(), i, d = e > 0 ? 1 : -1,
+    uint8_t L[NALLTRK + 1];
+    int N = track_ring(L, 0), cur = mod_sel() && ui.page != P_MIX ? AUX_MOD : sel_trk(), i, d = e > 0 ? 1 : -1,
         n = e > 0 ? e : -e;
     if (ui.page == P_MOD && mod_sel()) {         /* the MOD page: ALGORITHM through its lanes, then on to the tracks */
         uint8_t ix[NMODL];
@@ -2294,9 +2323,7 @@ static void track_step(int e)
             n--;
     }
     i = ((i + d * n) % N + N) % N;
-    if (L[i] == AUX_WEAVE && ui.page == P_ARRANGE)   /* (Arrange has no WEAVE row: past it) */
-        i = ((i + d) % N + N) % N;
-    if (L[i] == AUX_MOD && page_group(ui.page) == G_GLO)   /* (nor GLO's pages anything of MOD's: its keys play T1 there) */
+    while (!track_here(L[i]))
         i = ((i + d) % N + N) % N;
     if (L[i] == AUX_MOD)
         ui.mod_lane = (uint8_t)(d > 0 ? 0 : NMODL - 1);   /* (its first lane from below, its last from above) */
@@ -4665,9 +4692,46 @@ static void knob_do(int k, int32_t e)
     if (seq.rec && playing() && !is_aux(sel_trk()))
         seq_rec_knob(&seq, trk, p, proj.trk[trk].par[p]);
 }
+/* a knob of few values (a choice, or a number under ten) takes two clicks a value, one value at a time however fast it
+ * turns: the one wanted is easy to stop at. (The simulator turns it a click a value unless a test asks: knobfeel) */
+#define FEW_VALUES 10
+#ifdef PLAT_HOST
+static uint8_t knob_feel;
+#else
+#define knob_feel 1
+#endif
+static int32_t few_turn(int k, int32_t e, int few)
+{
+    static uint8_t at_k, at_pg;
+    static int8_t clicks;
+    if (!few || k != at_k || ui.page != at_pg || clicks * e < 0)
+        clicks = 0;
+    at_k = (uint8_t)k;
+    at_pg = ui.page;
+    if (!few)
+        return e;
+    clicks = (int8_t)(clicks + (e > 0 ? 1 : -1));
+    if (clicks & 1)
+        return 0;
+    clicks = 0;
+    return e > 0 ? 1 : -1;
+}
+static int knob_few(int k)
+{
+    knob_t kb[4];
+    if (!knob_feel || lst.open || ui.ask || home_held() || (ui.btn >> B_SEL & 1u))
+        return 0;
+    page_knobs(kb);
+    return kb[k].name && kb[k].max > 0 && kb[k].max < FEW_VALUES;
+}
 static void knob(int k, int32_t e)               /* a knob turned by hand: what it changes goes out as its CC */
 {
-    uint8_t was = cc_hand;
+    const uint8_t was = cc_hand, off = accel_off;
+    const int few = knob_few(k);
+    if (!(e = few_turn(k, e, few))) {
+        touch(k);
+        return;
+    }
     int tg, p = seq.mod_own && !home_held() && !(ui.btn >> B_SEL & 1u) ? knob_target(k, &tg) : -1, v;
     if (p >= 0 && (v = seq_mod_value(&seq, tg, p)) >= 0) {   /* a MOD lane holds it: the knob takes over from the
                                                   * value playing (its own value, turned, what MOD gives back to) */
@@ -4677,7 +4741,9 @@ static void knob(int k, int32_t e)               /* a knob turned by hand: what 
             proj.trk[tg % NALLTRK].par[p % NTP] = (uint8_t)v;
     }
     cc_hand = 1;
+    accel_off |= (uint8_t)few;
     knob_do(k, e);
+    accel_off = off;
     cc_hand = was;
 }
 static void kit_step(int trk, int d);
@@ -5951,10 +6017,10 @@ static int kit_next_slot(int at, int d, int *out_to, int *out_all)
     *out_all = all;
     return k;
 }
-static void kit_step(int trk, int d)
+static int kit_place(int trk)                    /* the kit the track's name says it has (-1: none) */
 {
-    char t[24], a[16];
-    int at = -1, to, k, all;
+    char t[24];
+    int at = -1, k;
     if (ui.pick_kit < NKITS) {
         kit_kname(ui.pick_kit, t);
         if (name_is(t, proj.trk[trk].name))
@@ -5966,9 +6032,13 @@ static void kit_step(int trk, int d)
             if (name_is(t, proj.trk[trk].name))
                 at = k;
         }
-    if (at < 0 && (k = kit_stored(trk)) < NKITS) /* (no name of one: the kit its sounds are) */
-        at = k;
-    k = kit_next_slot(at, d, &to, &all);
+    return at;
+}
+static void kit_from(int trk, int at, int d)     /* the kit d places on from kit at */
+{
+    char t[24], a[16];
+    int to, all;
+    const int k = kit_next_slot(at, d, &to, &all);
     kit_quiet = (uint8_t)(2u | (plat_ms() - kit_step_t < UNDO_RUN_MS && undo.valid && undo.kind == U_SOUND &&
                                 undo.trk == trk));
     act_kit_trk(trk, k);
@@ -5978,6 +6048,13 @@ static void kit_step(int trk, int d)
     kit_label(k, t);
     s_num(s_num(a, "KIT ", (uint32_t)to + 1u), "/", (uint32_t)all);
     say(a, t);
+}
+static void kit_step(int trk, int d)
+{
+    int at = kit_place(trk), k;
+    if (at < 0 && (k = kit_stored(trk)) < NKITS) /* (no name of one: the kit its sounds are) */
+        at = k;
+    kit_from(trk, at, d);
 }
 /* step a single drum key's sound (snd: 0..DL_NSOUND-1) across factory & user kits without touching the other keys */
 static uint8_t kit_snd_last[DL_NSOUND];

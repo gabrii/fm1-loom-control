@@ -90,7 +90,7 @@ class LoomControlEngine(
         var relOnly: Boolean = false,
         var bipolar: Boolean = false,
         var live: Boolean = false,
-        var inactive: Boolean = false,
+        var isPages: Boolean = false,
         var isList: Boolean = false,
         var isGlobal: Boolean = false,
         var lo: Int = 0,
@@ -180,6 +180,12 @@ class LoomControlEngine(
     // --- The SEL list the FM-1 has open, mirrored ---
     private var menu: MenuUi? = null
     private var menuClosing: Int = 0
+    // What the row or knob last asked about can be set to; and a drag's place that is still to be sent
+    private var options: OptionsUi? = null
+    private var askedRow: Int = -1
+    private var askReqId: Int = 0
+    private var pendingPick: Int? = null
+    private var lastPickMs: Long = 0L
     private val menuTitles = java.util.TreeMap<Int, String>() // by depth, down to the open one
 
     // --- Hold-SOLO / Hold-MUTE / Hold-REC modifiers & Shift tap-to-cycle ---
@@ -351,20 +357,48 @@ class LoomControlEngine(
         sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, s7(delta.coerceIn(-63, 63)))
     }
 
-    /** Ask for the values a row can have; they arrive in [MenuUi.options]. */
-    fun menuAskOptions(row: Int) {
-        val m = menu ?: return
-        if (m.rows.getOrNull(row)?.hasOptions != true) return
-        menu = m.copy(options = null)
-        sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0, LcpConstants.MENU_OPTS_ASK)
+    /** Ask what a row of the list, or a knob, can be set to; it arrives in [LoomDashboardState.options]. */
+    fun askOptions(row: Int) {
+        options = null
+        pendingPick = null
+        sendAskOptions(row)
+        uiDirty = true
     }
 
-    /** Turn a row to the [option]-th of its values. */
-    fun menuPick(row: Int, option: Int) {
-        val m = menu ?: return
-        if (m.rows.getOrNull(row)?.hasOptions == true && option in 0 until LcpConstants.MENU_OPTS_ASK) {
-            sendLcp(LcpConstants.CMD_MENU_ROW, m.gen, row, 0, option)
+    private fun sendAskOptions(row: Int) {
+        val knob = row - LcpConstants.ROW_KNOB
+        if (if (knob >= 0) !params[knob].avail else menu?.rows?.getOrNull(row)?.hasOptions != true) return
+        askedRow = row
+        askReqId = sendLcp(LcpConstants.CMD_MENU_ROW, menu?.gen ?: 0, row, 0, LcpConstants.MENU_OPTS_ASK)
+    }
+
+    /** Set the row or knob asked about to its [value]-th value. A drag sends its latest place, not every one. */
+    fun pickOption(row: Int, value: Int, nowMs: Long) {
+        val o = options?.takeIf { it.row == row } ?: return
+        if (value !in 0..(o.amount?.most ?: (o.names.size - 1))) return
+        if (nowMs - lastPickMs < PARAM_DELTA_MIN_INTERVAL_MS * 2) {
+            pendingPick = value
+        } else {
+            sendPick(o, value, nowMs)
         }
+    }
+
+    private fun sendPick(o: OptionsUi, value: Int, nowMs: Long) {
+        pendingPick = null
+        lastPickMs = nowMs
+        val knob = o.row - LcpConstants.ROW_KNOB
+        val lo = value and 0x7F
+        val hi = value shr 7
+        when {
+            knob >= 0 -> {
+                knobTouchedUntilMs[knob] = nowMs + LcpConstants.KNOB_TOUCH_HOLD_MS
+                sendLcp(LcpConstants.CMD_PARAM_SET, LcpConstants.NONE7, knob, lo, hi)
+            }
+
+            o.amount != null -> sendLcp(LcpConstants.CMD_MENU_ROW, menu?.gen ?: return, o.row, 0, 0, lo, hi)
+            else -> sendLcp(LcpConstants.CMD_MENU_ROW, menu?.gen ?: return, o.row, 0, value)
+        }
+        uiDirty = true
     }
 
     /** One level up; at the top, or on a question ("no"), out of it. */
@@ -391,6 +425,7 @@ class LoomControlEngine(
         uiDirty = true
         if (!flagHas(flags, LcpConstants.MF_OPEN) && !flagHas(flags, LcpConstants.MF_ASK)) {
             menu = null
+            closeRowOptions()
             menuClosing = 0
             menuTitles.clear()
             return
@@ -423,8 +458,8 @@ class LoomControlEngine(
             first = first,
             total = u14(b(msg, 13), b(msg, 14)),
             path = menuTitles.headMap(depth).values.toList(),
-            options = prev?.options?.takeIf { prev.gen == gen },
         )
+        if (prev?.gen != gen) closeRowOptions()
         if (menuClosing > 0 && prev != null && depth < prev.depth) {
             menuClosing--
             menuBack()
@@ -444,28 +479,79 @@ class LoomControlEngine(
             value = readStr(msg, next).first.trim(),
             isOff = flagHas(type, LcpConstants.MR_OFF),
             opens = flagHas(type, LcpConstants.MR_OPENS),
-            hasOptions = flagHas(type, LcpConstants.MR_LIST),
+            hasOptions = flagHas(type, LcpConstants.MR_LIST) || flagHas(type, LcpConstants.MR_AMOUNT),
         )
         menu = m.copy(rows = m.rows.toMutableList().also { it[row] = item })
+        // (a row says its value in words only: where an amount is now has to be asked again)
+        if (options?.row == row && options?.amount != null && pendingPick == null) sendAskOptions(row)
         uiDirty = true
     }
 
     private fun onMenuOptions(msg: ByteArray) {
-        val m = menu ?: return
-        if (msg.size < 13 || b(msg, 6) != m.gen) return
+        if (msg.size < 13) return
         val row = b(msg, 7)
+        if (row != askedRow || (row < LcpConstants.ROW_KNOB && b(msg, 6) != menu?.gen)) return
         val n = b(msg, 8)
-        val names = (m.options?.takeIf { it.row == row && it.names.size == n }?.names ?: List(n) { null }).toMutableList()
+        uiDirty = true
+        if (n == 0) { // an amount: its two ends in words, how many values it has, and the one it has
+            val (least, second) = readStr(msg, 12)
+            val (most, next) = readStr(msg, second)
+            if (next + 4 > msg.size - 1) return
+            options = OptionsUi(
+                row, u14(b(msg, next + 2), b(msg, next + 3)), emptyList(),
+                AmountUi(u14(b(msg, next), b(msg, next + 1)), least.trim(), most.trim()),
+            )
+            return
+        }
+        val names = (options?.takeIf { it.row == row && it.names.size == n }?.names ?: List(n) { null }).toMutableList()
         var pos = 12
         for (i in b(msg, 10) until b(msg, 10) + b(msg, 11)) {
             if (i !in names.indices || pos >= msg.size - 1) break
             val (name, next) = readStr(msg, pos)
-            names[i] = name.trim()
+            names[i] = nameOfOption(row, name.trim())
             pos = next
         }
-        menu = m.copy(options = MenuOptionsUi(row, b(msg, 9), names))
+        options = OptionsUi(row, b(msg, 9).let { if (it == LcpConstants.NONE7) -1 else it }, names)
+    }
+
+    /** A page comes as its number ("#24"), a track as "T3": here with its name, as the header and the sidebar have it. */
+    private fun nameOfOption(row: Int, name: String): String {
+        if (row < LcpConstants.ROW_KNOB) return name
+        val track = name.removePrefix("T").toIntOrNull()?.takeIf { name.length == 2 && it in 1..8 }
+        return when {
+            name.startsWith("#") -> name.drop(1).toIntOrNull()?.let { LcpConstants.pageNameFor(it, uiTrack, tracks[instTrack - 1].eng) } ?: name
+            track != null -> "$name  ${tracks[track - 1].name}"
+            else -> name
+        }
+    }
+
+    /** Firmware that can't tell what a knob can be set to: from what it says of the knob itself, without words. */
+    private fun onAskRefused() {
+        val row = askedRow
+        val pr = params.getOrNull(row - LcpConstants.ROW_KNOB) ?: return
+        if (pr.relOnly || pr.hi <= pr.lo) return
+        options = OptionsUi(row, pr.valRaw - pr.lo, emptyList(), AmountUi(pr.hi - pr.lo, "", ""))
         uiDirty = true
     }
+
+    private fun closeRowOptions() {
+        if ((options?.row ?: return) < LcpConstants.ROW_KNOB) options = null
+    }
+
+    /** [options] as they are now: a knob's place is where it was last reported, and names left to be counted are. */
+    private fun optionsUi(): OptionsUi? {
+        val o = options ?: return null
+        val knob = params.getOrNull(o.row - LcpConstants.ROW_KNOB)
+        val current = if (knob == null) o.current else placeOf(knob)
+        if (o.names.isEmpty() || o.names.any { it != "" }) return o.copy(current = current)
+        val text = knob?.txt ?: menu?.rows?.getOrNull(o.row)?.value.orEmpty()
+        val digits = text.takeLastWhile { it.isDigit() }
+        val prefix = if (digits.isEmpty()) "" else text.dropLast(digits.length)
+        val from = (digits.toIntOrNull() ?: current) - current
+        return o.copy(current = current, names = o.names.indices.map { if (it + from == 0) "-" else "$prefix${it + from}" })
+    }
+
+    private fun placeOf(pr: ParamModel): Int = if (pr.valRaw in pr.lo..pr.hi) pr.valRaw - pr.lo else -1
 
     /** Toggle mute on an instrument track (1..8) directly from the companion sidebar. */
     fun toggleTrackMute(trackNumber1: Int, nowMs: Long) {
@@ -548,6 +634,7 @@ class LoomControlEngine(
         if (susState == SustainState.ARMED) return true
         if (slots.isTiming || notice.isNotEmpty()) return true
         if (recHoldBtn != 0 && !recHoldActive) return true
+        if (pendingPick != null) return true
         if (drumFlash.isNotEmpty()) return true
         for (pid in 0 until 16) {
             if (pendingParamDelta[pid] != 0 || knobTouchedUntilMs[pid] > 0L) return true
@@ -564,6 +651,11 @@ class LoomControlEngine(
 
         // 0. Flush any coalesced continuous knob deltas (<= 1 frame / 18 ms per param)
         flushPendingParamDeltas(nowMs)
+        val pick = pendingPick
+        if (pick != null && nowMs - lastPickMs >= PARAM_DELTA_MIN_INTERVAL_MS * 2) {
+            options?.let { sendPick(it, pick, nowMs) }
+            pendingPick = null
+        }
 
         // 1. Expire active knob touch highlights (900 ms matching FM-1 firmware ui.c touch())
         for (pid in 0 until 16) {
@@ -1097,16 +1189,21 @@ class LoomControlEngine(
                 }
             }
 
-            // Bottom row VOLUME (68): toggle Fixed Key Velocity (FM-1 built-in default = 127)
+            // Bottom row VOLUME (68, under T5): [GLO] Mix; SHIFT + VOLUME: every key at the FM-1's own velocity (127), or not
             68 -> {
                 disarmConfirm(silent = false)
-                fixedVelocity = !fixedVelocity
-                footer = if (fixedVelocity) {
-                    "Fixed Key Velocity ON (${LcpConstants.FM1_DEFAULT_KEY_VEL})"
+                if (shift) {
+                    shiftUsed = true
+                    fixedVelocity = !fixedVelocity
+                    footer = if (fixedVelocity) {
+                        "Fixed Key Velocity ON (${LcpConstants.FM1_DEFAULT_KEY_VEL})"
+                    } else {
+                        "Fixed Key Velocity OFF"
+                    }
                 } else {
-                    "Fixed Key Velocity OFF"
+                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_GLO_MIX)
+                    footer = "GLO > Mix"
                 }
-                padsDirty = true
                 uiDirty = true
             }
 
@@ -1127,22 +1224,17 @@ class LoomControlEngine(
                 uiDirty = true
             }
 
-            // Bottom row SEND (70, under T7): 1st -> [GLO] Mix (solid), 2nd -> [FX] Sends (blink)
+            // Bottom row SEND (70, under T7): [FX] Sends
             70 -> {
                 disarmConfirm(silent = false)
-                if (isOnGloPage()) {
-                    if (uiTrack == LcpConstants.AUX_MOD + 1 ||
-                        uiTrack == LcpConstants.AUX_FX1 + 1 ||
-                        uiTrack == LcpConstants.AUX_FX2 + 1
-                    ) {
-                        pendingDirectTrackSelect0 = instTrack - 1
-                    }
-                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_FX_SENDS)
-                    footer = "FX > Sends"
-                } else {
-                    sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_GLO_MIX)
-                    footer = "GLO > Mix"
+                if (uiTrack == LcpConstants.AUX_MOD + 1 ||
+                    uiTrack == LcpConstants.AUX_FX1 + 1 ||
+                    uiTrack == LcpConstants.AUX_FX2 + 1
+                ) {
+                    pendingDirectTrackSelect0 = instTrack - 1
                 }
+                sendLcp(LcpConstants.CMD_UI_NAV, LcpConstants.UI_NAV_FX_SENDS)
+                footer = "FX > Sends"
                 uiDirty = true
             }
 
@@ -1348,6 +1440,8 @@ class LoomControlEngine(
                         LcpConstants.ERR_UNSUP -> say(NEEDS_FIRMWARE, nowMs)
                         else -> say("FM-1 refused that (err $st)", nowMs)
                     }
+                } else if (st != 0 && cmd == LcpConstants.CMD_MENU_ROW && ackReq == askReqId) {
+                    onAskRefused()
                 } else if (ackReq == undoReqId && cmd == LcpConstants.CMD_UI_NAV) {
                     undoReqId = 0
                     say(
@@ -1516,6 +1610,7 @@ class LoomControlEngine(
                 }
                 if (uiTrack != prevUi || instTrack != prevInst || r2Page != prevR2) {
                     knobTouchedUntilMs.fill(0L)
+                    if ((options?.row ?: 0) >= LcpConstants.ROW_KNOB) options = null
                 }
                 if (uiTrack != prevUi || instTrack != prevInst) {
                     pendingParamDelta.fill(0)
@@ -1584,13 +1679,17 @@ class LoomControlEngine(
                 val value = u14(b(msg, 14), b(msg, 15))
                 val (name, nextPos) = readStr(msg, 16)
                 val (txt, _) = readStr(msg, nextPos)
+                val was = params[pid]
+                if (options?.row == LcpConstants.ROW_KNOB + pid && (was.trk != trk1 || was.name != name || was.hi != hi)) {
+                    options = null // (another knob by now)
+                }
                 params[pid] = ParamModel(
                     trk = trk1,
                     avail = flagHas(fl, LcpConstants.PF_AVAIL),
                     relOnly = flagHas(fl, LcpConstants.PF_REL_ONLY),
                     bipolar = flagHas(fl, LcpConstants.PF_BIPOLAR),
                     live = flagHas(fl, LcpConstants.PF_LIVE),
-                    inactive = flagHas(fl, LcpConstants.PF_INACTIVE),
+                    isPages = flagHas(fl, LcpConstants.PF_PAGES),
                     isList = flagHas(fl, LcpConstants.PF_LIST),
                     isGlobal = flagHas(fl, LcpConstants.PF_GLOBAL),
                     lo = lo,
@@ -1618,7 +1717,7 @@ class LoomControlEngine(
                 pr.relOnly = flagHas(fl, LcpConstants.PF_REL_ONLY)
                 pr.bipolar = flagHas(fl, LcpConstants.PF_BIPOLAR)
                 pr.live = flagHas(fl, LcpConstants.PF_LIVE)
-                pr.inactive = flagHas(fl, LcpConstants.PF_INACTIVE)
+                pr.isPages = flagHas(fl, LcpConstants.PF_PAGES)
                 pr.isList = flagHas(fl, LcpConstants.PF_LIST)
                 pr.isGlobal = flagHas(fl, LcpConstants.PF_GLOBAL)
                 pr.valRaw = value
@@ -1984,25 +2083,15 @@ class LoomControlEngine(
             AuxTrackButtonUi(LcpConstants.AUX_MOD, "MOD", uiTrack == LcpConstants.AUX_MOD + 1),
         )
 
-        val r1Title = "FM-1 > Top"
-        val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
-        val r2Title = when {
-            r2Page == 39 -> "REC > Record Settings"
-            r2Page == 40 -> "SEQ > Step Edit"
-            isAuxUi -> "$hdrTrkTxt > $r2nm"
-            else -> "${LcpConstants.sectionFor(r2Page, uiTrack)} > $r2nm"
-        }
-        val r1Crumb = "K1–K4"
-        val r2Crumb = "K5–K8"
-
         val linked = link == LinkStatus.LINKED
         fun buildKnob(k: Int): KnobCellUi {
             val pid = k - 1
             val pr = params[pid]
-            val accent = if (k >= 5 && (pr.isGlobal || isAuxUi || LcpConstants.isProjectWidePage(r2Page))) {
-                th.aux
-            } else {
-                tRgb
+            val accent = when {
+                k == 1 || pr.isPages -> th.text // (the master's level and the pages belong to no track)
+                // (PRESETS' scenes, song slots and effects there are no track's own; ALGORITHM is the track)
+                isAuxUi || (k >= 5 && pr.isGlobal) || (k == 3 && r2Page == 0) || (k != 4 && LcpConstants.isProjectWidePage(r2Page)) -> th.aux
+                else -> tRgb
             }
             if (!linked) {
                 val fallbackName = if (pr.avail) pr.name else if (k <= 4) LcpConstants.DEFAULT_R1_NAMES[k - 1] else LcpConstants.DEFAULT_R2_NAMES[k - 5]
@@ -2036,7 +2125,7 @@ class LoomControlEngine(
                 )
             }
             val span = pr.hi - pr.lo
-            val showBar = k >= 5 && span > 0
+            val showBar = span > 0
             val norm = if (showBar) ((pr.valRaw - pr.lo).toFloat() / span.toFloat()).coerceIn(0f, 1f) else 0f
             val liveNorm = if (pr.live && pr.liveVal < LcpConstants.NONE14 && showBar) {
                 ((pr.liveVal - pr.lo).toFloat() / span.toFloat()).coerceIn(0f, 1f)
@@ -2057,7 +2146,9 @@ class LoomControlEngine(
                 accentRgb = accent,
                 isTouched = knobTouchedUntilMs[pid] > lastTickNowMs,
                 isList = pr.isList,
-                optionCount = if (showBar) span + 1 else 0,
+                optionCount = if (showBar || pr.isPages) span + 1 else 0,
+                isPages = pr.isPages,
+                valueIndex = placeOf(pr),
             )
         }
 
@@ -2138,10 +2229,6 @@ class LoomControlEngine(
             linkDotRgb = linkDot,
             tracks = trackRows,
             auxTracks = auxRows,
-            row1Title = r1Title,
-            row1Crumb = r1Crumb,
-            row2Title = r2Title,
-            row2Crumb = r2Crumb,
             shiftActive = false,
             fixedVelocity = fixedVelocity,
             row1Knobs = row1Knobs,
@@ -2149,6 +2236,7 @@ class LoomControlEngine(
             footerText = resolvedFooter,
             footerProminent = slots.ask != null || notice.isNotEmpty() || prompt.isNotEmpty(),
             menu = menu,
+            options = optionsUi(),
         )
     }
 
@@ -2563,7 +2651,7 @@ class LoomControlEngine(
         setBtnLed(86, if (middleView == MiddleView.PATTERNS) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
         setBtnLed(64, LcpConstants.BTN_OFF)
         setBtnLed(65, LcpConstants.BTN_OFF)
-        setBtnLed(68, if (fixedVelocity) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
+        setBtnLed(68, if (isOnGloPage()) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
         setBtnLed(
             69,
             when {
@@ -2572,14 +2660,7 @@ class LoomControlEngine(
                 else -> LcpConstants.BTN_OFF
             },
         )
-        setBtnLed(
-            70,
-            when {
-                isOnGloPage() -> LcpConstants.BTN_WHITE
-                isOnFxPage() -> LcpConstants.BTN_BLINK
-                else -> LcpConstants.BTN_OFF
-            },
-        )
+        setBtnLed(70, if (isOnFxPage()) LcpConstants.BTN_WHITE else LcpConstants.BTN_OFF)
         setBtnLed(
             71,
             when {
@@ -2845,6 +2926,7 @@ class LoomControlEngine(
         notice = ""
         undoReqId = 0
         menu = null
+        options = null
         menuClosing = 0
         menuTitles.clear()
         for (t in 0 until 8) {
@@ -2876,16 +2958,19 @@ class LoomControlEngine(
         return c in '0'..'9' || c == '+' || c == '-' || c == '.'
     }
 
+    /** How far a knob is turned for its next value: the fewer it has, names or numbers, the further. */
     private fun knobTicksPerStep(pr: ParamModel): Int {
         if (!pr.avail) return 1
-        val span = pr.hi - pr.lo
+        val n = pr.hi - pr.lo + 1
         return when {
-            span <= 0 -> 4
-            span <= 1 -> 6
-            span <= 4 -> 5
-            span <= 10 -> 4
-            span <= 20 -> 3
-            span <= 36 && !isNumericText(pr.txt) -> 2
+            pr.relOnly || n <= 1 -> 4 // (SELECT, PRESETS and ALGORITHM: the next one at a time)
+            n <= 2 -> 9
+            n <= 3 -> 8
+            n <= 5 -> 7
+            n <= FEW_VALUES -> 6
+            n <= 16 -> 4
+            n <= 21 -> 3
+            n <= 37 && !isNumericText(pr.txt) -> 2
             else -> 1
         }
     }
@@ -3064,7 +3149,8 @@ class LoomControlEngine(
 
         var acc = knobAccum[kIdx]
         if (acc * d < 0) acc = 0
-        acc += d
+        // (a fast turn reports many ticks at once: among a few values it would jump over them)
+        acc += if (!pr.relOnly && pr.hi - pr.lo < FEW_VALUES) d.coerceIn(-3, 3) else d
         var steps = 0
         while (acc >= tps) {
             steps++
@@ -3575,6 +3661,7 @@ class LoomControlEngine(
 
     companion object {
         private const val PARAM_DELTA_MIN_INTERVAL_MS = 18L
+        private const val FEW_VALUES = 10
         private const val NOTICE_MS = 2500L
         private const val NEEDS_FIRMWARE = "That needs a newer LOOM-8 Control firmware on the FM-1"
         private const val KIND_MISMATCH = "Can't paste there: kits only go to kits, synths to synths"

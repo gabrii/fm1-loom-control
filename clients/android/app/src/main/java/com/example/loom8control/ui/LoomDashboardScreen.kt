@@ -27,18 +27,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -66,8 +75,6 @@ import com.example.loom8control.engine.TrackRowUi
 import com.example.loom8control.engine.TrackStatusKind
 import com.example.loom8control.protocol.LcpConstants
 import com.example.loom8control.ui.theme.LOOM8ControlTheme
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -82,15 +89,56 @@ fun LoomDashboardScreen(
     onSelectTrack: (Int) -> Unit = {},
     onToggleTrackMute: (Int) -> Unit = {},
     onSelectAuxTrack: (Int) -> Unit = {},
+    onAskOptions: (Int) -> Unit = {},
+    onPick: (row: Int, value: Int) -> Unit = { _, _ -> },
     onOpenDevices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = remember(state.themeIx) { loomPaletteFor(state.themeIx) }
+    var tapped by remember { mutableStateOf<Tapped?>(null) }
+    val onTapKnob: (KnobCellUi, Rect) -> Unit = { knob, bounds ->
+        val row = LcpConstants.ROW_KNOB + knob.index - 1
+        tapped = Tapped(row, bounds)
+        onAskOptions(row)
+    }
 
+    Box(modifier.fillMaxSize()) {
+        Dashboard(
+            state, activeTransport, bridgeStopped, palette, onSelectTrack, onToggleTrackMute, onSelectAuxTrack, onTapKnob,
+            onOpenDevices, onOpenSettings, onOpenGuide,
+        )
+        val at = tapped
+        val options = state.options
+        if (at != null && options?.row == at.row) {
+            val knob = (state.row1Knobs + state.row2Knobs)[at.row - LcpConstants.ROW_KNOB]
+            Picker(
+                options, knob.name, knob.valueText, at, knob.accentRgb.toComposeColor(), palette,
+                onPick = { onPick(at.row, it) },
+                onDismiss = { tapped = null },
+                isBipolar = knob.isBipolar,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Dashboard(
+    state: LoomDashboardState,
+    activeTransport: ActiveFm1Transport,
+    bridgeStopped: Boolean,
+    palette: LoomUiPalette,
+    onSelectTrack: (Int) -> Unit,
+    onToggleTrackMute: (Int) -> Unit,
+    onSelectAuxTrack: (Int) -> Unit,
+    onTapKnob: (KnobCellUi, Rect) -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenGuide: () -> Unit,
+) {
     BoxWithConstraints(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(palette.bg)
             .safeDrawingPadding()
@@ -133,6 +181,7 @@ fun LoomDashboardScreen(
                     KnobArea(
                         state = state,
                         palette = palette,
+                        onTapKnob = onTapKnob,
                         onFooterClick = {
                             if (state.linkStatus != LinkStatus.LINKED || bridgeStopped) onOpenDevices()
                         },
@@ -160,6 +209,7 @@ fun LoomDashboardScreen(
                 KnobArea(
                     state = state,
                     palette = palette,
+                    onTapKnob = onTapKnob,
                     onFooterClick = {
                         if (state.linkStatus != LinkStatus.LINKED || bridgeStopped) onOpenDevices()
                     },
@@ -396,7 +446,7 @@ internal fun TrackAndSectionBadges(state: LoomDashboardState, palette: LoomUiPal
                 .padding(horizontal = 7.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CapsText(text = state.headerTrackText, color = palette.bg, fontSize = 22.sp)
+            CapsText(text = state.headerTrackText, color = palette.bg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
 
         Spacer(modifier = Modifier.width(7.dp))
@@ -411,21 +461,21 @@ internal fun TrackAndSectionBadges(state: LoomDashboardState, palette: LoomUiPal
                 .padding(horizontal = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CapsText(text = state.headerSectionText, color = palette.dim, fontSize = 20.sp)
+            CapsText(text = state.headerSectionText, color = palette.dim, fontSize = 20.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
 
 /** Capitals and digits centered by their own height: the font's line leaves more room above them than below. */
 @Composable
-private fun CapsText(text: String, color: Color, fontSize: TextUnit) {
+private fun CapsText(text: String, color: Color, fontSize: TextUnit, fontWeight: FontWeight) {
     val up = with(LocalDensity.current) { fontSize.toDp() } * 0.05f
     Text(
         text = text,
         color = color,
         style = LocalTextStyle.current.copy(
             fontSize = fontSize,
-            fontWeight = FontWeight.Bold,
+            fontWeight = fontWeight,
             lineHeight = 1.2.em,
             letterSpacing = 0.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -472,15 +522,10 @@ private fun TrackColumn(
     onSelectAuxTrack: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.panel)
-            .padding(4.dp),
-    ) {
-        // MUTE as large as the buttons under the tracks, and over the last of them
-        val rowUnit = (maxHeight - ROW_GAP * tracks.size) / (tracks.size + AUX_ROW_WEIGHT)
-        val button = DpSize((maxWidth - AUX_GAP * 3) / 4, rowUnit * AUX_ROW_WEIGHT - AUX_TOP)
+    BoxWithConstraints(modifier = modifier) {
+        // MUTE as large as the buttons under the tracks, over the last of them, and as far from the edges of its row
+        val row = (maxHeight - ROW_GAP * tracks.size) / (tracks.size + 1)
+        val button = DpSize((maxWidth - BUTTON_ROOM * 2 - AUX_GAP * 3) / 4, (row - BUTTON_ROOM * 2).coerceAtLeast(20.dp))
         Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP)) {
             val patternWidth = plainPatternWidth(tracks)
             for (row in tracks) {
@@ -503,7 +548,8 @@ private fun TrackColumn(
                     onSelectAuxTrack = onSelectAuxTrack,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(AUX_ROW_WEIGHT),
+                        .weight(1f)
+                        .padding(BUTTON_ROOM),
                 )
             }
         }
@@ -511,9 +557,8 @@ private fun TrackColumn(
 }
 
 private val ROW_GAP = 2.dp
-private val AUX_GAP = 4.dp
-private val AUX_TOP = 2.dp
-private const val AUX_ROW_WEIGHT = 0.85f
+private val AUX_GAP = 5.dp
+private val BUTTON_ROOM = 5.dp
 private val BUTTON_LABELS = listOf("COND", "THROW", "WEAVE", "MOD", "MUTE", "SOLO") // (all in one size)
 
 @Composable
@@ -524,23 +569,19 @@ private fun AuxTrackRow(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.padding(top = AUX_TOP),
+        modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(AUX_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (aux in auxTracks) {
             val bg = if (aux.isSelected) palette.aux else palette.panel2
             val fg = if (aux.isSelected) palette.bg else palette.dim
-            val shape = RoundedCornerShape(5.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(shape)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(bg)
-                    .then(
-                        if (!aux.isSelected) Modifier.border(1.dp, palette.line, shape) else Modifier,
-                    )
                     .clickable { onSelectAuxTrack(aux.trackId0) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -567,27 +608,24 @@ private fun TrackRowItem(
     modifier: Modifier = Modifier,
 ) {
     val ink = row.inkRgb.toComposeColor()
-    val rowBg = if (row.isSelected) palette.panel2 else palette.panel
-    val meterBg = if (row.isSelected) palette.bg else palette.panel2
     val numColor = when {
         row.isSelected -> palette.text
         row.isEffectivelyMuted -> palette.faint
         else -> palette.dim
     }
-    val muteShape = RoundedCornerShape(5.dp)
-    val (muteLabel, muteBg, muteFg, muteBorder) = when (row.statusKind) {
-        TrackStatusKind.SOLO -> Quad("SOLO", palette.text, palette.bg, null)
-        TrackStatusKind.MUTE -> Quad("MUTE", palette.rec, Color.White, null)
-        TrackStatusKind.WET -> Quad("WET", meterBg, palette.dim, palette.line)
-        TrackStatusKind.NONE -> Quad("MUTE", meterBg, palette.faint, palette.line)
+    val (muteLabel, muteBg, muteFg) = when (row.statusKind) {
+        TrackStatusKind.SOLO -> Triple("SOLO", palette.text, palette.bg)
+        TrackStatusKind.MUTE -> Triple("MUTE", palette.rec, Color.White)
+        TrackStatusKind.WET -> Triple("WET", palette.panel2, palette.dim)
+        TrackStatusKind.NONE -> Triple("MUTE", palette.panel2, palette.dim)
     }
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(rowBg)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (row.isSelected) palette.panel else Color.Transparent)
             .clickable { onSelectTrack(row.trackNumber) }
-            .padding(start = 3.dp),
+            .padding(start = 5.dp, end = BUTTON_ROOM),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left vertical activity bar (trk_mbar)
@@ -631,7 +669,7 @@ private fun TrackRowItem(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 5.dp),
+                .padding(end = 8.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
@@ -644,28 +682,13 @@ private fun TrackRowItem(
                 softWrap = false,
                 overflow = TextOverflow.Clip,
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp),
+                    .height(9.dp),
             ) {
-                val radius = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(
-                    color = meterBg,
-                    topLeft = Offset.Zero,
-                    size = size,
-                    cornerRadius = radius,
-                )
-                if (row.meterNormalized > 0f) {
-                    val fillW = max(size.height * 0.6f, size.width * row.meterNormalized).coerceAtMost(size.width)
-                    drawRoundRect(
-                        color = ink,
-                        topLeft = Offset.Zero,
-                        size = Size(fillW, size.height),
-                        cornerRadius = radius,
-                    )
-                }
+                amountBar(row.meterNormalized, isBipolar = false, track = palette.panel2, fill = ink, height = size.height)
             }
         }
 
@@ -673,9 +696,8 @@ private fun TrackRowItem(
         Box(
             modifier = Modifier
                 .size(muteSize)
-                .clip(muteShape)
+                .clip(RoundedCornerShape(6.dp))
                 .background(muteBg)
-                .then(if (muteBorder != null) Modifier.border(1.dp, muteBorder, muteShape) else Modifier)
                 .clickable { onToggleTrackMute(row.trackNumber) },
             contentAlignment = Alignment.Center,
         ) {
@@ -704,37 +726,32 @@ private fun plainPatternWidth(tracks: List<TrackRowUi>): Dp {
     }
 }
 
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-
 @Composable
 private fun KnobArea(
     state: LoomDashboardState,
     palette: LoomUiPalette,
+    onTapKnob: (KnobCellUi, Rect) -> Unit,
     onFooterClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
         KnobRowSection(
-            title = state.row1Title,
-            crumb = state.row1Crumb,
-            titleColor = palette.dim,
             knobs = state.row1Knobs,
             palette = palette,
             compact = true,
+            onTapKnob = onTapKnob,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.46f),
+                .weight(0.62f),
         )
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         KnobRowSection(
-            title = state.row2Title,
-            crumb = state.row2Crumb,
-            titleColor = palette.dim,
             knobs = state.row2Knobs,
             palette = palette,
             compact = false,
+            onTapKnob = onTapKnob,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -792,70 +809,39 @@ private fun KnobArea(
 
 @Composable
 private fun KnobRowSection(
-    title: String,
-    crumb: String,
-    titleColor: Color,
     knobs: List<KnobCellUi>,
     palette: LoomUiPalette,
+    onTapKnob: (KnobCellUi, Rect) -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                color = titleColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = crumb,
-                color = palette.faint,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(1.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.panel)
-                .padding(vertical = if (compact) 1.dp else 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val names = knobs.map { it.name }
-            knobs.forEachIndexed { idx, knob ->
-                if (idx > 0) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight(if (compact) 0.76f else 0.84f)
-                            .background(palette.line),
-                    )
-                }
-                KnobCell(
-                    knob = knob,
-                    rowNames = names,
-                    palette = palette,
-                    compact = compact,
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.panel)
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val names = knobs.map { it.name }
+        knobs.forEachIndexed { idx, knob ->
+            if (idx > 0) {
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
+                        .width(1.dp)
+                        .fillMaxHeight(if (compact) 0.76f else 0.84f)
+                        .background(palette.line),
                 )
             }
+            KnobCell(
+                knob = knob,
+                rowNames = names,
+                palette = palette,
+                onTap = { onTapKnob(knob, it) },
+                compact = compact,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
         }
     }
 }
@@ -865,9 +851,21 @@ private fun KnobCell(
     knob: KnobCellUi,
     rowNames: List<String>,
     palette: LoomUiPalette,
+    onTap: (Rect) -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    // Tapped anywhere, it opens what it can be set to next to its value
+    var valueBounds by remember { mutableStateOf(Rect.Zero) }
+    val placed = Modifier.onGloballyPositioned { valueBounds = it.boundsInRoot() }
+    val cell = modifier
+        .clickable(
+            remember { MutableInteractionSource() },
+            indication = null,
+            enabled = knob.available && knob.isLinked && knob.optionCount > 1,
+            onClickLabel = "Set ${knob.name}",
+        ) { onTap(valueBounds) }
+        .padding(horizontal = 5.dp)
     val nameColor = when {
         knob.isTouched && knob.available && knob.isLinked -> Color.White
         !knob.isLinked || knob.available -> palette.dim
@@ -880,28 +878,35 @@ private fun KnobCell(
         else -> palette.text
     }
     if (compact) {
-        Column(
-            modifier = modifier.padding(horizontal = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Column(cell, horizontalAlignment = Alignment.CenterHorizontally) {
             FitText(
                 text = knob.name,
                 sameSizeAs = rowNames,
+                maxSize = 24.dp,
                 color = nameColor,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.fillMaxWidth().weight(0.42f),
+                modifier = Modifier.fillMaxWidth().weight(0.33f),
             )
-            FitText(
-                text = knob.valueText,
-                maxSize = 26.dp,
-                color = valColor,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth().weight(0.58f),
-            )
+            Column(Modifier.fillMaxWidth().weight(0.67f)) {
+                if (knob.isPages && knob.available && knob.isLinked) {
+                    PageDots(knob, palette, placed.fillMaxSize().padding(horizontal = 6.dp))
+                    return@Column
+                }
+                FitText(
+                    text = knob.valueText,
+                    maxSize = 28.dp,
+                    color = valColor,
+                    fontWeight = FontWeight.Bold,
+                    modifier = placed.fillMaxWidth().weight(1f),
+                )
+                val place = Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(BAR_PLACE)
+                // (nothing to choose from here: no bar, which would look like one at its least)
+                if (knob.showBar || !knob.isLinked) KnobValueBar(knob, palette, place) else Spacer(place)
+            }
         }
         return
     }
-    Column(modifier = modifier.padding(horizontal = 5.dp)) {
+    Column(cell) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
             val measurer = rememberTextMeasurer()
             val density = LocalDensity.current
@@ -923,7 +928,7 @@ private fun KnobCell(
                     maxSize = 36.dp,
                     color = valColor,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.fillMaxWidth().height(VALUE_HEIGHT),
+                    modifier = placed.fillMaxWidth().height(VALUE_HEIGHT),
                 )
             }
         }
@@ -933,11 +938,14 @@ private fun KnobCell(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp)
-                .height(20.dp),
+                .height(BAR_PLACE),
         )
     }
 }
 
+/** A bar's thickness, and the height of its place (a parameter lock's live marker is taller than the bar). */
+private val BAR = 17.dp
+private val BAR_PLACE = 25.dp
 private val VALUE_HEIGHT = 38.dp
 private val LABEL_MAX = 40.dp
 private val LABEL_MAX_TWO_LINES = 32.dp
@@ -1024,6 +1032,7 @@ private fun FittedText(text: String, color: Color, style: TextStyle, size: Dp) {
     )
 }
 
+/** Where a knob is in its range: filled from the least, or from the middle; one of a few names: which of them. */
 @Composable
 private fun KnobValueBar(
     knob: KnobCellUi,
@@ -1031,87 +1040,81 @@ private fun KnobValueBar(
     modifier: Modifier = Modifier,
 ) {
     val fillColor = if (knob.isTouched) Color.White else knob.accentRgb.toComposeColor()
+    val has = knob.showBar && knob.available && knob.isLinked
 
     Canvas(modifier = modifier) {
-        val barH = size.height * 0.64f
-        val barTop = (size.height - barH) / 2f
-        val radius = CornerRadius(barH / 2f, barH / 2f)
-
-        if (knob.isList && knob.showBar && knob.available && knob.isLinked) {
-            // Switch-style outlined same-sized track (1.5:6 border proportion, transparent interior)
-            val strokeW = barH * 0.25f
-            val halfS = strokeW / 2f
-            val innerH = (barH - strokeW).coerceAtLeast(1f)
-            drawRoundRect(
-                color = palette.line,
-                topLeft = Offset(halfS, barTop + halfS),
-                size = Size((size.width - strokeW).coerceAtLeast(1f), innerH),
-                cornerRadius = CornerRadius(innerH / 2f, innerH / 2f),
-                style = Stroke(width = strokeW),
-            )
-            // Hard-coded threshold N=5: <=5 proportional pill (shared radius overlap); >5 fixed 2:1 pill
-            val n = knob.optionCount.coerceAtLeast(2)
-            val minPillW = (barH * 2f).coerceAtMost(size.width)
-            val pillW = if (n > 5) {
-                minPillW
-            } else {
-                ((size.width - barH) / n + barH).coerceIn(minPillW, size.width)
-            }
-            val pillX = (knob.normalizedValue * (size.width - pillW)).coerceIn(0f, size.width - pillW)
-            drawRoundRect(
-                color = fillColor,
-                topLeft = Offset(pillX, barTop),
-                size = Size(pillW, barH),
-                cornerRadius = radius,
-            )
+        val barH = BAR.toPx()
+        if (has && knob.isList) {
+            listBar(knob, palette.line, fillColor, barH)
         } else {
-            drawRoundRect(
-                color = palette.line,
-                topLeft = Offset(0f, barTop),
-                size = Size(size.width, barH),
-                cornerRadius = radius,
-            )
-
-            if (knob.showBar && knob.available && knob.isLinked) {
-                if (knob.isBipolar) {
-                    val mid = size.width / 2f
-                    val halfH = barH / 2f
-                    val at = (knob.normalizedValue * size.width).coerceIn(0f, size.width)
-                    val (fillX, fillW) = when {
-                        at < mid - halfH -> at to (mid - at)
-                        at > mid + halfH -> mid to (at - mid)
-                        else -> (mid - halfH) to barH
-                    }
-                    drawRoundRect(
-                        color = fillColor,
-                        topLeft = Offset(fillX, barTop),
-                        size = Size(fillW, barH),
-                        cornerRadius = radius,
-                    )
-                } else {
-                    if (knob.normalizedValue > 0f) {
-                        val fillW = max(barH, knob.normalizedValue * size.width).coerceAtMost(size.width)
-                        drawRoundRect(
-                            color = fillColor,
-                            topLeft = Offset(0f, barTop),
-                            size = Size(fillW, barH),
-                            cornerRadius = radius,
-                        )
-                    }
-                }
-            }
+            amountBar(knob.normalizedValue.takeIf { has }, knob.isBipolar, palette.line, fillColor, barH)
         }
 
         val liveNorm = knob.liveNormalizedValue
         if (knob.isLiveLocked && liveNorm != null && knob.showBar && knob.isLinked) {
-            val markerW = 7.dp.toPx()
-            val markerH = size.height
-            val markerX = (liveNorm * (size.width - markerW)).coerceIn(0f, size.width - markerW)
+            val markerW = 8.dp.toPx()
             drawRoundRect(
                 color = palette.rec,
-                topLeft = Offset(markerX, 0f),
-                size = Size(markerW, markerH),
+                topLeft = Offset((liveNorm * (size.width - markerW)).coerceIn(0f, size.width - markerW), 0f),
+                size = Size(markerW, size.height),
                 cornerRadius = CornerRadius(markerW / 2f, markerW / 2f),
+            )
+        }
+    }
+}
+
+/** A switch with as many places as the list has names: an outline with a pill in it, or without when it is at none. */
+private fun DrawScope.listBar(knob: KnobCellUi, line: Color, fill: Color, barH: Float) {
+    val top = (size.height - barH) / 2f
+    val strokeW = barH * 0.25f
+    val innerH = barH - strokeW
+    drawRoundRect(
+        color = line,
+        topLeft = Offset(strokeW / 2f, top + strokeW / 2f),
+        size = Size((size.width - strokeW).coerceAtLeast(1f), innerH),
+        cornerRadius = CornerRadius(innerH / 2f, innerH / 2f),
+        style = Stroke(width = strokeW),
+    )
+    if (knob.valueIndex < 0) return
+    // Up to five names the pill is as wide as its share; with more, twice as long as high
+    val n = knob.optionCount.coerceAtLeast(2)
+    val least = (barH * 2f).coerceAtMost(size.width)
+    val pillW = if (n > 5) least else ((size.width - barH) / n + barH).coerceIn(least, size.width)
+    drawRoundRect(
+        color = fill,
+        topLeft = Offset((knob.normalizedValue * (size.width - pillW)).coerceIn(0f, size.width - pillW), top),
+        size = Size(pillW, barH),
+        cornerRadius = CornerRadius(barH / 2f, barH / 2f),
+    )
+}
+
+/**
+ * The pages SELECT turns, as the FM-1's header has them: a dot each, this one bright, on the line of the other knobs' bars.
+ * When they are many, a second line over that one.
+ */
+@Composable
+private fun PageDots(knob: KnobCellUi, palette: LoomUiPalette, modifier: Modifier = Modifier) {
+    val now = if (knob.isTouched) Color.White else knob.accentRgb.toComposeColor()
+    Canvas(modifier.semantics { contentDescription = "Page ${knob.valueIndex + 1} of ${knob.optionCount}" }) {
+        val n = knob.optionCount
+        if (n < 1) return@Canvas
+        val gap = 0.4f
+        val onOne = ((size.width / BAR.toPx() + gap) / (1 + gap)).toInt().coerceAtLeast(1)
+        val lines = if (n > onOne) 2 else 1
+        val perLine = (n + lines - 1) / lines
+        // (the bar's thickness, unless even two lines need smaller ones)
+        val dot = minOf(BAR.toPx(), size.width / (perLine + (perLine - 1) * gap))
+        val step = dot * (1 + gap)
+        for (i in 0 until n) {
+            val line = i / perLine
+            val inLine = minOf(perLine, n - line * perLine)
+            drawCircle(
+                color = if (i == knob.valueIndex) now else palette.line,
+                radius = dot / 2,
+                center = Offset(
+                    size.width / 2 + (i % perLine - (inLine - 1) / 2f) * step,
+                    size.height - BAR_PLACE.toPx() / 2 - (lines - 1 - line) * step,
+                ),
             )
         }
     }
@@ -1153,17 +1156,13 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
             TrackRowUi(7, false, "P3", "break", th.ink[6], false, 0f, "", TrackStatusKind.NONE),
             TrackRowUi(8, false, "P1", "ext synth", th.ink[7], false, 0f, "", TrackStatusKind.NONE),
         ),
-        row1Title = "FM-1 > Top",
-        row1Crumb = "K1–K4",
-        row2Title = "ENV > Amp env",
-        row2Crumb = "K5–K8",
         shiftActive = false,
         fixedVelocity = true,
         row1Knobs = listOf(
-            KnobCellUi(1, "master", "100", true, true, false, false, false, 0f, null, th.text),
-            KnobCellUi(2, "select", "1/5", true, true, false, false, false, 0f, null, th.text),
-            KnobCellUi(3, "presets", "warm bass", true, true, false, false, false, 0f, null, th.text),
-            KnobCellUi(4, "algo", "T2", true, true, false, false, false, 0f, null, th.text),
+            KnobCellUi(1, "master", "100", true, true, false, false, true, 100f / 127f, null, th.text, optionCount = 128, valueIndex = 100),
+            KnobCellUi(2, "select", "2/5", true, true, false, false, true, 0.25f, null, th.text, optionCount = 5, isPages = true, valueIndex = 1),
+            KnobCellUi(3, "presets", "warm bass", true, true, false, false, true, 0.4f, null, t2, isList = true, optionCount = 21, valueIndex = 8),
+            KnobCellUi(4, "algo", "T2", true, true, false, false, true, 1f / 11f, null, t2, isList = true, optionCount = 12, valueIndex = 1),
         ),
         row2Knobs = listOf(
             KnobCellUi(5, "attack", "1 ms", true, true, false, false, true, 4f / 159f, null, t2),

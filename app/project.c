@@ -597,6 +597,11 @@ static int settings_valid(settings_t *s)
                 const tp_info_t *i = tp_info_par(k, p);   /* the ranges depend on the player and LFO type */
                 if (k == TP_AP1 && s->format < 38u && p[TP_PLAYER] == PL_ARP)
                     continue;                             /* (the arp's length before its gate: project_load's arp_gate) */
+                if (k == TP_KNOTE && p[TP_ENGINE] == EG_DRUMLINE) {   /* (a kit's FIRST NOTE: signed, below C2 too) */
+                    if ((int8_t)p[k] < KNOTE_LO || (int8_t)p[k] > KNOTE_HI)
+                        p[k] = 0;
+                    continue;
+                }
                 if (i && (p[k] < i->lo || p[k] > i->hi))
                     p[k] = i->def;
             }

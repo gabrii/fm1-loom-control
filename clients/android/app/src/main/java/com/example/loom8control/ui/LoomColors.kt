@@ -3,8 +3,9 @@ package com.example.loom8control.ui
 import androidx.compose.ui.graphics.Color
 import com.example.loom8control.protocol.LcpConstants
 
+/** The color as the FM-1's screen shows it: that has 5, 6 and 5 bits for red, green and blue (its grays lean to blue). */
 fun LcpConstants.Rgb8.toComposeColor(alpha: Float = 1f): Color =
-    Color(red = r / 255f, green = g / 255f, blue = b / 255f, alpha = alpha)
+    Color(red = (r shr 3) / 31f, green = (g shr 2) / 63f, blue = (b shr 3) / 31f, alpha = alpha)
 
 data class LoomUiPalette(
     val bg: Color,
