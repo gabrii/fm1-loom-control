@@ -1,7 +1,6 @@
 package com.example.loom8control.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,7 +48,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
@@ -167,12 +165,12 @@ private fun MenuHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (menu.depth > 0) MenuButton("‹ Back", palette, onBack, Modifier.widthIn(min = 88.dp))
+        if (menu.depth > 0) MenuButton("Back", palette, onBack, Modifier.widthIn(min = 84.dp))
         TrackAndSectionBadges(state, palette)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            if (menu.path.isNotEmpty()) {
+            menu.path.forEach {
                 Text(
-                    text = menu.path.joinToString("") { "$it  ›  " },
+                    text = it,
                     color = palette.dim,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Medium,
@@ -180,6 +178,7 @@ private fun MenuHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).onHeaderLine(),
                 )
+                MenuGlyphIcon(MenuGlyph.OPENS, palette.faint, Modifier.padding(horizontal = 9.dp), pixel = 1.2.dp)
             }
             Text(
                 text = menu.title,
@@ -302,7 +301,12 @@ private fun MenuRow(
     val hasValue = value.isNotEmpty() || turns
     val hasOk = turns && row?.kind == MenuRowKind.CHOICE // (a value to choose first: nothing is done before this)
     val okText = verbOf(name)
-    val hasArrow = row != null && !row.isOff && !hasOk && (row.kind == MenuRowKind.MENU || row.opens)
+    // Set by its value's two triangles, a list by its arrow, an action by its enter key: as the FM-1 marks them
+    val glyph = when {
+        row == null || row.isOff || turns && !row.opens -> null
+        row.kind == MenuRowKind.MENU || row.opens -> MenuGlyph.OPENS
+        else -> MenuGlyph.DOES
+    }
     val nameStyle = LocalTextStyle.current.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium)
     val valueStyle = LocalTextStyle.current.copy(fontSize = 21.sp, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
@@ -319,7 +323,7 @@ private fun MenuRow(
         fun width(text: String, style: TextStyle): Dp =
             with(density) { measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toDp() } + 1.dp
 
-        // The widest value so far: − stays put, and a row that took a second line keeps it, while the value turns
+        // The widest value so far: ◂ stays put, and a row that took a second line keeps it, while the value turns
         val widest = remember(name, maxWidth, density) { floatArrayOf(if (turns) 76f else 0f) }
         if (hasValue) widest[0] = maxOf(widest[0], width(value, valueStyle).value)
         val valueWidth = widest[0].dp
@@ -328,8 +332,8 @@ private fun MenuRow(
         val gap = INSET
         val okWidth = maxOf(BUTTON, width(okText, valueStyle.copy(fontSize = 19.sp)) + 24.dp)
         val turnButtons = if (lists) DROP_EXTRA else if (turns) (BUTTON + gap) * 2 else 0.dp
-        val margin = if (turns || hasArrow) 0.dp else 8.dp // (a button or › brings its own)
-        val end = if (hasOk) okWidth + gap else if (hasArrow) ARROW + gap else margin
+        val margin = if (turns || glyph != null) 0.dp else 8.dp // (a button or a glyph brings its own)
+        val end = if (hasOk) okWidth + gap else if (glyph != null) GLYPH + gap else margin
         val nameRoom = room - NAME_START - turnButtons - end - if (hasValue) valueWidth + gap else 0.dp
         val twoLines = width(name, nameStyle) > nameRoom
 
@@ -355,10 +359,10 @@ private fun MenuRow(
                 modifier = modifier,
             )
         }
-        val arrow: @Composable () -> Unit = {
-            Text("›", color = palette.dim, fontSize = 30.sp, textAlign = TextAlign.Center, modifier = Modifier.width(ARROW))
+        val mark: @Composable () -> Unit = {
+            if (glyph != null) Box(Modifier.width(GLYPH)) { MenuGlyphIcon(glyph, palette.text) }
         }
-        // The value, tapped to set it (− value + when the FM-1 can't tell its range); then what does it, where something does
+        // The value, tapped to set it (◂ value ▸ when the FM-1 can't tell its range); then what does it, where something does
         val switcher: @Composable RowScope.(fills: Boolean) -> Unit = { fills ->
             val most = if (fills) room - turnButtons - if (hasOk) okWidth + gap else 0.dp else valueWidth
             if (lists) {
@@ -374,12 +378,12 @@ private fun MenuRow(
                 ) {
                     valueText(Modifier.weight(1f), most)
                     Spacer(Modifier.width(10.dp))
-                    DropArrow(palette.dim)
+                    MenuGlyphIcon(MenuGlyph.SETS, palette.text)
                 }
             } else {
-                if (turns) RepeatButton("−", "Less $name", palette, isSelected) { onTurn(-1) }
+                if (turns) RepeatButton(MenuGlyph.LESS, "Less $name", palette, isSelected) { onTurn(-1) }
                 if (hasValue) valueText(if (fills) Modifier.weight(1f) else Modifier.padding(end = margin).width(valueWidth), most)
-                if (turns) RepeatButton("+", "More $name", palette, isSelected) { onTurn(1) }
+                if (turns) RepeatButton(MenuGlyph.MORE, "More $name", palette, isSelected) { onTurn(1) }
             }
             if (hasOk) {
                 MenuButton(okText, palette, onTap, Modifier.width(okWidth), background = palette.text, ink = palette.bg)
@@ -393,14 +397,14 @@ private fun MenuRow(
             !twoLines -> Row(line, spaced, Alignment.CenterVertically) {
                 nameText(Modifier.weight(1f))
                 switcher(false)
-                if (hasArrow) arrow()
+                mark()
             }
 
-            // The name over − value +, as high as two rows
+            // The name over ◂ value ▸, as high as two rows
             turns -> Column(Modifier.fillMaxWidth().height(LINE * 2 + LINE_GAP)) {
                 Row(Modifier.fillMaxWidth().weight(1f), spaced, Alignment.CenterVertically) {
                     nameText(Modifier.weight(1f))
-                    if (hasArrow) arrow()
+                    mark()
                 }
                 Row(line, spaced, Alignment.CenterVertically) { switcher(true) }
             }
@@ -410,7 +414,7 @@ private fun MenuRow(
                     nameText(Modifier)
                     if (hasValue) valueText(Modifier.padding(start = NAME_START), room - NAME_START - end)
                 }
-                if (hasArrow) arrow()
+                mark()
             }
         }
     }
@@ -420,22 +424,14 @@ private fun MenuRow(
 private val INSET = 6.dp
 private val NAME_START = 8.dp // (after INSET)
 private val BUTTON = 52.dp
-private val ARROW = 28.dp
-private val DROP_EXTRA = 32.dp // (beside a value that opens: its arrow and margin)
+private val GLYPH = 28.dp // (with its margin on the right)
+private val DROP_EXTRA = 38.dp // (beside a value that opens: its glyph and margins)
 
-/** What the button of a choice says: its own verb ("SAVE TO": Save), or "Load" ("KIT", "ENGINE", "PRESET"). */
+/** What the button of a choice says: its own verb ("SAVE TO": Save), or "Load" (KIT, ENGINE, PRESET before they loaded by themselves). */
 private fun verbOf(name: String): String =
     name.substringBefore(' ').lowercase().takeIf { it in VERBS }?.replaceFirstChar { it.uppercase() } ?: "Load"
 
 private val VERBS = setOf("save", "clear", "paste", "rotate", "shift", "forget", "start", "add", "copy")
-
-@Composable
-private fun DropArrow(color: Color) {
-    Canvas(Modifier.size(12.dp, 7.dp)) {
-        val arrow = Path().apply { moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2, size.height); close() }
-        drawPath(arrow, color)
-    }
-}
 
 @Composable
 private fun Question(title: String, palette: LoomUiPalette, onYes: () -> Unit, onNo: () -> Unit) {
@@ -477,9 +473,9 @@ private fun MenuButton(
     }
 }
 
-/** − or +: once on touch, then again and again while it is held. */
+/** ◂ or ▸: once on touch, then again and again while it is held. */
 @Composable
-private fun RepeatButton(text: String, label: String, palette: LoomUiPalette, onSelected: Boolean, onStep: () -> Unit) {
+private fun RepeatButton(glyph: MenuGlyph, label: String, palette: LoomUiPalette, onSelected: Boolean, onStep: () -> Unit) {
     val step by rememberUpdatedState(onStep)
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
@@ -514,7 +510,7 @@ private fun RepeatButton(text: String, label: String, palette: LoomUiPalette, on
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = palette.text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        MenuGlyphIcon(glyph, palette.text, pixel = 2.dp)
     }
 }
 

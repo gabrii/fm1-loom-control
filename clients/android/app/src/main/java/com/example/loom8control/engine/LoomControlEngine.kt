@@ -2083,17 +2083,6 @@ class LoomControlEngine(
             AuxTrackButtonUi(LcpConstants.AUX_MOD, "MOD", uiTrack == LcpConstants.AUX_MOD + 1),
         )
 
-        val r1Title = "FM-1 > Top"
-        val r2nm = LcpConstants.pageNameFor(r2Page, uiTrack, tr.eng)
-        val r2Title = when {
-            r2Page == 39 -> "REC > Record Settings"
-            r2Page == 40 -> "SEQ > Step Edit"
-            isAuxUi -> "$hdrTrkTxt > $r2nm"
-            else -> "${LcpConstants.sectionFor(r2Page, uiTrack)} > $r2nm"
-        }
-        val r1Crumb = "K1–K4"
-        val r2Crumb = "K5–K8"
-
         val linked = link == LinkStatus.LINKED
         fun buildKnob(k: Int): KnobCellUi {
             val pid = k - 1
@@ -2240,10 +2229,6 @@ class LoomControlEngine(
             linkDotRgb = linkDot,
             tracks = trackRows,
             auxTracks = auxRows,
-            row1Title = r1Title,
-            row1Crumb = r1Crumb,
-            row2Title = r2Title,
-            row2Crumb = r2Crumb,
             shiftActive = false,
             fixedVelocity = fixedVelocity,
             row1Knobs = row1Knobs,

@@ -400,11 +400,9 @@ class LoomControlEngineTest {
             ),
             1180L,
         )
-        // Hold SHIFT (98): knob rows stay FM-1 > Top and current FM-1 screen (never switches to LFO/Filter)
+        // Hold SHIFT (98): the knob rows stay the top four and the current FM-1 screen (never LFO/Filter)
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1200L)
         val uiShift = engine.buildUiState()
-        assertEquals("FM-1 > Top", uiShift.row1Title)
-        assertEquals("K1–K4", uiShift.row1Crumb)
         assertTrue(!uiShift.shiftActive)
 
         // Turning K1 while Shift is held still targets PID 0 (master), NOT PID 8
@@ -992,8 +990,6 @@ class LoomControlEngineTest {
         assertEquals("COND", condUi.headerTrackText)
         assertEquals("Conductor", condUi.headerSoundText)
         assertEquals("Engine", condUi.headerPageText)
-        assertEquals("COND > Engine", condUi.row2Title)
-        assertEquals("FM-1 > Top", condUi.row1Title)
         // None of T1..T8 should stay highlighted; only COND is selected in auxTracks
         assertTrue(condUi.tracks.none { it.isSelected })
         assertEquals(listOf(true, false, false, false), condUi.auxTracks.map { it.isSelected })
@@ -1315,11 +1311,11 @@ class LoomControlEngineTest {
             assertTrue("Row 2 should use theme.aux on project-wide page $page", ui.row2Knobs.all { it.accentRgb == th.aux })
         }
 
-        // Row 2 title uses sectionFor(r2Page, uiTrack) instead of "FM-1 > ..."
+        // The header names the page shown
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 40, 1, 1, 0, 29), 1200L)
-        assertEquals("GLO > Master EQ", engine.buildUiState().row2Title)
+        assertEquals("GLO Master EQ", engine.buildUiState().run { "$headerSectionText $headerPageText" })
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 41, 1, 1, 0, 10), 1210L)
-        assertEquals("ENV > Amp env", engine.buildUiState().row2Title)
+        assertEquals("ENV Amp env", engine.buildUiState().run { "$headerSectionText $headerPageText" })
 
         // 2. Throws section tag is EDIT on AUX_PUNCH and FX on instrument tracks
         assertEquals("EDIT", LcpConstants.sectionFor(21, uiTrack1 = LcpConstants.AUX_PUNCH + 1))
@@ -1403,12 +1399,11 @@ class LoomControlEngineTest {
         desc(6, LcpConstants.PF_AVAIL or LcpConstants.PF_BIPOLAR, 198, 99, "AMOUNT", "0")
         desc(7, LcpConstants.PF_AVAIL or LcpConstants.PF_LIST, 8, 1, "T2 PAT", "P1")
 
-        // Hold SHIFT (98) -> Row 1 stays "FM-1 > Top"; a bar where the firmware tells a range
+        // Hold SHIFT (98) -> Row 1 stays the top four; a bar where the firmware tells a range
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1150L)
         val ui = engine.buildUiState()
         val th = LcpConstants.themeAt(2)
-        assertEquals("FM-1 > Top", ui.row1Title)
-        assertEquals("HOME > Arrange", ui.row2Title)
+        assertEquals("HOME Arrange", "${ui.headerSectionText} ${ui.headerPageText}")
         assertEquals(listOf(true, false, false, false), ui.row1Knobs.map { it.showBar })
         assertEquals(listOf("master", "select", "presets", "algo"), ui.row1Knobs.map { it.name })
         // Row 2 mirrors Arrange: TEMPO/GROOVE use aux lime accent via PF_GLOBAL; AMOUNT/T2 PAT use T2 ink!

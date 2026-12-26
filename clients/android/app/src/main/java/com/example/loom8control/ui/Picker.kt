@@ -153,6 +153,7 @@ private fun NameList(options: OptionsUi, palette: LoomUiPalette, onPick: (Int) -
         Column(Modifier.width(IntrinsicSize.Max).verticalScroll(scroll)) {
             options.names.forEachIndexed { i, name ->
                 val now = i == options.current
+                if (name == "-" && !now) return@forEachIndexed // (not there on this engine: the FM-1 skips it too)
                 Text(
                     text = name.orEmpty(),
                     color = if (now) palette.text else palette.dim,

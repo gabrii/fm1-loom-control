@@ -736,9 +736,6 @@ private fun KnobArea(
 ) {
     Column(modifier = modifier) {
         KnobRowSection(
-            title = state.row1Title,
-            crumb = state.row1Crumb,
-            titleColor = palette.dim,
             knobs = state.row1Knobs,
             palette = palette,
             compact = true,
@@ -748,12 +745,9 @@ private fun KnobArea(
                 .weight(0.62f),
         )
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         KnobRowSection(
-            title = state.row2Title,
-            crumb = state.row2Crumb,
-            titleColor = palette.dim,
             knobs = state.row2Knobs,
             palette = palette,
             compact = false,
@@ -815,72 +809,39 @@ private fun KnobArea(
 
 @Composable
 private fun KnobRowSection(
-    title: String,
-    crumb: String,
-    titleColor: Color,
     knobs: List<KnobCellUi>,
     palette: LoomUiPalette,
     onTapKnob: (KnobCellUi, Rect) -> Unit,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                color = titleColor,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = crumb,
-                color = palette.faint,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(1.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.panel)
-                .padding(vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val names = knobs.map { it.name }
-            knobs.forEachIndexed { idx, knob ->
-                if (idx > 0) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight(if (compact) 0.76f else 0.84f)
-                            .background(palette.line),
-                    )
-                }
-                KnobCell(
-                    knob = knob,
-                    rowNames = names,
-                    palette = palette,
-                    onTap = { onTapKnob(knob, it) },
-                    compact = compact,
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.panel)
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val names = knobs.map { it.name }
+        knobs.forEachIndexed { idx, knob ->
+            if (idx > 0) {
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
+                        .width(1.dp)
+                        .fillMaxHeight(if (compact) 0.76f else 0.84f)
+                        .background(palette.line),
                 )
             }
+            KnobCell(
+                knob = knob,
+                rowNames = names,
+                palette = palette,
+                onTap = { onTapKnob(knob, it) },
+                compact = compact,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
         }
     }
 }
@@ -1127,7 +1088,10 @@ private fun DrawScope.listBar(knob: KnobCellUi, line: Color, fill: Color, barH: 
     )
 }
 
-/** The pages SELECT turns, as the FM-1's header has them: a dot each, this one bright; on two lines when they are many. */
+/**
+ * The pages SELECT turns, as the FM-1's header has them: a dot each, this one bright, on the line of the other knobs' bars.
+ * When they are many, a second line over that one.
+ */
 @Composable
 private fun PageDots(knob: KnobCellUi, palette: LoomUiPalette, modifier: Modifier = Modifier) {
     val now = if (knob.isTouched) Color.White else knob.accentRgb.toComposeColor()
@@ -1139,7 +1103,7 @@ private fun PageDots(knob: KnobCellUi, palette: LoomUiPalette, modifier: Modifie
         val lines = if (n > onOne) 2 else 1
         val perLine = (n + lines - 1) / lines
         // (the bar's thickness, unless even two lines need smaller ones)
-        val dot = minOf(BAR.toPx(), size.width / (perLine + (perLine - 1) * gap), size.height / (lines + (lines - 1) * gap))
+        val dot = minOf(BAR.toPx(), size.width / (perLine + (perLine - 1) * gap))
         val step = dot * (1 + gap)
         for (i in 0 until n) {
             val line = i / perLine
@@ -1149,7 +1113,7 @@ private fun PageDots(knob: KnobCellUi, palette: LoomUiPalette, modifier: Modifie
                 radius = dot / 2,
                 center = Offset(
                     size.width / 2 + (i % perLine - (inLine - 1) / 2f) * step,
-                    size.height / 2 + (line - (lines - 1) / 2f) * step,
+                    size.height - BAR_PLACE.toPx() / 2 - (lines - 1 - line) * step,
                 ),
             )
         }
@@ -1192,10 +1156,6 @@ private fun sampleLinkedState(themeIx: Int = 2): LoomDashboardState {
             TrackRowUi(7, false, "P3", "break", th.ink[6], false, 0f, "", TrackStatusKind.NONE),
             TrackRowUi(8, false, "P1", "ext synth", th.ink[7], false, 0f, "", TrackStatusKind.NONE),
         ),
-        row1Title = "FM-1 > Top",
-        row1Crumb = "K1–K4",
-        row2Title = "ENV > Amp env",
-        row2Crumb = "K5–K8",
         shiftActive = false,
         fixedVelocity = true,
         row1Knobs = listOf(
