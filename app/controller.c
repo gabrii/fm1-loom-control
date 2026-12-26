@@ -1316,7 +1316,7 @@ static void ctl_sync_menu(uint32_t to)
         {
             const char *v = lst.row[i].val;
             b[2] = ctl_menu_type(i);
-            p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
+            p = b + 3 + ctl_put_str(b + 3, (b[2] & 7u) > LCP_MR_HEAD ? row_caps(i, nb) : row_name(i, nb), 40u);
             if (ctl_loads(i)) {                  /* (what the track has) */
                 ctl_opts_t o;
                 ctl_opts(i, &o);
