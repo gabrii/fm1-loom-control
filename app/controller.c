@@ -645,6 +645,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
 {
     ctl_pdesc_t d;
     uint8_t b[44];
+    char nm[LABEL_MAX];
     ctl_param_resolve(trk, pid, &d);
     uint32_t dh32 = hash_s(hash_tag((uint32_t)(d.flags & ~LCP_PF_LIVE) | (uint32_t)d.lo << 8 | (uint32_t)d.hi << 16), d.name);
     uint8_t dh = ctl_h8(dh32);
@@ -660,7 +661,7 @@ static int ctl_sync_param(uint32_t to, int trk, int pid, int mode)
     uint8_t *p = b + 3;
     if (desc) {
         p = ctl_p14(ctl_p14(ctl_p14(p, d.lo), d.hi), d.val);
-        p += ctl_put_str(p, d.name, 10u);
+        p += ctl_put_str(p, label(d.name, nm), 10u);   /* (as the FM-1 shows it) */
     } else {
         p = ctl_p14(ctl_p14(p, d.val), d.live >= 0 ? (uint32_t)d.live : LCP_NONE_14);
     }
@@ -1296,7 +1297,7 @@ static void ctl_sync_menu(uint32_t to)
         ctl_emit(to, LCP_MSG_MENU, b, (uint32_t)(p - b), 0);
     }
     for (int i = 0; i < n && sent < 4; i++) {
-        char nb[BPE_STR_MAX + 1];
+        char nb[BPE_STR_MAX + 1], lb[LABEL_MAX];
         b[0] = ctl.menu_gen; b[1] = (uint8_t)i;
 #if LOOM_CARD
         if (cfb.on) {
@@ -1309,7 +1310,8 @@ static void ctl_sync_menu(uint32_t to)
         {
             const char *v = lst.row[i].val;
             b[2] = ctl_menu_type(i);
-            p = b + 3 + ctl_put_str(b + 3, row_name(i, nb), 40u);
+            const char *rn = row_name(i, nb);
+            p = b + 3 + ctl_put_str(b + 3, lst.row[i].id == A_BT_DEV ? rn : label(rn, lb), 40u);
             if (ctl_loads(i)) {                  /* (what the track has) */
                 ctl_opts_t o;
                 ctl_opts(i, &o);
