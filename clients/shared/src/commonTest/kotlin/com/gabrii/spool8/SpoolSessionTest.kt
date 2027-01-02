@@ -14,6 +14,22 @@ class SpoolSessionTest {
     }
 
     @Test
+    fun theFm1sScreenIsShownUntilThePersonHidesIt() {
+        assertTrue("a first start", SessionRig().session.config.value.showFm1Screen)
+        // (an app from before this setting has all the others stored)
+        remembered.values.remove("show_fm1_screen")
+        val r = SessionRig(remembered).start()
+        assertTrue("an update", r.session.config.value.showFm1Screen)
+
+        r.session.updateConfig { it.copy(showFm1Screen = false) }
+        r.loop.run()
+        assertFalse("it stays off", SessionRig(remembered).session.config.value.showFm1Screen)
+        r.session.updateConfig { it.copy(showFm1Screen = true) }
+        r.loop.run()
+        assertTrue("and on", SessionRig(remembered).session.config.value.showFm1Screen)
+    }
+
+    @Test
     fun theFm1OnACableIsGreetedAndShown() {
         val r = SessionRig().start()
         assertEquals(ActiveFm1Transport.NONE, r.connection.activeFm1Transport)

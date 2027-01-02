@@ -12,10 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -35,7 +42,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -54,36 +64,32 @@ import androidx.compose.ui.unit.sp
 import com.gabrii.spool8.engine.PagesUi
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorRegion
-import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.ui.theme.LocalSpoolFontFamily
+import com.gabrii.spool8.ui.update.Action
+import com.gabrii.spool8.ui.update.ActionButton
+import com.gabrii.spool8.ui.update.InItsOwnSize
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * The FM-1's page, as large as there is room for and drawn at this screen's own sharpness ([ScreenMirror]), with the app's
  * own [knobs] in the place of the FM-1's under it, to tap and turn, and the FM-1's hints at the foot. Its header is the app's.
- * A swipe over it turns its [pages], which have a tab each beside it.
+ * A swipe over it turns its [pages], which have a tab each beside it. While there is no page to show, its place [says] why.
  */
 @Composable
 internal fun MirrorView(
     picture: MirrorPicture,
-    status: MirrorStatus,
+    says: MirrorSays?,
+    onAct: (MirrorAction) -> Unit,
     palette: SpoolUiPalette,
     pages: PagesUi,
     onNavigate: PageActions,
+    /** What the app has to say for a moment, in the place of the FM-1's hints. */
+    notice: String?,
     modifier: Modifier = Modifier,
     knobs: @Composable (Modifier) -> Unit,
 ) {
-    val why = when (status) {
-        MirrorStatus.RUNNING -> null
-        MirrorStatus.OFF, MirrorStatus.WAITING -> if (picture.regions.isEmpty()) "Waiting for the FM-1's screen" else null
-        MirrorStatus.NOT_IN_FIRMWARE -> "This FM-1's firmware can't show its screen here. Install the newest one."
-        MirrorStatus.FETCHING -> "Getting the pages of this FM-1's firmware from the site"
-        MirrorStatus.NOT_FETCHED -> "The pages of this FM-1's firmware couldn't be fetched. Check that this device is online."
-        MirrorStatus.APP_TOO_OLD -> "This FM-1's firmware is newer than this app. Update the app to see its screen here."
-        MirrorStatus.UNKNOWN_FIRMWARE -> "This app doesn't know this FM-1's firmware. Update both to see its screen here."
-        MirrorStatus.FAILED -> "The pages of this FM-1's firmware don't run on this device."
-        MirrorStatus.NOT_IN_APP -> "This version of the app can't show the FM-1's screen."
-    }
+    val shown = says?.let { settled(it) }
     BoxWithConstraints(modifier) {
         val gap = 6.dp
         val hintsHeight = min(maxWidth / (MirrorPicture.HINTS_WIDTH / HINTS_PIXELS), if (LocalWindowForm.current.isLarge) 30.dp else 22.dp)
@@ -92,27 +98,96 @@ internal fun MirrorView(
         val pageHeight = min((maxWidth - TABS_LEAST - TABS_GAP) / MirrorPicture.SIDE * PAGE_PIXELS, rest - max(rest * 0.3f, 76.dp))
         val pageWidth = pageHeight / PAGE_PIXELS * MirrorPicture.SIDE
         val knobsHeight = min(rest - pageHeight, rest * 0.4f)
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth().height(pageHeight), horizontalArrangement = Arrangement.spacedBy(TABS_GAP)) {
-                Box(
-                    Modifier.size(pageWidth, pageHeight).clipToBounds().swiped(pages.names.size > 1, onNavigate.onTurnPage),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (why != null) {
-                        Text(why, Modifier.padding(24.dp), color = palette.dim, fontSize = 17.sp, textAlign = TextAlign.Center)
-                    } else {
-                        Band(
-                            picture, MirrorPicture.PAGE_TOP, PAGE_PIXELS, MirrorPicture.SIDE, pageHeight,
-                            Modifier.semantics { contentDescription = "The FM-1's screen" },
-                        )
+        val space = (maxHeight - pageHeight - knobsHeight - hintsHeight) / 2
+        // (what stays takes more words than fit beside the tabs; what passes leaves them where they are)
+        val isAlone = shown?.body != null || (says != null && pages.names.isEmpty() && picture.regions.isEmpty())
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(pageHeight + space)) {
+                if (isAlone) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (shown != null) InItsOwnSize { NoScreen(shown, onAct, palette) }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().height(pageHeight), horizontalArrangement = Arrangement.spacedBy(TABS_GAP)) {
+                        Box(
+                            Modifier.size(pageWidth, pageHeight).clipToBounds().swiped(pages.names.size > 1, onNavigate.onTurnPage),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (shown != null) {
+                                InItsOwnSize { NoScreen(shown, onAct, palette) }
+                            } else {
+                                Band(
+                                    picture, MirrorPicture.PAGE_TOP, PAGE_PIXELS, MirrorPicture.SIDE, pageHeight,
+                                    Modifier.semantics { contentDescription = "The FM-1's screen" },
+                                )
+                            }
+                        }
+                        PageTabs(pages, palette, onNavigate, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
-                PageTabs(pages, palette, onNavigate, Modifier.weight(1f).fillMaxHeight())
             }
             knobs(Modifier.fillMaxWidth().height(knobsHeight))
+            Spacer(Modifier.height(space))
             Box(Modifier.fillMaxWidth().height(hintsHeight).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-                if (why == null) Band(picture, MirrorPicture.HINTS_TOP, HINTS_PIXELS, MirrorPicture.HINTS_WIDTH, hintsHeight)
+                if (notice != null) {
+                    Text(
+                        notice, color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                } else if (shown == null) {
+                    Band(picture, MirrorPicture.HINTS_TOP, HINTS_PIXELS, MirrorPicture.HINTS_WIDTH, hintsHeight)
+                }
             }
+        }
+    }
+}
+
+/** [says] once it has lasted ([MirrorSays.afterMs]), and until then what was said before: nothing flickers on the way to a screen. */
+@Composable
+private fun settled(says: MirrorSays): MirrorSays? {
+    var shown by remember { mutableStateOf<MirrorSays?>(null) }
+    LaunchedEffect(says) {
+        delay(says.afterMs)
+        shown = says
+    }
+    return shown
+}
+
+/** In the place of the FM-1's screen: why there is none, and what to do about it. */
+@Composable
+private fun NoScreen(says: MirrorSays, onAct: (MirrorAction) -> Unit, palette: SpoolUiPalette) {
+    // (a try that fails at once would look like a button that does nothing)
+    var isTrying by remember { mutableStateOf(false) }
+    LaunchedEffect(isTrying) {
+        delay(TRYING_MS)
+        isTrying = false
+    }
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            Modifier.widthIn(max = 640.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                says.title, color = palette.text, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            )
+            if (says.body != null) {
+                Text(says.body, color = palette.dim, fontSize = 15.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
+            }
+        }
+        if (says.action != null) {
+            val again = says.action == MirrorAction.TRY_AGAIN
+            ActionButton(
+                Action(if (again && isTrying) "Trying…" else says.button, isMain = true, isEnabled = !(again && isTrying)) {
+                    isTrying = again
+                    onAct(says.action)
+                },
+                palette, Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -128,6 +203,7 @@ internal fun MirrorMessage(message: MirrorRegion, modifier: Modifier = Modifier)
 private val TABS_GAP = 10.dp
 private val TABS_LEAST = 120.dp
 
+private const val TRYING_MS = 1000L
 private const val PAGE_PIXELS = MirrorPicture.PAGE_BOTTOM - MirrorPicture.PAGE_TOP
 private const val HINTS_PIXELS = MirrorPicture.SIDE - MirrorPicture.HINTS_TOP
 

@@ -568,7 +568,10 @@ class SpoolEngine(
     }
 
     private fun pagesPlace() = PageNames.Place(
-        uiTrack, tracks[instTrack - 1].eng, LcpConstants.sectionFor(r2Page, uiTrack), isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
+        uiTrack, tracks[instTrack - 1].eng,
+        // (two pages that this app doesn't know may be in two sections)
+        LcpConstants.sectionFor(r2Page, uiTrack).ifEmpty { "#$r2Page" },
+        isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
     )
 
     /** SELECT turns the rows of a list while one is open, not the pages. */

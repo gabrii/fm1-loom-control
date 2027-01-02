@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                 },
+                hub = (application as SpoolApplication).parts.hub,
             )
         }
     }

@@ -28,9 +28,12 @@ class RealFullBackupTest : RealPrograms() {
         identity, "tests/install/updater_pipe.c", "-DFELUCCA_ID=\"$identity\"", "-DRES_BASE=0xAB000u", "-DRES_SIZE=0xB000u",
     )
 
-    /** Nobody's, with nothing where an update's loader is stored. */
+    /** A firmware, nobody's bytes around it, and nothing where an update's loader is stored. */
     private fun flash(name: String) = File(dir, name).apply {
-        writeBytes(TestPackage.noise(FLASH_SIZE, 5).also { it.fill(-1, STORED_AT, STORED_END) })
+        val firmware = TestFlash.of("x".repeat(9_000))
+        val flash = TestPackage.noise(FLASH_SIZE, 5)
+        firmware.copyInto(flash, 0x4000, 0x4000, 0x4100 + 9_000)
+        writeBytes(flash.also { it.fill(-1, STORED_AT, STORED_END) })
     }
 
     private fun ByteArray.withoutStored() = copyOf().also { it.fill(-1, STORED_AT, STORED_END) }
@@ -105,12 +108,17 @@ class RealFullBackupTest : RealPrograms() {
         assertContentEquals(before, flash.readBytes())
     }
 
-    @Test
-    fun theRealHelperIsReadWithMFlashersOwnMessages() {
-        val mFlasher = System.getenv("M_FLASHER").orEmpty()
-        val mBootloader = System.getenv("M_BOOTLOADER").orEmpty()
+    /** The sources of M-Flasher and of m-bootloader. */
+    private fun sources(): Pair<String, String> {
+        val (mFlasher, mBootloader) = listOf("M_FLASHER", "M_BOOTLOADER").map { System.getenv(it).orEmpty() }
         assumeTrue("needs the sources of M-Flasher and m-bootloader", mFlasher.isNotEmpty() && mBootloader.isNotEmpty())
         needs("cc", "node", "rustc")
+        return mFlasher to mBootloader
+    }
+
+    @Test
+    fun theRealHelperIsReadWithMFlashersOwnMessages() {
+        val (mFlasher, mBootloader) = sources()
         val helper = helperIn(mBootloader)
         for ((identity, file) in listOf("FM-1_10004800" to "stage-fm1-listed.fwsc", "FM-1_016" to "stage-fm1.fwsc")) {
             val firmware = firmware(identity)
@@ -133,8 +141,32 @@ class RealFullBackupTest : RealPrograms() {
             assertContentEquals(File(dir, "copy").readBytes(), copy.bytes, "$identity: the helper stored the same way too")
             // (who it is, it's asked more or less often)
             fun List<String>.work() = filterNot { it == WHO || it == WHO_IN_FULL }
-            assertEquals(page.work().size, fm1.sent.work().size, identity)
-            page.work().zip(fm1.sent.work()).forEachIndexed { i, (theirs, ours) -> assertEquals(theirs, ours, "$identity: message $i") }
+            // (and before the copy the app alone looks whether there is a firmware: at its first sector, which the copy reads again)
+            val sent = fm1.sent.work()
+            val alike = page.work().zip(sent).takeWhile { (theirs, ours) -> theirs == ours }.size
+            val looks = sent.drop(alike).take(0x1000 / MOST_READ)
+            assertTrue(page.work().containsAll(looks), identity)
+            assertEquals(page.work().size, sent.size - looks.size, identity)
+            val alone = sent.take(alike) + sent.drop(alike + looks.size)
+            page.work().zip(alone).forEachIndexed { i, (theirs, ours) -> assertEquals(theirs, ours, "$identity: message $i") }
+        }
+    }
+
+    /** The same flash with the firmware's start erased, or cut off while that was written, which is done last. */
+    @Test
+    fun theRealHelperStaysWhereTheFirmwaresStartIsMissing() {
+        val firmware = firmware("FM-1_10004800")
+        val helper = helperIn(sources().second)
+        for (from in listOf(0x4000, 0x4800, 0x4F00)) {
+            val flash = flash("half-${from.toString(16)}").apply { writeBytes(readBytes().also { it.fill(-1, from, 0x5000) }) }
+            val before = flash.readBytes()
+            val fm1 = PipeFm1(listOf(listOf(firmware, flash.path), listOf(helper, flash.path, "2", UNIT), listOf(firmware, flash.path)))
+            val why = runBlocking { runCatching { FullBackup().run(fm1) } }.exceptionOrNull() as? FullBackupException
+            assertEquals(FullBackupProblem.HALF_WRITTEN, why?.problem, "from ${from.toString(16)}: $why")
+            assertEquals(true, why?.isAway)
+            assertEquals(HELPER_IDENTITY, runBlocking { fm1.askIdentity(tries = 2) }?.text, "it isn't sent away")
+            fm1.close()
+            assertContentEquals(before, flash.readBytes().withoutStored(), "nothing is written")
         }
     }
 

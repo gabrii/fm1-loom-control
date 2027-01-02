@@ -13,8 +13,13 @@ import com.gabrii.spool8.engine.BrowserLoop
 import com.gabrii.spool8.engine.LocalStorageStore
 import com.gabrii.spool8.engine.SpoolConfigStore
 import com.gabrii.spool8.engine.SpoolDashboardState
+import com.gabrii.spool8.hub.HubParts
+import com.gabrii.spool8.hub.HubPlatform
+import com.gabrii.spool8.library.BrowserFileExchange
+import com.gabrii.spool8.library.BrowserFileStore
 import com.gabrii.spool8.midi.WebBluetoothMidiClient
 import com.gabrii.spool8.midi.WebMidiSystem
+import com.gabrii.spool8.net.BrowserFetcher
 import com.gabrii.spool8.resources.Res
 import com.gabrii.spool8.resources.symbols
 import com.gabrii.spool8.session.SpoolSession
@@ -52,6 +57,8 @@ private class SpoolWebApp {
         },
     )
 
+    private val parts = HubParts(HubPlatform(BrowserFetcher(), BrowserFileStore(), BrowserFileExchange(), now = { millisNow().toLong() }))
+
     private fun onFm1Chosen(address: String, name: String) = session.connectBle(address, name)
 
     private fun onMidiAccess(access: MidiAccess) {
@@ -61,6 +68,7 @@ private class SpoolWebApp {
     @OptIn(ExperimentalComposeUiApi::class, ExperimentalResourceApi::class)
     fun run() {
         session.start()
+        parts.onSession(session)
         midi.begin()
         // A first visit starts where the devices are allowed
         if (!wasHere()) app.activeOverlayTab = ControlCenterTab.DEVICES
@@ -103,6 +111,7 @@ private class SpoolWebApp {
                         keepsScreenOn = on
                         keepScreenOn(on)
                     },
+                    hub = parts.hub,
                 )
             }
             LaunchedEffect(Unit) {
@@ -125,6 +134,8 @@ private fun focusApp(): Unit = js(
 
 /** The browser asks, in its own words, whether the page is really to be closed or loaded again. */
 private fun askBeforeLeaving(event: Event): Unit = js("{ event.preventDefault(); event.returnValue = true; }")
+
+private fun millisNow(): Double = js("Date.now()")
 
 private fun isPageVisible(): Boolean = js("document.visibilityState === 'visible'")
 

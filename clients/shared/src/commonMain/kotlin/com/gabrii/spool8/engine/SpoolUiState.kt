@@ -136,6 +136,7 @@ data class SpoolDashboardState(
     val headerTrackBgRgb: Rgb8 = LcpConstants.FM_THEMES[2].ink[0],
     /** What the track plays now, 0 to 1, as the meter beside its number shows it. */
     val headerMeter: Float = 0f,
+    /** The FM-1's button that the page is under, or "" for a page this app doesn't know. */
     val headerSectionText: String = "ENV",
     val headerPageText: String = "Amp Env",
     /** The sections to go to from here; none while the header is not the FM-1's page's. */

@@ -8,6 +8,9 @@ next. tools/release_key.py signs the list.
   VERSION/spool-8-VERSION-res.bin         to draw (clients/mirror). Once published they never change and never go: an app finds the
   VERSION/spool-8-VERSION-pages.wasm      pages of an older FM-1 there
   VERSION/spool-8-sd-VERSION...           the same of SPOOL-8 SD
+  sounds/NAME-SUM.EXT                     LOOM-8's own sounds, which no package has and a first install brings: the standard edition's sample
+                                          bank as one image, and the SD's files for the card. Most releases have the same ones, so each is
+                                          there once, its sum in its name, and the list says which a release has
 
   tools/release_list.py add FOLDER VERSION [--notes FILE] [--date YYYY-MM-DD] [--tag TAG] [--built DIR] [--pages DIR]
       a release into the folder and its list, from what ./build.sh --release VERSION, ./build.sh --card --release VERSION and
@@ -29,12 +32,13 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "base" / "tools")]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "base" / "tools")]
 import fm1pkg_make as fwsc  # noqa: E402
 from fm1_resources import ResError, payload_of  # noqa: E402
 from make_site import product_of  # noqa: E402
@@ -43,6 +47,8 @@ RELEASE_KT = ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/upda
 EDITIONS = {"standard": ("loom", "spool-8", "FM-1_10", "std"), "card": ("loom-card", "spool-8-sd", "FM-1_16", "card")}
 CORE = [b"mir_" + n for n in b"reset feed frame list ask io left waits".split()]     # (what an app calls of the pages: clients/mirror/core/api.h)
 FILES = {"firmware": ".fwsc", "resources": "-res.bin", "core": "-pages.wasm"}
+SOUNDS = "sounds"                             # (a folder that no version can be called)
+SOUND_TOOLS = ("gen_samples.py", "gen_909res.py", "sampleio.py", "factory_files.py", "pack_csp.c")      # (and what is in app/)
 UNNUMBERED = (0, 47)                          # (the last version whose firmware has no build number)
 MOST_BYTES = 400_000_000                      # of the folder: GitHub Pages serves a site of up to 1 GB, and the rest of it takes ~20 MB
 
@@ -192,10 +198,50 @@ def write_list(folder, was, now):
     print(f"list {now['serial']}: {', '.join(r['version'] for r in now['releases']) or 'no release yet'}")
 
 
+def make_sounds():
+    """LOOM-8's own sounds as a first install puts them on the FM-1: {edition: {the name on the card: bytes}}. The standard edition's bank is the
+    one that the site's installer makes for an FM-1 without samples (app/web/install_app.js): the four breaks, which the slice engine's presets
+    play, and the factory set behind them. They nearly fill it, so they are for a first install only. The SD's are as on the site too"""
+    import factory_files
+    import gen_samples
+    import sampleio
+    card = {}
+    with tempfile.TemporaryDirectory() as d:
+        for name, *sound in factory_files.files():
+            f = Path(d, f"{name}.wav")
+            factory_files.wav(f, *sound)
+            card[f.name] = f.read_bytes()
+    card.update(factory_files.cymbals())
+    return {"standard": {"bank.bin": sampleio.user_bank(gen_samples.breaks() + gen_samples.factory_set())}, "card": card}
+
+
+def list_sounds(entry, limit):
+    """all of them into the release's entry -> {path: bytes}"""
+    files = {}
+    for ed, sounds in make_sounds().items():
+        entry[ed]["sounds"] = []
+        for name, data in sounds.items():
+            if len(data) > limit:
+                fail(f"{name}: {len(data):,} B, and the apps take {limit:,} (Release.kt MAX_FILE)")
+            f, digest = Path(name), sha256(data).hexdigest()
+            path = f"{SOUNDS}/{re.sub(r'[^A-Za-z0-9_-]', '-', f.stem)}-{digest[:16]}{f.suffix}"
+            entry[ed]["sounds"].append({"name": name, "file": {"path": path, "size": len(data), "sha256": digest}})
+            files[path] = data
+    return files
+
+
+def files_of(release):
+    """every file that the list has for a release (one from before they were in it has no sounds)"""
+    for ed in EDITIONS:
+        yield from (release[ed][kind] for kind in FILES)
+        yield from (sound["file"] for sound in release[ed].get("sounds", []))
+
+
 def build_pages(tag):
     """the FM-1's pages, from the release's own source: an app that draws with others' shows nothing, or something wrong"""
-    if subprocess.run(["git", "diff", "--quiet", tag, "--", "app", "base", "clients/mirror"], cwd=ROOT).returncode:
-        fail(f"app/, base/ or clients/mirror/ isn't as in {tag} (git diff {tag}): a new release is published from its own source")
+    own = ["app", "base", "clients/mirror", *(f"tools/{name}" for name in SOUND_TOOLS)]
+    if subprocess.run(["git", "diff", "--quiet", tag, "--", *own], cwd=ROOT).returncode:
+        fail(f"{', '.join(own)}: not all as in {tag} (git diff {tag}): a new release is published from its own source")
     subprocess.run([sys.executable, str(ROOT / "clients" / "mirror" / "build.py"), "web"], check=True)
 
 
@@ -237,12 +283,17 @@ def add(folder, version, notes, day, built, pages, tag=None):
         release = {"version": version, "build": build, "interface": interface, "date": day or date.today().isoformat(), "notes": notes, **entry}
         if at.exists():
             fail(f"{at} is there, and not in the list")
+        sounds = {path: data for path, data in list_sounds(entry, limit).items() if not (folder / path).exists()}
         at.mkdir(parents=True)
         for ed, kinds in files.items():
             for kind, f in kinds.items():
                 shutil.copyfile(f, folder / entry[ed][kind]["path"])
         new = sum(f.stat().st_size for f in at.iterdir())
-        print(f"{version}: build {build}, interface {interface}, {new / 1e6:.2f} MB")
+        (folder / SOUNDS).mkdir(exist_ok=True)
+        for path, data in sounds.items():
+            (folder / path).write_bytes(data)
+        more = f"{sum(map(len, sounds.values())) / 1e6:.2f} MB of sounds" if sounds else "the sounds that are there already"
+        print(f"{version}: build {build}, interface {interface}, {new / 1e6:.2f} MB, and {more}")
     others = [r for r in was["releases"] if r["version"] != version]
     return write_list(folder, was, {**was, "releases": sorted([release, *others], key=lambda r: -r["build"])})
 
@@ -253,12 +304,11 @@ def check(folder, before):
         fail(f"no list in {folder}")
     seen = {"releases.json", "releases.sig"}
     for r in now["releases"]:
-        for ed in EDITIONS:
-            for f in r[ed].values():
-                at = folder / f["path"]
-                if not at.is_file() or at.stat().st_size != f["size"] or sha256(at.read_bytes()).hexdigest() != f["sha256"]:
-                    fail(f"{at} isn't what the list says")
-                seen.add(f["path"])
+        for f in files_of(r):
+            at = folder / f["path"]
+            if not at.is_file() or at.stat().st_size != f["size"] or sha256(at.read_bytes()).hexdigest() != f["sha256"]:
+                fail(f"{at} isn't what the list says")
+            seen.add(f["path"])
     builds = [r["build"] for r in now["releases"]]
     if builds != sorted(set(builds), reverse=True):
         fail(f"the build numbers don't go down through the list: {builds}")
