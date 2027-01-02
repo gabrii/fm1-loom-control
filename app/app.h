@@ -84,7 +84,8 @@ enum { OBJ_PANEL, OBJ_PRESETS, OBJ_PROJ0, OBJ_UP0 = OBJ_PROJ0 + NPLACE * PROJ_NO
 #define LOOM_CARD 1
 #define NPROJ 16                         /* project slots: the open one in the flash, the rest files on the card (lproj.c) */
 #define APP_BACKUP_ELSEWHERE                     /* backup and restore: the projects not open are files on the card (lproj.c) */
-int lproj_mount(void);                           /* the card read: its projects (lproj.c); 1: the flash holds none, the card one */
+int lproj_mount(void);                           /* the card read: its projects (lproj.c); bit 0: the flash holds none, the
+                                                  * card one; bit 1: the open slot has another project now (projio.c) */
 void lproj_flush(void);
 void lproj_tick(int busy);                       /* the main loop: the open project's copy to the card, when not busy */
 int lproj_card(void);                            /* the card in and read */
@@ -151,6 +152,7 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
 #define APP_STORE_POOL_BASE 0x97000u
 #define APP_STORE_POOL_N 20u
 #define APP_STORE_POOL_OLD 42u
+#define APP_STORE_STAGE                  /* a project's objects replaced together (plat_stage_*: projio.c) */
 #endif
 #ifndef CYMBALS_OK
 #define CYMBALS_OK() d909_res_ok()                /* the 909 cymbals there (the card build's: lcard.c) */
@@ -220,7 +222,7 @@ void app_splash(void);
 void app_redraw(void);
 #define APP_CPU_396                     /* Setup's CPU: 396 MHz from the next start (project.c, the slot opened at power-on) */
 int app_cpu_396(void);
-#define APP_SYSEX                       /* the user sample bank over USB-MIDI (samples.c: F0 7D 46 4C) */
+#define APP_SYSEX                       /* the user sample bank, presets and projects over SysEx (samples.c: F0 7D 46 4C) */
 int app_sysex(const uint8_t *p, uint32_t n);
 #define APP_WEB                         /* the browser build's own exports (web.c: the WAV export page's render) */
 #ifdef PLAT_WEB

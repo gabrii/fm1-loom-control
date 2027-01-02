@@ -625,6 +625,7 @@ STRS_CORE = [
     ('S_REMOVED_FROM_STEP', 'removed from step'),
     ('S_REMOVED_FROM_STEPS', 'removed from steps'),
     ('S_REMOVE_AN_FX', 'REMOVE AN FX'),
+    ('S_REPLACED', 'REPLACED'),
     ('S_REPLACE_KIT_K', 'REPLACE KIT K'),
     ('S_REPLACE_PROJECT', 'REPLACE PROJECT '),
     ('S_REPLACE_USER_PRESET', 'REPLACE USER PRESET '),

@@ -9,6 +9,7 @@ ble = true                     # Bluetooth MIDI with a computer
 ble_stack = "own"              # Optimist's own stack (fm1-base bt/), no JieLi library
 ble_pairing = true
 ble_central = true
+ble_sysex = true               # a computer's SysEx over Bluetooth too: single projects read and replaced (samples.c, projio.c)
 ble_diag = false               # the link layer's diagnostics left out (~2.4 KB of RAM): the room for audio_ahead
 bt_audio = true
 bt_audio_jobs = true           # Bluetooth audio's encoder as a render job: the second core's, with the effects' (engine.c fx_job_timed; 3 % of the first)
