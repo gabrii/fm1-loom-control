@@ -97,7 +97,7 @@ internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss
 
 /** An upright phone draws everything smaller, to fit the dashboard's width ([LocalWindowForm]): what is read here has its own size. */
 @Composable
-private fun InItsOwnSize(content: @Composable () -> Unit) {
+internal fun InItsOwnSize(content: @Composable () -> Unit) {
     val scale = LocalWindowForm.current.scale
     if (LocalWindowForm.current.isLarge || scale == 1f) return content()
     val density = LocalDensity.current
@@ -437,10 +437,10 @@ private fun Page(
 }
 
 /** What can be done at the bottom of a page. One is [isMain], and stands out. */
-private class Action(val text: String, val isMain: Boolean = false, val isEnabled: Boolean = true, val onClick: () -> Unit)
+internal class Action(val text: String, val isMain: Boolean = false, val isEnabled: Boolean = true, val onClick: () -> Unit)
 
 @Composable
-private fun ActionButton(action: Action, palette: SpoolUiPalette, modifier: Modifier) {
+internal fun ActionButton(action: Action, palette: SpoolUiPalette, modifier: Modifier) {
     val isLit = action.isMain && action.isEnabled
     Box(
         modifier

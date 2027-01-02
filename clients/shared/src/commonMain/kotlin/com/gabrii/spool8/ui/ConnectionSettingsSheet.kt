@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,12 +56,14 @@ import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.ThemeOverride
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
 import com.gabrii.spool8.hub.SpoolHub
+import com.gabrii.spool8.mirror.MirrorFacts
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.ui.backups.BackupsScreen
 import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.projects.ProjectsScreen
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import kotlinx.coroutines.delay
 
 /** The app's privacy policy (tools/installer_page/privacy.html), which the stores want in the app too. */
 private const val PRIVACY_POLICY = "https://gabrii.com/spool/privacy/"
@@ -110,6 +113,7 @@ fun ConnectionSettingsOverlay(
     onOpenUpdate: () -> Unit = {},
     /** An install or a copy has the FM-1 to itself: what would cut it off is off meanwhile. */
     isFm1Busy: Boolean = false,
+    mirrorFacts: (suspend () -> MirrorFacts)? = null,
 ) {
     val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
     val accent = remember(dashboard.themeIx) { LcpConstants.themeAt(dashboard.themeIx).ink[1].toComposeColor() }
@@ -271,6 +275,7 @@ fun ConnectionSettingsOverlay(
                     config = config,
                     palette = palette,
                     onUpdateConfig = onUpdateConfig,
+                    mirrorFacts = mirrorFacts,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1223,6 +1228,7 @@ private fun SettingsTabContent(
     config: SpoolConfig,
     palette: SpoolUiPalette,
     onUpdateConfig: ((SpoolConfig) -> SpoolConfig) -> Unit,
+    mirrorFacts: (suspend () -> MirrorFacts)?,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -1318,6 +1324,14 @@ private fun SettingsTabContent(
                         }
                     },
                 )
+                ConfigCycleRow(
+                    label = "FM-1's Screen",
+                    value = if (config.showFm1Screen) "ON" else "OFF",
+                    palette = palette,
+                    onClick = {
+                        onUpdateConfig { it.copy(showFm1Screen = !it.showFm1Screen) }
+                    },
+                )
                 if (LocalWindowForm.current.isLarge) {
                     ConfigCycleRow(
                         label = "Pads & Buttons on Screen",
@@ -1377,6 +1391,8 @@ private fun SettingsTabContent(
                 )
             }
 
+            if (mirrorFacts != null) MirrorFactsLine(mirrorFacts, palette)
+
             Row(modifier = Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "SPOOL-8 v0.19.0  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
@@ -1396,6 +1412,20 @@ private fun SettingsTabContent(
             }
         }
     }
+}
+
+/** How the FM-1's screen draws on this device, for somebody who has a slow one to read out. */
+@Composable
+private fun MirrorFactsLine(ask: suspend () -> MirrorFacts, palette: SpoolUiPalette) {
+    var facts by remember { mutableStateOf<MirrorFacts?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            facts = ask()
+            delay(1000L)
+        }
+    }
+    val line = facts?.line ?: return
+    Text(text = line, color = palette.faint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
 @Composable

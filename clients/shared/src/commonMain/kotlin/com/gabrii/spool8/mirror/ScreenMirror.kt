@@ -107,9 +107,8 @@ class ScreenMirror(
         if (shown == isShown) return
         isShown = shown
         if (!shown && isLinked && isInFirmware) send(LcpConstants.CMD_WATCH, intArrayOf(0))
-        // (a core that did not load is tried again: a browser may have been offline)
         if (shown) {
-            cores.entries.removeAll { it.value == null }
+            forgetMissing()
             forgetFailure()
         }
         restart()
@@ -144,9 +143,13 @@ class ScreenMirror(
 
     /** The person asks for the pages that couldn't be had once more. */
     fun tryAgain() {
-        if (core != null || !forgetFailure()) return
-        restart()
+        if (core != null) return
+        val isForgotten = forgetMissing()
+        if (forgetFailure() || isForgotten) restart()
     }
+
+    /** One of the app's own that did not load is loaded anew: a browser may have been offline. False when there is none. */
+    private fun forgetMissing(): Boolean = cores.entries.removeAll { it.value == null }
 
     /** What the site didn't have, or what didn't come from it, is asked for anew. False when there is nothing to. */
     private fun forgetFailure(): Boolean {

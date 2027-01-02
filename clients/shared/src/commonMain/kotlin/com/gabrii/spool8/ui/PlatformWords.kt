@@ -1,5 +1,7 @@
 package com.gabrii.spool8.ui
 
+import androidx.compose.ui.platform.UriHandler
+
 /** What the Devices menu says and offers where Android, the iPhone and a browser differ. */
 internal class PlatformWords(
     /** What the app runs on, after "your". */
@@ -16,6 +18,12 @@ internal class PlatformWords(
     val securityTitle: String,
     val securityBody: String,
     val portsReversed: String,
+    /** How this app gets a newer version, and what that is called on a button ([openNewerApp]). */
+    val newerApp: String,
+    val getNewerApp: String,
 )
 
 internal expect val platformWords: PlatformWords
+
+/** Goes where a newer version of this app is. */
+internal expect fun openNewerApp(links: UriHandler)
