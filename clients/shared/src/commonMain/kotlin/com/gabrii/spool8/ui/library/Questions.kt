@@ -167,30 +167,31 @@ private fun NewName(name: String, palette: SpoolUiPalette, onName: (String) -> U
     fun save() {
         if (isName) onName(value.text.toString())
     }
-    OverPage(palette, onNo) {
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        // (beside a phone's keyboard there is room for one line)
-        BoxWithConstraints {
-            val isLow = maxHeight < 150.dp && maxWidth > 380.dp
-            val field: @Composable (Modifier) -> Unit = { modifier ->
-                BasicTextField(
-                    value,
-                    modifier = modifier
-                        .heightIn(min = 48.dp)
-                        .clip(BUTTON_SHAPE)
-                        .background(palette.bg)
-                        .border(1.dp, palette.faint, BUTTON_SHAPE)
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
-                        .focusRequester(focus)
-                        .semantics { contentDescription = "New name" },
-                    textStyle = LocalTextStyle.current.copy(color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.Medium),
-                    cursorBrush = SolidColor(palette.text),
-                    inputTransformation = InputTransformation.maxLength(LONGEST),
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                    onKeyboardAction = { save() },
-                )
-            }
+    // (beside the keyboard of a phone on its side there is room for one line. By the page, which the keyboard covers: a layout that
+    // changed as it opens would make the field anew, and that closes it)
+    BoxWithConstraints {
+        val isLow = maxHeight < 400.dp && maxWidth > 380.dp
+        val field: @Composable (Modifier) -> Unit = { modifier ->
+            BasicTextField(
+                value,
+                modifier = modifier
+                    .heightIn(min = 48.dp)
+                    .clip(BUTTON_SHAPE)
+                    .background(palette.bg)
+                    .border(1.dp, palette.faint, BUTTON_SHAPE)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .focusRequester(focus)
+                    .semantics { contentDescription = "New name" },
+                textStyle = LocalTextStyle.current.copy(color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                cursorBrush = SolidColor(palette.text),
+                inputTransformation = InputTransformation.maxLength(LONGEST),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                onKeyboardAction = { save() },
+            )
+        }
+        OverPage(palette, onNo) {
+            LaunchedEffect(isLow) { focus.requestFocus() }
             if (isLow) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                     field(Modifier.weight(1f))
@@ -198,13 +199,11 @@ private fun NewName(name: String, palette: SpoolUiPalette, onName: (String) -> U
                     PageButton("Save", palette, ::save, look = ButtonLook.MAIN, enabled = isName)
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("New name", color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
-                    field(Modifier.fillMaxWidth())
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                        PageButton("Cancel", palette, onNo, Modifier.weight(1f))
-                        PageButton("Save", palette, ::save, Modifier.weight(1f), ButtonLook.MAIN, isName)
-                    }
+                Text("New name", color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
+                field(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                    PageButton("Cancel", palette, onNo, Modifier.weight(1f))
+                    PageButton("Save", palette, ::save, Modifier.weight(1f), ButtonLook.MAIN, isName)
                 }
             }
         }
