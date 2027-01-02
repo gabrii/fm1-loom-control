@@ -172,6 +172,8 @@ internal class CoreBluetoothMidiClient(
         drain()
     }
 
+    override val isSent: Boolean get() = writeQueue.isEmpty()
+
     override fun destroy() {
         stopScan()
         disconnect(clearTarget = true)

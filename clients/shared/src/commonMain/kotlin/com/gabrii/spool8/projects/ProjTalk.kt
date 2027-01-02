@@ -3,6 +3,8 @@ package com.gabrii.spool8.projects
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineLostException
+import com.gabrii.spool8.link.REFUSED
+import com.gabrii.spool8.link.readAhead
 import kotlinx.coroutines.CancellationException
 
 /** The FM-1 said no to [op]. [code] is null for a reason that this app doesn't know. */
@@ -13,7 +15,7 @@ internal class ProjSilence(op: ProjOp) : Exception("$op: no answer")
 
 /**
  * A conversation about projects with the FM-1: one request at a time, which goes out again until its answer is there. The answer
- * is all the pacing it needs, over Bluetooth too.
+ * is all the pacing it needs, over Bluetooth too. Only reads go ahead of it there ([fetchAhead]).
  */
 internal class ProjTalk private constructor(private val line: Fm1Line) {
     lateinit var fm1: ProjHello
@@ -21,6 +23,9 @@ internal class ProjTalk private constructor(private val line: Fm1Line) {
     private var tag = 0
     private var furthest = -1
     private var isLastLook = false
+
+    /** What [fetchAhead] has of a part that it couldn't finish. */
+    private val begun = HashMap<PartSum, ByteArray>()
 
     /** Until then it is worth trying. Each step further puts it off. */
     private var giveUpAt = line.nowMs() + FIRST_MS
@@ -69,6 +74,7 @@ internal class ProjTalk private constructor(private val line: Fm1Line) {
         repeat(READS) {
             val stat = stat(slot)
             val all = wanted.sumOf { stat.sums[it].length }
+            fetchAhead(wanted.map { PartAt(slot, it, stat.sums[it]) }, have) { onProgress(it.toFloat() / all) }
             var before = 0
             val isWhole = wanted.all { part ->
                 fetch(slot, part, stat.sums[part], have) { onProgress((before + it).toFloat() / all) }
@@ -78,6 +84,48 @@ internal class ProjTalk private constructor(private val line: Fm1Line) {
         }
         throw ProjRefusal(ProjOp.GET, ProjCode.BUSY)
     }
+
+    /**
+     * Puts there what it gets of [wanted] over Bluetooth, by asking for the next piece before it has the last one. The rest is for
+     * [fetch], which knows what is wrong with it. [onBytes] says how much of it all is there.
+     */
+    suspend fun fetchAhead(wanted: List<PartAt>, have: MutableMap<PartSum, ByteArray>, onBytes: (Int) -> Unit) {
+        val pieces = wanted.filter { it.sum.length > 0 && it.sum !in have }.distinctBy { it.sum }.flatMap { part ->
+            (0 until part.sum.length step fm1.most).map { Piece(part, it, minOf(fm1.most, part.sum.length - it)) }
+        }
+        val before = wanted.filter { it.sum in have }.sumOf { it.sum.length }
+        val kept = have.values.sumOf { it.size }
+        val tags = IntArray(pieces.size)
+        var part = EMPTY
+        var got = 0
+        line.readAhead(
+            pieces.size,
+            request = { i ->
+                tag = tag + 1 and 0x7F
+                tags[i] = tag
+                pieces[i].run { ProjFrame(ProjOp.GET.ordinal, tag, Proj.get(of.slot, of.part, at, size)).toSysEx() }
+            },
+            // (it says which request it answers by that one's tag)
+            answer = { message, i ->
+                Proj.answer(message, ProjOp.GET, tags[i], pieces[i].size)?.let { if (it.code == ProjCode.OK) unpacked(it.body, 1) else REFUSED }
+            },
+        ) { i, bytes ->
+            val sum = pieces[i].of.sum
+            part = if (pieces[i].at == 0) bytes else part + bytes
+            begun.clear()
+            when {
+                part.size < sum.length -> begun[sum] = part
+                PartSum.of(part) == sum -> have[sum] = part
+                else -> return@readAhead false
+            }
+            got += bytes.size
+            onBytes(before + got)
+            reached(kept + got)
+            true
+        }
+    }
+
+    private class Piece(val of: PartAt, val at: Int, val size: Int)
 
     /** False when the part isn't what [sum] says any more. */
     suspend fun fetch(
@@ -89,7 +137,7 @@ internal class ProjTalk private constructor(private val line: Fm1Line) {
     ): Boolean {
         if (sum.length == 0 || sum in have) return true
         val bytes = ByteArray(sum.length)
-        var at = 0
+        var at = begun.remove(sum)?.also { it.copyInto(bytes) }?.size ?: 0
         while (at < bytes.size) {
             val n = minOf(fm1.most, bytes.size - at)
             val answer = try {

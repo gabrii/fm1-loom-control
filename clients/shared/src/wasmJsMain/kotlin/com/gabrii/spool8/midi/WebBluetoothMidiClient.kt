@@ -171,6 +171,8 @@ internal class WebBluetoothMidiClient(
         drain()
     }
 
+    override val isSent: Boolean get() = writeQueue.isEmpty() && !isWriting
+
     override fun destroy() = disconnect(clearTarget = true)
 
     /** One packet at a time: the browser refuses a second before it is done with the first. */
