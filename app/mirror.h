@@ -51,7 +51,6 @@ static const char mir_ver[12] = APP_VERSION;        /* (cut: what Setup shows) *
 #endif
 #define MIR_RUNS(R) \
     R(UI, &ui.page, 28)                               /* (then the ink: each side its own, ink_follow) */ \
-    R(UIH, &ui.chord_held, 6) \
     R(LST, &lst.open, 7)                             /* (up to the rows, which each side makes) */ \
     R(SEQ, (void *)&seq.playing, 26) \
     R(SEL, &proj_slot, 1) \
@@ -59,7 +58,7 @@ static const char mir_ver[12] = APP_VERSION;        /* (cut: what Setup shows) *
     R(PAT, (void *)seq.ppat, 28) \
     R(BTN, &ui.btn, 8) \
     R(UI2, &ui.wv_step, __builtin_offsetof(__typeof__(ui), mdr) - __builtin_offsetof(__typeof__(ui), wv_step)) \
-    R(UI3, &ui.solo_lat, 8) \
+    R(UI3, &ui.solo_lat, 10) \
     R(UI4, &ui.msg_until, 12) \
     R(REM, ui.rem, sizeof ui.rem + sizeof ui.chord) \
     R(MSG, ui.msg, sizeof ui.msg) \
