@@ -98,7 +98,7 @@ wait 900
 tap GLO
 expect page Mix
 turn SELECT 1 200
-expect page FX_1
+expect page Send_FX_1
 wait 700
 turn PRESET -30 200
 wait 700
@@ -251,7 +251,7 @@ wait 700
 tap HOME
 # FX 2
 turn SELECT 1 200
-expect page FX_2
+expect page Send_FX_2
 wait 700
 turn PRESET -30 200
 wait 700
@@ -412,9 +412,9 @@ param 5 ctype 18
 param 5 cmix 100
 wait 900
 tap GLO
-expect page FX_2
+expect page Send_FX_2
 turn SELECT -1 200
-expect page FX_1
+expect page Send_FX_1
 tap SEL
 wait 900
 param 5 ctype 0

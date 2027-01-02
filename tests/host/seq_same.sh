@@ -1,13 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# The sequencer plays as it did at an older commit (REF, loom-control's before the work on its load by default), event for event:
-# tests/host/seq_same.c built against both, random projects and hands, a hash a seed compared.
+# The sequencer plays as it did at an older commit (REF, upstream's main as last merged by default), event for event:
+# tests/host/seq_same.c built against both, random projects and hands, a hash a seed compared. REF a commit of upstream's:
+# what both have is compared (no chord pads, no track following in chord, a song up to the first step or chord with more
+# than four notes), so after a merge with upstream/main nothing may differ (a song in some thousands does: the last key up
+# of a track whose player was turned off lets its strum go at once). REF a commit of this fork's: the chord pads too.
 #   sh tests/host/seq_same.sh [SEEDS] [REF]
 set -eu
 cd "$(dirname "$0")/../.."
 CC="${CC:-cc}"
 N="${1:-600}"
-REF="${2:-8b8224c9}"
+REF="${2:-ceddf7d4}"
 D=build/host/seq_same
 rm -rf "$D/ref"
 mkdir -p "$D/ref/app/seq" "$D/ref/app/dsp"
@@ -17,11 +20,14 @@ one() {     # one TREE OUT FLAGS..
     $CC -O2 -ffp-contract=off -std=gnu99 -Wall -Wextra -DPLAT_HOST -I"$t/app" -I"$t/app/seq" -I"$t/app/dsp" -Ibase/include \
         "$@" -o "$D/$o" tests/host/seq_same.c "$t/app/seq/seq.c" "$t/app/seq/pattern.c"
 }
-one "$D/ref" old
-one . new -DSEQ_RUN
+PADS=; grep -q KEY_CHORD "$D/ref/app/seq/seq.h" || PADS=-DNO_PADS
+RUN=; grep -q ev_q8 "$D/ref/app/seq/seq.h" && RUN=-DSEQ_RUN     # (its timers run as this tree's)
+one "$D/ref" old $PADS $RUN
+one . new -DSEQ_RUN $PADS
 J=4; i=0; P=$(( (N + J - 1) / J ))
 while [ $i -lt $J ]; do
-    for w in old new; do "$D/$w" $((1 + i * P)) $P > "$D/$w.$i" 2> "$D/$w.$i.n" & done
+    { "$D/new" $((1 + i * P)) $P > "$D/new.$i" 2> "$D/new.$i.n"
+      "$D/old" $((1 + i * P)) $P "$D/new.$i" > "$D/old.$i" 2> "$D/old.$i.n"; } &
     i=$((i + 1))
 done
 wait

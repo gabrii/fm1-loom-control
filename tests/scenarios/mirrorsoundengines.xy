@@ -1478,7 +1478,7 @@ wait 500
 param 2 e1 0
 param 2 x1 100
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 usb unplug
 wait 30
@@ -1565,7 +1565,7 @@ key w1 up
 key w3 up
 wait 750
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 key w1 down
 key w3 down

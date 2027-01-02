@@ -245,7 +245,7 @@ def test_t01_handshake_and_reconnect():
     hellos = [m for m in msgs if m.get("msg") == MSG_HELLO_REPLY]
     assert len(hellos) == 2, f"expected 2 HELLO_REPLYs (boot + reconnect), got {len(hellos)}"
     h = hellos[0]
-    assert h["ver"] == 1 and h["fw"] == (0, 47) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
+    assert h["ver"] == 1 and h["fw"] == (0, 48) and h["ntrk"] == 8 and h["nscene"] == 32 and h["kit0"] == 36
     bounds = [m for m in msgs if m.get("msg") == MSG_BOUNDARY]
     assert [(b["kind"], b["req"]) for b in bounds] == [(0, 1), (1, 1), (0, 2), (1, 2)]
     trks = [m for m in msgs if m.get("msg") == MSG_TRACK_INFO][:8]
@@ -410,6 +410,27 @@ def test_t05_t08_t09_scenes_transport_mutes():
     print("  ok   T05/T08/T09 scenes/cue/safeguard, transport/record/tempo, mutes/solo, projnew snapshot")
 
 
+def test_armed_rec_then_play():
+    """Record armed while stopped, then play: live recording, without a count-in too (as REC, then PLAY on the FM-1)."""
+    _, msgs = run_scenario([
+        "wait 40",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1),
+        "wait 60",
+        sx(CMD_RECORD_SET, 3, 2),
+        "wait 60",
+        sx(CMD_TRANSPORT_SET, 4, 1),
+        "wait 200",
+        sx(CMD_TRANSPORT_SET, 5, 0),
+        "wait 60",
+    ])
+    assert all(acks_of(msgs)[k] == 0 for k in (2, 3, 4, 5)), acks_of(msgs)
+    trans = [(m["play"], m["rec"]) for m in msgs if m.get("msg") == MSG_TRANSPORT]
+    assert (0, 1) in trans and (1, 4) in trans and trans[-1] == (0, 0), trans
+    print("  ok   Record armed, then play: live recording")
+
+
 def test_t06_t07_t10_meters_drums_robustness():
     _, msgs = run_scenario([
         "wait 40",
@@ -562,7 +583,7 @@ def test_usb_unplug_stall_and_ble_failover():
     h1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 1]
     h2 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_HELLO_REPLY and m["req"] == 2]
     assert h1 and h2 and h1[0] < h2[0], f"missing unplug/replug HELLO_REPLY: {h1} {h2}"
-    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 47) for m in msgs1)
+    assert any(m.get("msg") == MSG_HELLO_REPLY and m["fw"] == (0, 48) for m in msgs1)
     # Between end of snapshot 1 and HELLO 2, tap PLAY must NOT have produced any TRANSPORT_STATE (TO_USB dropped!)
     e1 = [i for i, m in enumerate(msgs1) if m.get("msg") == MSG_BOUNDARY and m["kind"] == 1 and m["req"] == 1][0]
     between = [m for m in msgs1[e1 + 1 : h2[0]] if m.get("msg") == MSG_TRANSPORT]
@@ -1891,6 +1912,41 @@ def test_step_length_knob():
     print("  ok   LENGTH in quarters to 2, then whole steps; Chance and Rate: bars")
 
 
+def test_kit_and_new_players():
+    """A kit's Players page is a page of four knobs like any other: the key shown's player, set to any of them at once, and
+    what that player has. Echo and Harmony the same on a synth track."""
+    _, msgs = run_scenario([
+        sx(CMD_HELLO, 1, 0x1F, 0x00, 40),
+        "wait 180",
+        sx(CMD_SELECT_TRACK, 2, 0),
+        "wait 100",
+        sx(CMD_UI_NAV, 3, 5),
+        "wait 120",
+        sx(CMD_PARAM_SET, 4, 0, 4, *len14(2)),                           # fill, from off
+        "wait 120",
+        sx(CMD_PARAM_SET, 5, 0, 7, *len14(7)),                           # its density: 35%
+        "wait 120",
+        "expect page Players",
+        sx(CMD_SELECT_TRACK, 6, 1),
+        "wait 100",
+        sx(CMD_UI_NAV, 7, 5),
+        "wait 120",
+        sx(CMD_PARAM_SET, 8, 1, 4, *len14(6)),                           # harmony
+        "wait 120",
+    ])
+    knob = {(m["trk"], m["pid"]): (m["name"], m["txt"], m["hi"], bool(m["flags"] & 0x20))
+            for m in msgs if m.get("msg") == MSG_PARAM_DESC and m["flags"]}
+    states = [(m["trk"], m["pid"], m["txt"]) for m in msgs if m.get("msg") == MSG_PARAM_STATE]
+    assert set(acks_of(msgs).values()) == {0}, acks_of(msgs)
+    assert knob[0, 4] == ("Player", "off", 2, True) and knob[1, 4] == ("Player", "off", 6, True), knob
+    assert knob[0, 5] == ("Every", "4 bars", 5, True) and knob[0, 6] == ("Length", "2 beats", 3, True), knob
+    assert knob[0, 7] == ("Density", "60%", 20, False), knob
+    assert [knob[1, k][:2] for k in (5, 6, 7)] == [("Note 1", "3rd"), ("Note 2", "5th"), ("Note 3", "off")], knob
+    for st in ((0, 4, "fill"), (0, 7, "35%"), (1, 4, "harmony")):
+        assert st in states, (st, states)
+    print("  ok   A kit's players, Echo and Harmony: their knobs, set from a controller")
+
+
 def test_app_names():
     """The Android app calls pages, tracks, engines and a kit's sounds what the firmware calls them."""
     import re
@@ -2068,6 +2124,8 @@ def main():
     test_t01_handshake_and_reconnect()
     test_t02_t03_t04_tracks_presets_params()
     test_t05_t08_t09_scenes_transport_mutes()
+    test_armed_rec_then_play()
+    test_kit_and_new_players()
     test_t06_t07_t10_meters_drums_robustness()
     test_ble_cin_path_and_edge_cases()
     test_usb_unplug_stall_and_ble_failover()

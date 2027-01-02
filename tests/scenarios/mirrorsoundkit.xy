@@ -393,7 +393,7 @@ wait 450
 undo
 wait 450
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 1 100
 wait 500
@@ -416,7 +416,7 @@ wait 700
 drumhit 2 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 2 100
 wait 500
@@ -523,7 +523,7 @@ wait 700
 drumhit 3 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 3 100
 wait 500
@@ -557,7 +557,7 @@ wait 700
 drumhit 5 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 5 100
 wait 500
@@ -593,7 +593,7 @@ wait 450
 undo
 wait 450
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 6 100
 wait 500
@@ -616,7 +616,7 @@ wait 700
 drumhit 7 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 7 100
 wait 500
@@ -746,7 +746,7 @@ wait 700
 drumhit 9 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 9 100
 wait 500
@@ -769,7 +769,7 @@ wait 700
 drumhit 10 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 10 100
 wait 500
@@ -805,7 +805,7 @@ wait 450
 undo
 wait 450
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 11 100
 wait 500
@@ -828,7 +828,7 @@ wait 700
 drumhit 1 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 1 100
 wait 500
@@ -851,7 +851,7 @@ wait 700
 drumhit 2 40
 wait 500
 turn SELECT 1
-expect page Engine_2
+expect page Engine_(More)
 wait 750
 drumhit 2 100
 wait 500

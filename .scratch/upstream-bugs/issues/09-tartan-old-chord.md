@@ -1,7 +1,7 @@
 # Engine: tartan on "cond" keeps the picture of the chord before
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** a track on tartan with Chord at "cond", EDIT (Engine), nothing playing. Give the conductor another chord by MIDI.
 **Seen:** the picture stays that of the old chord (1,016 pixels wrong) until something else has the page drawn.

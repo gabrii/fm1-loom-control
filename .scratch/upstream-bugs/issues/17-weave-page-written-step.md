@@ -1,7 +1,7 @@
 # ARP's Weave page: a step written on it isn't shown
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** T1, a step held (the key 15), ARP, the fifth black key, the step let go. In a simulator script: `trick 1 1 11 porta 1`,
 `turn ALGO -2 20`, `key w14 down`, `tap ARP`, `tapkey b4`, `key w14 up`.

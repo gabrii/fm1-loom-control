@@ -1,7 +1,7 @@
 # Slices: a knob's bar stays after an undo
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** a track that plays slices, with 5 of its own, EDIT, SELECT to Slices. Hold the third slice's key, OCT + (6 slices
 now), let go. KNOB 1 one back, to slice 3. HOME + REC (undo).
