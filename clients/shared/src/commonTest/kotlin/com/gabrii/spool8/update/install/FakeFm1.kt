@@ -1,0 +1,286 @@
+package com.gabrii.spool8.update.install
+
+import com.gabrii.spool8.FakeLoop
+import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.link.Fm1Frame
+import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.link.LoopDispatcher
+import com.gabrii.spool8.link.SessionLine
+import com.gabrii.spool8.link.crc32
+import com.gabrii.spool8.link.le16
+import com.gabrii.spool8.link.le32
+import com.gabrii.spool8.link.u16
+import com.gabrii.spool8.link.u32
+import com.gabrii.spool8.link.u8
+import com.gabrii.spool8.link.unpack7
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * An FM-1 on a cable, its time the loop's. It takes an update as felucca-bsp's chip/ota.c and loader/ldr_core.c do, and as the
+ * fakes of base/tests: three tries of 5 s for a read, nothing kept of an update that stops before its loader is there, and the
+ * loader again at every start until it has written everything.
+ */
+internal class FakeFm1(private val loop: FakeLoop, runs: String, private val model: String = "FM-1") {
+    var flash: ByteArray = TestPackage.flashOf(runs)
+
+    /** What it says it runs. */
+    val runs: String get() = flash.copyOfRange(TestPackage.IDENTITY_AT, TestPackage.IDENTITY_AT + 24).text()
+
+    /** The name of the update loader that's in its place, null while the firmware runs. */
+    var loader: String? = null
+
+    /** What it has of the resource region, and the sum of what its firmware was built with (null: whatever it's given). */
+    var resources: ByteArray? = null
+    var ownResources: Long? = null
+
+    // What it can do, and how it goes wrong
+    var loadersName = "ota-FM-1_900"
+    var isLoaderFast = true
+    var readerName: String? = null
+    var takesAnUpdate = true
+    var comesBack = true
+
+    /** It answers the question for its whole identity from so long after it started. Null: never, as M-VAVE's. */
+    var tellsAllAfter: Long? = 0
+    var asksBeyond = false
+    var resourcesCode = 0
+    private var armed: Pair<Long, List<Byte>>? = null
+    private var packageSize = 0L
+
+    /** What goes over the cable, the [n]th message: as it arrives, or null for one that doesn't. */
+    var cable: (n: Int, message: ByteArray) -> ByteArray? = { _, m -> m }
+    val toFm1 = mutableListOf<ByteArray>()
+    val toApp = mutableListOf<ByteArray>()
+    val messages: Int get() = toFm1.size + toApp.size
+
+    var transport = ActiveFm1Transport.USB
+        private set
+    private var app: SessionLine? = null
+    private val scope = CoroutineScope(LoopDispatcher(loop))
+    private var life: Job? = null
+    private var startedAt = 0L
+    private val own = SessionLine(loop, LineUse.ALONE, { ActiveFm1Transport.USB }, { say(it) })
+
+    init {
+        switchOn()
+    }
+
+    /** What an app opens to it. */
+    fun line(over: ActiveFm1Transport = ActiveFm1Transport.USB): SessionLine {
+        transport = if (transport == ActiveFm1Transport.NONE) transport else over
+        return SessionLine(loop, LineUse.ALONE, { transport }, ::hear).also { app = it }
+    }
+
+    fun unplug() {
+        life?.cancel()
+        go(ActiveFm1Transport.NONE)
+    }
+
+    fun plug() {
+        go(ActiveFm1Transport.USB)
+        switchOn()
+    }
+
+    private fun go(to: ActiveFm1Transport) {
+        transport = to
+        app?.onLinkChanged()
+        onLinkChanged()
+    }
+
+    /** What is at the cable's other end when that isn't a [line]. */
+    var onSaid: (ByteArray) -> Unit = {}
+    var onLinkChanged: () -> Unit = {}
+
+    fun hear(message: ByteArray) {
+        toFm1.add(message)
+        if (transport == ActiveFm1Transport.USB) cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) own.hear(it) }
+    }
+
+    private fun say(message: ByteArray) {
+        toApp.add(message)
+        cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) app?.hear(it) ?: onSaid(it) }
+    }
+
+    private fun switchOn() {
+        own.forget()
+        startedAt = loop.nowMs()
+        life = scope.launch {
+            while (true) {
+                val message = own.next(3_600_000) ?: continue
+                if (answerAsked(message)) continue
+                when {
+                    message.contentEquals(UPGRADE) -> if (takesAnUpdate) update()
+                    message.contentEquals(READER_HELLO) -> readerName?.takeIf { loader == null }?.let {
+                        own.send(READER_HELLO.copyOf(6) + "$it\u0000https://words.json".encodeToByteArray() + 0xF7.toByte())
+                    }
+                    else -> Fm1Frame.of(message)?.let { take(it) }
+                }
+            }
+        }
+    }
+
+    private suspend fun take(frame: Fm1Frame) {
+        when {
+            frame.cmd == 0x31 && loader != null && isLoaderFast -> {
+                isFast = true
+                own.send(Fm1Frame(0x31, byteArrayOf(1, 0, 0x10)).toSysEx())
+            }
+            frame.cmd == 0x44 && loader == null -> takeResources(frame.body.u32(0).toInt(), frame.body.u32(4))
+            frame.cmd == 49 && isOpen() -> own.send(Fm1Frame(49, "FMC1".encodeToByteArray() + 9 + OPENS_WORD + 0 + ByteArray(40)).toSysEx())
+            frame.cmd == 50 && isOpen() -> {
+                val b = frame.body
+                armed = b.u32(2) to b.slice(6 until 38)
+                own.send(Fm1Frame(50, byteArrayOf(if (b.u8(0) == 1 && b[1] == OPENS_WORD) 0 else 1)).toSysEx())
+            }
+        }
+    }
+
+    private fun isOpen() = loader == null && FirmwareIdentity.named(runs)?.isOpen == true
+
+    /** True for a question about what it runs, which it answers in the middle of everything. */
+    private fun answerAsked(message: ByteArray): Boolean {
+        val isPlain = message.contentEquals(HS)
+        if (!isPlain && !message.contentEquals(HS_WHOLE)) return false
+        val name = loader ?: if (runs.startsWith("FM-1_")) runs.replaceBefore('_', model) else runs
+        val isLong = Regex("[^_]+_\\d{4,}").matches(name)
+        when {
+            isPlain -> identify(if (isLong && loader == null && tellsAllAfter != null) name.substring(0, name.indexOf('_') + 4) else name)
+            loader == null && tellsAllAfter.let { it != null && loop.nowMs() - startedAt >= it } -> identify(name)
+        }
+        return true
+    }
+
+    private fun identify(name: String) = own.send(identityMessage(name))
+
+    private var isFast = false
+
+    private suspend fun update() {
+        if (loader == null) {
+            if (!stage()) return
+            loader = loadersName
+        } else {
+            val isDone = if (isFast) writeFast() else writeClassic()
+            isFast = false
+            if (!isDone) return
+            loader = null
+        }
+        restart()
+    }
+
+    private suspend fun restart() {
+        go(ActiveFm1Transport.NONE)
+        own.pause(1_500)
+        if (!comesBack) own.pause(3_600_000)
+        own.forget()
+        startedAt = loop.nowMs()
+        go(ActiveFm1Transport.USB)
+    }
+
+    /** chip/ota.c's ota_stage: null for a read that failed. */
+    private suspend fun stage(): Boolean {
+        val parts = partsOf() ?: return false
+        if (isOpen() && armed != (packageSize to sha256OfServed)) return false
+        if (asksBeyond) {
+            read(0x7FFF0000, 512)
+            return false
+        }
+        val (at, size) = parts.getValue(100)
+        read(at, 512) ?: return false
+        read(at, 512) ?: return false
+        var body = ByteArray(0)
+        while (body.size < size - 32) body += read(at + 32 + body.size, minOf(512, size - 32 - body.size)) ?: return false
+        return read(0xE0000000, 8)?.text() == "success"
+    }
+
+    /** What an Open firmware compares what it was armed with to. */
+    var sha256OfServed: List<Byte>? = null
+
+    private suspend fun partsOf(): Map<Int, Pair<Long, Int>>? {
+        val head = (read(0, 512) ?: return null) + (read(512, 512) ?: return null)
+        val header = TestPackage.ciphered(head.copyOf(0x40))
+        if (crc16(header, 2) != header.u16(0)) return null
+        packageSize = header.u32(4)
+        return (0 until header.u16(8)).associate { i ->
+            val e = TestPackage.ciphered(head.copyOfRange(0x40 + i * 0x50, 0x90 + i * 0x50))
+            e.u16(0) to (e.u32(8) to e.u32(12).toInt())
+        }
+    }
+
+    private suspend fun writeClassic(): Boolean {
+        val (at, size) = (partsOf() ?: return false).getValue(0)
+        for (i in 0 until size step 512) read(at + i, 512) ?: return false
+        for (i in APP until size step SECTOR) {
+            var sector = ByteArray(0)
+            while (sector.size < SECTOR) sector += read(at + i + sector.size, 512) ?: return false
+            put(i, sector)
+        }
+        return read(0xF0000000, 8)?.text() == "success"
+    }
+
+    private suspend fun writeFast(): Boolean {
+        val (at, size) = (partsOf() ?: return false).getValue(0)
+        val n = size / SECTOR
+        val table = read(0xD0000000 + at, n * 6) ?: return false
+        fun isThere(i: Int, sector: ByteArray) = crc16(sector) == table.u16(i * 6) && crc32(sector) == table.u32(i * 6 + 2)
+        for (i in 0 until n) {
+            val from = i * SECTOR
+            if (from >= APP && !(flash.size >= from + SECTOR && isThere(i, flash.copyOfRange(from, from + SECTOR)))) {
+                val sector = read(at + from, SECTOR) ?: return false
+                if (!isThere(i, sector)) return false
+                put(from, sector)
+            }
+            own.send(Fm1Frame(0x32, le16(i + 1) + le16(n)).toSysEx())
+        }
+        return read(0xF0000000, 8)?.text() == "success"
+    }
+
+    private fun put(at: Int, sector: ByteArray) {
+        if (flash.size < at + SECTOR) flash = flash.copyOf(at + SECTOR)
+        sector.copyInto(flash, at)
+    }
+
+    /** device/res.c's res_rx. */
+    private suspend fun takeResources(size: Int, sum: Long) {
+        var code = resourcesCode
+        if (code == 0 && ownResources.let { it != null && it != sum }) code = 20
+        if (code == 0 && resources?.let { crc32(it) } != sum) {
+            var payload = ByteArray(0)
+            while (payload.size < size) payload += read(payload.size.toLong(), minOf(512, size - payload.size)) ?: break
+            if (payload.size == size && crc32(payload) == sum) resources = payload else code = 2
+        }
+        read(if (code == 0) 0xC0000000 else 0xCF000000 + code, 8)
+    }
+
+    private suspend fun read(at: Long, size: Int): ByteArray? {
+        repeat(3) {
+            own.send(Fm1Frame(0x30, byteArrayOf(0) + le32(at) + le16(size) + 0).toSysEx())
+            own.answer(5_000) { message ->
+                if (answerAsked(message)) return@answer null
+                val b = Fm1Frame.of(message)?.takeIf { it.cmd == 0x30 }?.body ?: return@answer null
+                b.takeIf { it.size == 8 + size && it.u32(1) == at && it.u16(5) == size }?.copyOfRange(8, 8 + size)
+            }?.let { return it }
+        }
+        return null
+    }
+
+    companion object {
+        private const val APP = 0x4000
+        private const val OPENS_WORD: Byte = 0x5A
+        private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val HS = bytes("F0003245000000407FF7")
+        val HS_WHOLE = bytes("F00032450800004000 7E01F7".replace(" ", ""))
+        private val READER_HELLO = bytes("F07D53520101F7")
+
+        /** As chip/ota.c says it, the flash's number after the name. */
+        fun identityMessage(name: String): ByteArray =
+            Fm1Frame(0x11, name.encodeToByteArray().copyOf(24) + byteArrayOf(0x85.toByte(), 0x60, 0x14)).toSysEx()
+
+        private fun ByteArray.text() = takeWhile { it.toInt() != 0 }.toByteArray().decodeToString()
+
+        /** What a message of this protocol asks for or answers, for a test to say. */
+        fun commandOf(message: ByteArray): Int? =
+            unpack7(message, 1, message.size - 1).takeIf { it.size >= 7 && it.u8(1) == 0x59 }?.u8(2)
+    }
+}

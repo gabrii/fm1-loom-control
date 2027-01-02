@@ -7,6 +7,7 @@ import com.gabrii.spool8.link.LineBusyException
 import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
+import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.protocol.LcpConstants
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
@@ -118,6 +119,26 @@ class Fm1AccessTest {
         rig.loop.run(30_000)
         assertEquals(Result.success(false), ended)
         assertEquals(ActiveFm1Transport.NONE, rig.session.fm1.transport.value)
+    }
+
+    @Test
+    fun whileItIsAwayItIsLookedForEverySecond() {
+        var transport = ActiveFm1Transport.USB
+        var looks = 0
+        val line = SessionLine(rig.loop, LineUse.ALONE, { transport }, {}, { looks++ })
+        var isBack: Boolean? = null
+        CoroutineScope(LoopDispatcher(rig.loop)).launch { isBack = line.awaitRestart(30_000) }
+        rig.loop.run(5_000)
+        assertEquals("not before it went", 0, looks)
+        transport = ActiveFm1Transport.NONE
+        line.onLinkChanged()
+        rig.loop.run(4_500)
+        assertTrue(looks in 4..5)
+        assertNull(isBack)
+        transport = ActiveFm1Transport.USB
+        line.onLinkChanged()
+        rig.loop.run()
+        assertEquals(true, isBack)
     }
 
     @Test
