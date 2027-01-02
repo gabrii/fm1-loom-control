@@ -3,6 +3,7 @@ package com.gabrii.spool8.card
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u32
+import com.gabrii.spool8.link.u8
 
 /** Where LOOM-8 SD keeps its own on the card (base/lib/cards/clib.c, app/lmulti.c). Slots from 0. */
 object CardPaths {
@@ -51,12 +52,41 @@ class CardTables(val samples: ByteArray, val instruments: ByteArray) {
     }
 
     companion object {
+        private const val SAMPLES = 32
+        private const val INSTRUMENTS = 8
         private const val SAMPLE = 256
         private const val SAMPLE_PATH = 240
 
         /** After the path, and a number of LOOM-8's own. The date follows. */
         private const val SAMPLE_SIZE = SAMPLE_PATH + 4
         private const val INSTRUMENT = 232
+
+        /** In a part: the number, the file's size and date, and the path's length, before each path. */
+        private const val HEAD = 10
+
+        /** What [toPart] makes, back. What makes no sense in it is left out: the project is whole without. */
+        fun ofPart(part: ByteArray): CardTables {
+            val samples = ByteArray(SAMPLES * SAMPLE)
+            val instruments = ByteArray(INSTRUMENTS * INSTRUMENT)
+            var at = 0
+            while (at + HEAD <= part.size) {
+                val number = part.u8(at)
+                val path = at + HEAD
+                val end = path + part.u8(at + HEAD - 1)
+                if (end == path || end > part.size) break
+                val instrument = number - 0x80
+                if (number < SAMPLES && end - path < SAMPLE_PATH) {
+                    part.copyInto(samples, number * SAMPLE, path, end)
+                    // (the number of LOOM-8's own stays 0: it finds the file by its path, and a renamed one by its size and date)
+                    part.copyInto(samples, number * SAMPLE + SAMPLE_SIZE, at + 1, at + 9)
+                } else if (instrument in 0 until INSTRUMENTS && end - path < INSTRUMENT) {
+                    part.copyInto(instruments, instrument * INSTRUMENT, path, end)
+                }
+                at = end
+            }
+            fun ByteArray.orNone() = if (any { it != 0.toByte() }) this else ByteArray(0)
+            return CardTables(samples.orNone(), instruments.orNone())
+        }
 
         /** Null for a section cut short. */
         fun ofSection(section: ByteArray): CardTables? {
