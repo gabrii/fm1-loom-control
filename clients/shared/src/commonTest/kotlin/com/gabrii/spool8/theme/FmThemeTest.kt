@@ -127,8 +127,8 @@ class FmThemeTest {
         assertEquals(listOf("tape_deck", "blueprint", "bw"), Themes.originals.map { it.id })
         assertEquals(Themes.originals + Themes.POUNAMU, Themes.shipped)
         assertEquals("samfleury", Themes.POUNAMU.by)
-        assertEquals(Themes.POUNAMU, Themes.find("pounamu"))
-        assertNull(Themes.find(null))
-        assertNull(Themes.find("one that was removed"))
+        assertEquals(Themes.BLUEPRINT, Themes.original("blueprint"))
+        assertNull(Themes.original("pounamu"))
+        assertNull(Themes.original(null))
     }
 }

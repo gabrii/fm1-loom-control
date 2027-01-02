@@ -5,6 +5,8 @@ import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.asyncTest
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.FmTheme
+import com.gabrii.spool8.theme.Themes
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.test.Test
@@ -41,6 +43,31 @@ class MirrorCoreTest {
             assertEquals(null, opened.build)
             opened.close()
         }
+    }
+
+    @Test
+    fun theyDrawAThemeWithNoFm1() = asyncTest {
+        for (edition in MirrorEdition.entries) {
+            val core = ownCore(edition)
+            fun drawn(page: Int, theme: FmTheme): List<Short> {
+                assertTrue("$edition, page $page", core.sample(page, theme.toBytes()))
+                val words = core.frame(0)
+                assertTrue("$edition, page $page: $words words", words > 200)
+                assertEquals("nothing to ask", null, core.ask())
+                return core.list.take(words)
+            }
+            val pages = (0 until MirrorCore.SAMPLES).map { drawn(it, Themes.BW.theme) }
+            assertEquals("$edition: each page is another", MirrorCore.SAMPLES, pages.toSet().size)
+            for (page in pages.indices) {
+                assertTrue("$edition: in its colors", drawn(page, Themes.POUNAMU.theme) != pages[page])
+                assertEquals("$edition: and always the same", pages[page], drawn(page, Themes.BW.theme))
+            }
+            // an FM-1 linked after it has its own screen, all of it
+            checkCore(edition, core)
+        }
+        val release = openedCore(MirrorEdition.STANDARD)
+        assertEquals(false, release.sample(0, Themes.BW.theme.toBytes()))
+        release.close()
     }
 
     @Test

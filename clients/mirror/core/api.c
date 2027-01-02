@@ -850,6 +850,8 @@ API uint8_t *mir_io(void)
     return io;
 }
 
+#include "sample.h"
+
 /* the i-th chunk of what may be asked for ahead: MIR_N none there, ~0 no more */
 NOTRACE static uint32_t ahead(uint32_t i)
 {
@@ -988,7 +990,7 @@ __attribute__((used, visibility("default"))) const mir_core_t mir_card =
 #else
 __attribute__((used, visibility("default"))) const mir_core_t mir_std =
 #endif
-    {mir_reset, mir_feed, mir_frame, mir_list, mir_ask, mir_waits, SPOOL_BUILD};
+    {mir_reset, mir_feed, mir_frame, mir_list, mir_ask, mir_waits, SPOOL_BUILD, mir_sample};
 #endif
 #ifdef MIR_PLAY                                      /* (host_mirror.h: what a wait is made of, what a wrong picture lacks) */
 API const char *mir_name(int i, int *at)             /* a chunk's run, and its place in it */

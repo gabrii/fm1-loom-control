@@ -11,7 +11,7 @@ internal class BrowserFileExchange : FileExchange {
     }
 
     override suspend fun take(): TakenFile? {
-        val file = choose(".loom8,.bin").result() ?: return null
+        val file = choose(".loom8,.bin,.thm").result() ?: return null
         if (file.size > MOST_TAKEN) throw tooLarge()
         return try {
             TakenFile(file.name, bytesInPiecesOf(bytesIn(file).result()))

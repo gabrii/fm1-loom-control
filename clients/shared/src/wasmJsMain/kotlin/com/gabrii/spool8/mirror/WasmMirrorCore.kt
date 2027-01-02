@@ -13,7 +13,7 @@ import kotlin.js.Promise
  */
 private external interface CoreExports : JsAny
 
-private class WasmMirrorCore(private val core: CoreExports, isOwn: Boolean) : MirrorCore {
+private class WasmMirrorCore(private val core: CoreExports, private val isOwn: Boolean) : MirrorCore {
     override val build: Int? = if (isOwn) called(core, "mir_build", 0, 0, 0) else null
     override val list = ShortArray(MirrorCore.LIST_MAX)
     private val io = called(core, "mir_io", 0, 0, 0)
@@ -53,6 +53,12 @@ private class WasmMirrorCore(private val core: CoreExports, isOwn: Boolean) : Mi
     override fun ask(): ByteArray? {
         val n = call("mir_ask", io).coerceAtMost(IO_BYTES)
         return if (n > 0) ByteArray(n) { byteAt(core, io + it).toByte() } else null
+    }
+
+    override fun sample(page: Int, theme: ByteArray): Boolean {
+        if (!isOwn || hasFailed) return false
+        putBytes(core, io, theme.toJs(), theme.size.coerceAtMost(IO_BYTES))
+        return fedOf(call("mir_sample", page, io)) == MirrorCore.Fed.RUNNING
     }
 
     override fun isWaiting(): Boolean = call("mir_waits") > 0
