@@ -491,6 +491,35 @@ class BackupKeeperTest {
     }
 
     @Test
+    fun nothingLeadsAwayOnlyWhileAFullBackupIsWritten() = run {
+        val all = take("All.bin", FULL)
+        val gig = take("Gig.loom8", whole)
+        val held = ArrayList<Boolean>()
+        val watch: () -> Unit = { held += state.work!!.mustNotStop }
+        full.onStep = watch
+        backup.onStep = watch
+        suspend fun restore(entry: LibraryEntry): List<Boolean> {
+            held.clear()
+            model.restore(entry.id)
+            settle()
+            assertNull(state.work) // (it asks)
+            model.answer(true)
+            settle()
+            assertNull(state.work) // (back, refused or cut off: at once)
+            return held.toList()
+        }
+        val lookedAndWritten = listOf(false, true, true, true, true)
+        assertEquals(lookedAndWritten, restore(all))
+        assertFalse(true in restore(gig))
+        full.refusal = FullRestoreException("No.", isCutOff = false)
+        assertEquals(listOf(false), restore(all))
+        full.refusal = null
+        full.unplugsAfter = 2
+        assertEquals(listOf(false, true, true), restore(all))
+        assertEquals(1, state.unfinished.size)
+    }
+
+    @Test
     fun whenTheNoteCannotBeWrittenNothingIsBegun() = run {
         val entry = take("All.bin", FULL)
         model.restore(entry.id)
