@@ -15,6 +15,7 @@ import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.wallClock
+import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.update.UpdateState
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** [BackupsModel] on the [Library], with [backup] and [full] to talk with the FM-1. */
+/** [BackupsModel] on the [Library], with [backup] and [full] to talk with the FM-1, and [farBackup] to save it over Bluetooth. */
 class BackupKeeper(
     scope: CoroutineScope,
     private val fm1: Fm1Work,
@@ -35,6 +36,7 @@ class BackupKeeper(
     exchange: FileExchange,
     files: HubFiles,
     private val backup: Fm1Backup,
+    private val farBackup: suspend (line: Fm1Line, onProgress: (Float) -> Unit) -> SavedBackup,
     private val full: Fm1FullRestore,
     /** For a note of its own: which full backups were begun and not finished. */
     private val store: FileStore,
@@ -72,7 +74,7 @@ class BackupKeeper(
         val isSame = there.transport == was.fm1.transport && there.firmware == was.fm1.firmware
         was.copy(
             entries = library.entries.value.filter { it.what.kind != EntryKind.PROJECT },
-            cannotSave = there.whyNot(BACKUPS, needsCable = true),
+            cannotSave = there.whyNot(BACKUPS),
             fm1 = there,
             needsBootloader = was.needsBootloader && isSame,
             unfinished = begun.mapNotNull { b -> library.entries.value.firstOrNull { it.id == b.entry } }
@@ -110,13 +112,19 @@ class BackupKeeper(
 
     override fun save() {
         if (_state.value.cannotSave != null || asked != null) return
-        start(BackupWork(isRestore = false, progress = 0f)) {
+        start(BackupWork(isRestore = false, progress = 0f, isFar = fm1.now.value.transport == ActiveFm1Transport.BLUETOOTH)) {
             val runs = fm1.now.value.firmware
-            val file = fm1.use(LineUse.ALONE) { backup.save(this, ::progress) }
-            val contents = files.contentsOf(file)
+            val saved = fm1.use(LineUse.ALONE) {
+                if (transport == ActiveFm1Transport.BLUETOOTH) {
+                    farBackup(this, ::progress)
+                } else {
+                    backup.save(this, ::progress).let { SavedBackup(it, files.notesOnSaved(it)) }
+                }
+            }
+            val contents = files.contentsOf(saved.file)
             val name = "Backup ${wallClock(now()).date}"
-            library.add(contents.entry(name, runs?.name, runs?.version), file)
-            (listOf("\"$name\" is saved here.") + files.notesOnSaved(file)).joinToString(" ")
+            library.add(contents.entry(name, runs?.name, runs?.version), saved.file)
+            (listOf("\"$name\" is saved here.") + saved.notes).joinToString(" ")
         }
     }
 

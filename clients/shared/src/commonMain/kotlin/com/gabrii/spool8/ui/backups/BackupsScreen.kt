@@ -46,6 +46,8 @@ import com.gabrii.spool8.backup.BackupWork
 import com.gabrii.spool8.backup.BackupsModel
 import com.gabrii.spool8.backup.BackupsState
 import com.gabrii.spool8.backup.UnfinishedRestore
+import com.gabrii.spool8.backup.meanwhile
+import com.gabrii.spool8.backup.overBluetooth
 import com.gabrii.spool8.backup.whyNotRemoved
 import com.gabrii.spool8.backup.whyNotRestored
 import com.gabrii.spool8.library.EntryKind
@@ -135,7 +137,7 @@ private fun Top(state: BackupsState, palette: SpoolUiPalette, model: BackupsMode
     val said = state.error ?: state.note
     if (said != null) Said(said, isError = state.error != null, palette, model::dismiss)
     if (work != null) {
-        Working(work.inWords(), work.progress, work.meanwhile(), palette)
+        Working(work.inWords(), work.progress, state.meanwhile(work), palette)
     } else {
         val who = if (state.unfinished.size > 1) "An FM-1" else "Your FM-1"
         state.unfinished.forEach { Unfinished(it, who, palette, { model.restore(it.entry.id) }, { model.forget(it.entry.id) }) }
@@ -146,6 +148,7 @@ private fun Top(state: BackupsState, palette: SpoolUiPalette, model: BackupsMode
                 PageButton("Add a file", palette, model::take, Modifier.weight(1f))
             }
             state.cannotSave?.let { Saying(it, palette) }
+            state.overBluetooth()?.let { Saying(it, palette) }
         }
     }
     RowText(platformWords.keptHere, palette, maxLines = 4)
@@ -159,12 +162,6 @@ private fun BackupWork.inWords(): String {
         isRestore -> "Putting \"$name\" back…"
         else -> "Saving everything on the FM-1…"
     }
-}
-
-private fun BackupWork.meanwhile(): String = when {
-    isLooking -> "Nothing changes on the FM-1 yet."
-    isRestore -> "Keep the cable in and the FM-1 switched on."
-    else -> "Keep the cable in."
 }
 
 /** All that there is while it goes on: nothing to tap, and no way back. */

@@ -2,6 +2,7 @@ package com.gabrii.spool8.update.install
 
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
@@ -48,10 +49,12 @@ private val ASK_VERSION = byteArrayOf(0xF0.toByte(), 0x7D, 0x4C, 0x50, 1, LcpCon
  * the name it had before.
  */
 suspend fun identify(line: Fm1Line, speaksLcp: Boolean? = null, usbName: String? = null): Fm1Firmware? {
-    // (nobody answers an installer over Bluetooth)
-    val who = if (line.transport == ActiveFm1Transport.BLUETOOTH) null else line.askIdentity(tries = 2)
     val isSpool8 = speaksLcp ?: usbName.orEmpty().contains("SPOOL-8", ignoreCase = true)
-    if (who == null && speaksLcp != true && line.transport != ActiveFm1Transport.BLUETOOTH) return null
+    // (nobody answers an installer over Bluetooth)
+    val isFar = line.transport == ActiveFm1Transport.BLUETOOTH
+    if (isFar) line.askLoom(isSpool8)?.let { return it }
+    val who = if (isFar) null else line.askIdentity(tries = 2)
+    if (who == null && speaksLcp != true && !isFar) return null
     // (it's no install that was cut off, but a full backup, and it leaves by itself)
     if (who?.text == HELPER_IDENTITY && line.askHelper() != null) {
         return Fm1Firmware(FirmwareMaker.OTHER, "M-Flasher's helper", identity = who.text)
@@ -101,6 +104,36 @@ internal fun firmwareOf(who: FirmwareIdentity?, called: String?, isSpool8: Boole
 private const val LOOM = "LOOM-8"
 private val NAME_AND_VERSION = Regex("(.*\\S)\\s+v?(\\d\\S*)")
 private val MVAVES_VERSION = Regex("FM-1_(?:0|80000)(\\d\\d)")
+
+/**
+ * What SPOOL-8 and LOOM-8 call themselves to the page for samples, "LOOM-8 SD 0.48": over Bluetooth too since they know the messages
+ * for projects. Null for no answer.
+ */
+private suspend fun Fm1Line.askLoom(isSpool8: Boolean): Fm1Firmware? {
+    forget()
+    repeat(2) {
+        send(ASK_LOOM)
+        answer(500, ::loomIn)?.let { (isSd, version) ->
+            return Fm1Firmware(
+                maker = if (isSpool8) FirmwareMaker.SPOOL8 else FirmwareMaker.FM1_BASE,
+                name = if (isSpool8) "SPOOL-8" else LOOM,
+                version = version,
+                edition = if (isSd) MirrorEdition.SD_CARD else MirrorEdition.STANDARD,
+            )
+        }
+    }
+    return null
+}
+
+private val ASK_LOOM = byteArrayOf(0xF0.toByte(), 0x7D, 0x46, 0x4C, 1, 0xF7.toByte())
+private val LOOMS_NAME = Regex("$LOOM (SD )?(\\S+)")
+
+/** Whether it's the SD edition, and its version, which a build of one's own doesn't have. */
+private fun loomIn(message: ByteArray): Pair<Boolean, String?>? {
+    if (message.size < 7 || (0..4).any { message[it] != ASK_LOOM[it] }) return null
+    val name = message.slice(5 until message.size - 1).takeWhile { it.toInt() != 0 }.toByteArray().decodeToString()
+    return LOOMS_NAME.matchEntire(name)?.let { it.groupValues[1].isNotEmpty() to it.groupValues[2].takeIf { v -> v[0].isDigit() } }
+}
 
 /**
  * The name and version a firmware gives a screen reader (fm1-reader's PROTOCOL.md: F0 7D 53 52, HELLO, its version, F7; the

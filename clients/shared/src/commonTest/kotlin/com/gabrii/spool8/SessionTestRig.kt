@@ -197,8 +197,21 @@ internal class FakeBle(private val listener: BleMidiLink.Listener, private val w
         if (was) listener.onBleStateChanged(BleConnectionState.DISCONNECTED, "FM-1", ADDRESS, 20, null)
     }
 
+    /** What takes each message that is sent. */
+    var onSent: (ByteArray) -> Unit = {}
+
     override fun sendMidi(message: ByteArray) {
-        if (ready) wire.log.add("ble" to message.copyOf())
+        if (!ready) return
+        wire.log.add("ble" to message.copyOf())
+        onSent(message)
+    }
+
+    fun says(message: ByteArray) = listener.onBleMidiMessageReceived(message)
+
+    /** Out of reach: nobody asked for that. */
+    fun lose() {
+        ready = false
+        listener.onBleStateChanged(BleConnectionState.DISCONNECTED, "FM-1", ADDRESS, 20, "BLE disconnected")
     }
 
     override fun destroy() = disconnect(clearTarget = true)
