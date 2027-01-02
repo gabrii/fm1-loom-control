@@ -121,10 +121,7 @@ class FirmwarePackage private constructor(
             if (file.size < BLOCKS * BLOCK + HEADER) damaged("too short")
             val letters = (0 until BLOCKS).map { it to file.u8(it * BLOCK + KEPT) }.filter { it.second != NO_LETTER }
             val identity = letters.map { (i, letter) -> ((letter - i - 1) and 0xFF).toChar() }.joinToString("")
-            val image = ByteArray(file.size - BLOCKS)
-            for (i in 0 until BLOCKS) file.copyInto(image, i * KEPT, i * BLOCK, i * BLOCK + KEPT)
-            file.copyInto(image, BLOCKS * KEPT, BLOCKS * BLOCK)
-
+            val image = imageIn(file)
             val firmware = FirmwarePackage(identity, sha256Hex(file), image, partsOf(image))
             val mvaves = MVAVES_FILES[identity]
             if (mvaves != null && mvaves != (file.size to firmware.sha256)) damaged("it isn't M-VAVE's $identity")
@@ -133,6 +130,13 @@ class FirmwarePackage private constructor(
                 throw InstallException(InstallProblem.WRONG_PACKAGE, "$identity has no update loader for the FM-1")
             }
             return firmware
+        }
+
+        /** [file] without the identity's letters: what an FM-1 reads. */
+        internal fun imageIn(file: ByteArray): ByteArray {
+            val image = ByteArray(file.size - BLOCKS)
+            for (i in 0 until BLOCKS) file.copyInto(image, i * KEPT, i * BLOCK, i * BLOCK + KEPT)
+            return file.copyInto(image, BLOCKS * KEPT, BLOCKS * BLOCK)
         }
 
         private fun partsOf(image: ByteArray): List<Part> {

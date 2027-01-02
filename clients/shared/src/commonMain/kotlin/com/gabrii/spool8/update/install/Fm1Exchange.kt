@@ -2,6 +2,7 @@ package com.gabrii.spool8.update.install
 
 import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.le16
 import com.gabrii.spool8.link.le32
@@ -96,6 +97,126 @@ internal class ReadRequest private constructor(private val flag: Int, val at: Lo
         }
     }
 }
+
+/**
+ * Gives the FM-1 what it reads of [image], until it reads [finish], with [beforeTheEnd] before that is answered; [fail] ends it
+ * otherwise. The update loader may also ask for whole sectors and their table, whether it agreed on a fast install now or is in
+ * one from before, and it says how far it compared.
+ *
+ * @param isFast a loader that reads a sector at a time gets it at once.
+ * @param onSilence after [SILENCE] without a word: true when it went on from there.
+ */
+internal suspend fun Fm1Line.serve(
+    image: ByteArray,
+    finish: Long,
+    idleMs: Long,
+    fail: (InstallProblem, String) -> Nothing,
+    isLoader: Boolean = false,
+    isFast: () -> Boolean = { false },
+    beforeTheEnd: suspend () -> Unit = {},
+    onSilence: suspend () -> Boolean = { false },
+    onCompared: (Int, Int) -> Unit = { _, _ -> },
+    onRead: (ReadRequest) -> Unit = {},
+) {
+    fun askedFor(request: ReadRequest): Nothing = fail(InstallProblem.BAD_REQUEST, "${request.at.toString(16)}+${request.size}")
+    var heardAt = nowMs()
+    var silentSince = heardAt
+    while (true) {
+        val message = next(1_000)
+        if (message == null) {
+            if (nowMs() - heardAt > idleMs) fail(InstallProblem.STOPPED, "")
+            if (nowMs() - silentSince > SILENCE) {
+                if (onSilence()) heardAt = nowMs()
+                silentSince = nowMs()
+            }
+            continue
+        }
+        val request = ReadRequest.of(message)
+        if (request == null) {
+            val said = if (isLoader) Fm1Frame.of(message) else null
+            if (said != null && said.cmd == CMD_COMPARED && said.body.size == 4) {
+                heardAt = nowMs()
+                silentSince = heardAt
+                onCompared(said.body.u16(0), said.body.u16(2))
+            }
+            continue
+        }
+        heardAt = nowMs()
+        silentSince = heardAt
+        if (request.at == finish) {
+            beforeTheEnd()
+            send(request.answer(SUCCESS, flag = 0))
+            return
+        }
+        if (answerTheEnd(request)) continue
+        val bytes = if (isLoader && request.at in TABLE until TABLE_END) {
+            val at = request.at - TABLE
+            val n = request.size / TABLE_ENTRY
+            val isWhole = n > 0 && request.size % TABLE_ENTRY == 0 && request.size <= SECTOR
+            if (!isWhole || at + n * SECTOR > image.size) askedFor(request)
+            sectorTable(image, at.toInt(), n)
+        } else {
+            val most = if (isLoader) SECTOR else CLASSIC_READ
+            if (request.size > most || request.at + request.size > image.size) askedFor(request)
+            image.copyOfRange(request.at.toInt(), request.at.toInt() + request.size)
+        }
+        if (!isFast()) pause(10)
+        send(request.answer(bytes))
+        onRead(request)
+    }
+}
+
+/** The FM-1 has all it needs, and asks once more before it goes on. */
+private fun Fm1Line.answerTheEnd(request: ReadRequest): Boolean {
+    if (request.at != STAGED && request.at != WRITTEN) return false
+    send(request.answer(SUCCESS, flag = 0))
+    return true
+}
+
+/**
+ * The FM-1 once it's back from a restart as [wanted]: asked again and again, since it may be slow to begin with. It restarts
+ * once it has heard the answer to its last question, or after a minute without: that is answered here again, and as long as it
+ * hasn't gone it's waited for. [onSeen] is told what answers meanwhile, and of nothing. [beforeEachLook] may throw.
+ */
+internal suspend fun Fm1Line.waitFor(
+    ms: Long,
+    beforeEachLook: () -> Unit = {},
+    onSeen: (FirmwareIdentity?) -> Unit = {},
+    wanted: (FirmwareIdentity) -> Boolean,
+): FirmwareIdentity? {
+    val begin = nowMs()
+    var end = begin + ms
+    var hasGone = false
+    fun onOther(message: ByteArray) {
+        ReadRequest.of(message)?.let { answerTheEnd(it) }
+    }
+    onSeen(null)
+    while (nowMs() < end) {
+        beforeEachLook()
+        try {
+            val seen = askIdentity(tries = 2, ::onOther)
+            onSeen(seen)
+            seen?.takeIf(wanted)?.let { return it }
+            if (!hasGone && seen != null) end = begin + maxOf(ms, ASKS_FOR)
+            answer<Unit>(1_000) { message ->
+                onOther(message)
+                null
+            }
+        } catch (_: LineLostException) {
+            hasGone = true
+            end = minOf(nowMs(), begin + ASKS_FOR) + ms
+            onSeen(null)
+            if (!awaitRestart(end - nowMs())) return null
+        }
+    }
+    return null
+}
+
+/** A read the FM-1 gets no answer to is over after 15 s. */
+private const val SILENCE = 20_000L
+
+/** How long the FM-1 asks its last question, four times 15 s, and what it needs after that. */
+private const val ASKS_FOR = 75_000L
 
 /**
  * Asks the loader for the fast install: it compares a table of the firmware's sectors first and asks for those that differ, a

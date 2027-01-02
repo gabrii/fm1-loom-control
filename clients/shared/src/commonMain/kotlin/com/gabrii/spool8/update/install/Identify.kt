@@ -6,6 +6,8 @@ import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.LinkedFirmware
+import com.gabrii.spool8.update.fullbackup.HELPER_IDENTITY
+import com.gabrii.spool8.update.fullbackup.askHelper
 
 /**
  * As [identify] below, with what the session was [told] over its own link (SpoolSession.firmware, looked at before the line took the
@@ -50,6 +52,10 @@ suspend fun identify(line: Fm1Line, speaksLcp: Boolean? = null, usbName: String?
     val who = if (line.transport == ActiveFm1Transport.BLUETOOTH) null else line.askIdentity(tries = 2)
     val isSpool8 = speaksLcp ?: usbName.orEmpty().contains("SPOOL-8", ignoreCase = true)
     if (who == null && speaksLcp != true && line.transport != ActiveFm1Transport.BLUETOOTH) return null
+    // (it's no install that was cut off, but a full backup, and it leaves by itself)
+    if (who?.text == HELPER_IDENTITY && line.askHelper() != null) {
+        return Fm1Firmware(FirmwareMaker.OTHER, "M-Flasher's helper", identity = who.text)
+    }
     val loom = who?.let { LoomIdentity.of(it.text) }
     val isSilent = who != null && (who.isLoader || who.isMvaves) // (to a screen reader)
     val calledItself = if (isSilent || loom?.version != null) null else line.askReaderName()

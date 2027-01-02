@@ -1,57 +1,22 @@
 package com.gabrii.spool8.update.install
 
-import com.gabrii.spool8.engine.ActiveFm1Transport
-import com.gabrii.spool8.link.Fm1Line
-import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.mirror.MirrorEdition
-import com.gabrii.spool8.protocol.MidiStreamParser
 import java.io.File
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import org.junit.Assume.assumeTrue
 
 /**
  * The FM-1's own updater and update loader (felucca-bsp's C, on a pipe: tests/install/updater_pipe.c and
  * base/bsp/tests/ldr_pipe.c) take an install from this app and one from the site's JavaScript, and both must send the FM-1 the
  * same messages in the same order.
  */
-class RealUpdateTest {
-    private val root = File("../..").canonicalFile
-    private val dir = File(System.getProperty("java.io.tmpdir"), "spool8-install-${ProcessHandle.current().pid()}").apply { mkdirs() }
-
-    private fun has(program: String) = System.getenv("PATH").orEmpty().split(':').any { File(it, program).canExecute() }
-
-    private fun run(vararg command: String): List<String> {
-        val p = program(command.toList()).start()
-        val said = p.inputStream.bufferedReader().readLines()
-        assertEquals(0, p.waitFor(), command.take(4).joinToString(" "))
-        return said
-    }
-
-    private fun cc(name: String, source: String, vararg flags: String): String {
-        val out = File(dir, name)
-        val common = arrayOf("-std=c11", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE", "-O1", "-w", "-I$root/base/bsp/chip")
-        run("cc", *common, *flags, "-o", out.path, source)
-        return out.path
-    }
-
-    /** Left out on a computer without them, but never in silence where every change is checked. */
-    private fun needs(vararg programs: String) {
-        val missing = programs.filterNot(::has) + listOfNotNull("the submodule base".takeIf { !File(root, "base/bsp/chip/ota.c").exists() })
-        if (System.getenv("CI") != null) assertEquals(emptyList(), missing, "missing here")
-        assumeTrue("needs $missing", missing.isEmpty())
-    }
-
+class RealUpdateTest : RealPrograms() {
     /** ldr_pipe.c as another edition's loader: what it lets the loader write ends at the standard one's. */
     private fun loaderEndingAt(appEnd: Int, isFast: Boolean): String {
         val name = "loader-${appEnd.toString(16)}-$isFast"
@@ -214,8 +179,8 @@ class RealUpdateTest {
         }.forEach { (case, site, app) ->
             val (said, asked) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
             val (all, told) = app.get(120, TimeUnit.SECONDS)
-            // (a waiting loader is first asked where it ends, which the site leaves out)
-            val first = if (case.isWaiting) 1 + 11 * 5 else 0
+            // (a waiting loader is first asked whether it's a full backup's helper, and where it ends: the site leaves that out)
+            val first = if (case.isWaiting) 3 + 11 * 5 else 0
             assertTrue(all.take(first).none { it.length > 2 * 1_300 }, case.name)
             val sent = if (case.isWaiting) all.take(1) + all.takeLast(asked.size - 1) else all
             assertTrue(all.size <= asked.size + first, "${case.name}: ${all.size} and ${asked.size}")
@@ -232,15 +197,6 @@ class RealUpdateTest {
                 if (!case.isMvaves) assertContentEquals(resources.toList(), now.slice(0xAB000 until 0xAB000 + resources.size), case.name)
             }
         }
-    }
-
-    @AfterTest
-    fun clean() {
-        dir.deleteRecursively()
-    }
-
-    private fun <T> inBackground(work: () -> T): CompletableFuture<T> = CompletableFuture<T>().also { done ->
-        thread(isDaemon = true) { runCatching(work).fold(done::complete, done::completeExceptionally) }
     }
 
     /** What is said of the way: each step with its first and its last percent, in whole ones. */
@@ -270,80 +226,5 @@ class RealUpdateTest {
         assertEquals(file.identity, installed.identity)
         assertNull(installed.missing)
         return fm1.sent to steps(said)
-    }
-}
-
-/** (A classic install answers the loader's first read after 2 s: its three tries have to last, as the FM-1's of 5 s do.) */
-private fun program(command: List<String>) = ProcessBuilder(command).directory(File("../..").canonicalFile)
-    .redirectError(ProcessBuilder.Redirect.INHERIT).apply { environment()["LDR_PIPE_TRY_MS"] = "3000" }
-
-/** An FM-1 that is another program after each restart, on its pipes. */
-private class PipeFm1(lives: List<List<String>>, private val cable: (ByteArray) -> Boolean = { true }) : Fm1Line {
-    private val left = ArrayDeque(lives)
-    private val heard = LinkedBlockingQueue<ByteArray>()
-    private val starts = LinkedBlockingQueue<Unit>()
-
-    @Volatile private var life: Process? = null
-    val sent = mutableListOf<String>()
-
-    init {
-        begin()
-        starts.take()
-    }
-
-    private fun begin() {
-        val now = program(left.removeFirstOrNull() ?: return).start()
-        life = now
-        starts.put(Unit)
-        thread(isDaemon = true) {
-            val parser = MidiStreamParser()
-            val piece = ByteArray(1_024)
-            while (true) {
-                val n = now.inputStream.read(piece)
-                if (n < 0) break
-                parser.feed(piece, 0, n) { heard.put(it) }
-            }
-            life = null
-            Thread.sleep(300)
-            begin()
-        }
-    }
-
-    fun close() {
-        left.clear()
-        life?.destroy()
-    }
-
-    override val transport get() = if (life == null) ActiveFm1Transport.NONE else ActiveFm1Transport.USB
-    override fun nowMs(): Long = System.nanoTime() / 1_000_000
-
-    override fun send(message: ByteArray) {
-        val to = life?.outputStream ?: throw LineLostException()
-        sent.add(message.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') })
-        if (!cable(message)) return
-        to.write(message)
-        to.flush()
-    }
-
-    override suspend fun next(timeoutMs: Long): ByteArray? {
-        val end = nowMs() + timeoutMs
-        while (true) {
-            heard.poll(minOf(20, maxOf(0, end - nowMs())), TimeUnit.MILLISECONDS)?.let { return it }
-            if (life == null) throw LineLostException()
-            if (nowMs() >= end) return null
-        }
-    }
-
-    override fun forget() = heard.clear()
-
-    /** (The classic install's 10 ms before each answer, a few thousand of them, left out.) */
-    override suspend fun pause(ms: Long) {
-        if (ms > 10) Thread.sleep(ms)
-    }
-
-    override suspend fun awaitRestart(timeoutMs: Long): Boolean {
-        starts.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: return false
-        heard.clear()
-        return true
     }
 }

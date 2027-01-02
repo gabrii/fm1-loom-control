@@ -37,6 +37,9 @@ private object NoUpdate : UpdateModel {
     override val state = MutableStateFlow(UpdateState())
     override fun check() = Unit
     override fun install(edition: MirrorEdition) = Unit
+    override fun answer(yes: Boolean) = Unit
+    override fun saveCopy() = Unit
+    override fun cancel() = Unit
     override fun later() = Unit
     override fun dismiss() = Unit
 }

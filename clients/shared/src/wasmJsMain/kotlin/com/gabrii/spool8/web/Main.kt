@@ -28,6 +28,7 @@ import kotlinx.browser.document
 import kotlinx.browser.window
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.preloadFont
+import org.w3c.dom.events.Event
 
 /** The browser's app: one session for as long as the page is open. */
 private class SpoolWebApp {
@@ -68,6 +69,8 @@ private class SpoolWebApp {
             session.setUiVisible(isPageVisible())
             if (isPageVisible() && keepsScreenOn) keepScreenOn(true) // (the browser lets go of it with the page)
         }
+        // (the FM-1 would be left in the middle of an install or a copy)
+        window.addEventListener("beforeunload") { if (session.fm1.isTaken.value) askBeforeLeaving(it) }
         // The goodbye goes out before the page is gone; one that comes back from the browser's memory links again
         var isPaused = false
         window.addEventListener("pagehide") {
@@ -119,6 +122,9 @@ private fun focusApp(): Unit = js(
         if (canvas) canvas.focus();
     }""",
 )
+
+/** The browser asks, in its own words, whether the page is really to be closed or loaded again. */
+private fun askBeforeLeaving(event: Event): Unit = js("{ event.preventDefault(); event.returnValue = true; }")
 
 private fun isPageVisible(): Boolean = js("document.visibilityState === 'visible'")
 

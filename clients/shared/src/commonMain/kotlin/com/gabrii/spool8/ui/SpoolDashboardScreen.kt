@@ -91,6 +91,7 @@ import com.gabrii.spool8.engine.TrackRowUi
 import com.gabrii.spool8.engine.TrackStatusKind
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import com.gabrii.spool8.ui.update.UpdateSignPlace
 import kotlin.math.roundToInt
 
 /**
@@ -531,6 +532,8 @@ private fun HeaderBar(
                 )
             }
         }
+
+        UpdateSignPlace(palette)
 
         Spacer(modifier = Modifier.width(5.dp))
 

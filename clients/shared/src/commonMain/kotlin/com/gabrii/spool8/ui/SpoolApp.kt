@@ -22,7 +22,10 @@ import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.session.SpoolSession
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import com.gabrii.spool8.ui.update.LocalUpdateSign
 import com.gabrii.spool8.ui.update.UpdateScreen
+import com.gabrii.spool8.ui.update.UpdateSignAction
+import com.gabrii.spool8.update.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -48,6 +51,8 @@ private val noConfig = MutableStateFlow(SpoolConfig())
 private val noApc = MutableStateFlow(ApcUi())
 private val noMirror = MutableStateFlow(MirrorPicture())
 private val noMirrorStatus = MutableStateFlow(MirrorStatus.WAITING)
+private val noUpdate = MutableStateFlow(UpdateState())
+private val notTaken = MutableStateFlow(false)
 
 /** The whole app, on any platform. [svc] is null until the platform has it running. */
 @Composable
@@ -108,7 +113,13 @@ private fun SpoolScreens(
         onDispose { if (isMirrorShown) svc?.setMirrorShown(false) }
     }
 
-    LaunchedEffect(config.keepScreenOn) { onKeepScreenOn(config.keepScreenOn) }
+    // (only these two: how far an install is changes many times a second)
+    val update = hub?.update?.state ?: noUpdate
+    val sign by remember(update) { update.map { it.sign }.distinctUntilChanged() }.collectAsState(null)
+    val isInstalling by remember(update) { update.map { it.work?.isRunning == true }.distinctUntilChanged() }.collectAsState(false)
+
+    val isScreenKeptOn = config.keepScreenOn || isInstalling
+    LaunchedEffect(isScreenKeptOn) { onKeepScreenOn(isScreenKeptOn) }
 
     // (the session looks for the FM-1 by itself while this is open)
     val isDevicesOpen = app.activeOverlayTab == ControlCenterTab.DEVICES && hasBtPermissions
@@ -147,8 +158,9 @@ private fun SpoolScreens(
         )
     }
 
+    val signAction = remember(sign) { sign?.let { UpdateSignAction(it) { app.showUpdate = true } } }
     Box(modifier = Modifier.fillMaxSize().then(keyboard)) {
-        SpoolDashboardScreen(
+        CompositionLocalProvider(LocalUpdateSign provides signAction) { SpoolDashboardScreen(
             state = dashboard,
             activeTransport = connection.activeFm1Transport,
             bridgeStopped = connection.bridgeStopped,
@@ -191,7 +203,7 @@ private fun SpoolScreens(
                     MirrorView(picture, status, palette, dashboard.pages, onNavigate, place, knobs)
                 },
             ),
-        )
+        ) }
 
         dashboard.menu?.let { menu ->
             BackHandler(enabled = !isOverlaid) { svc?.withEngine { menuBack() } }
@@ -247,6 +259,7 @@ private fun SpoolScreens(
                         app.activeOverlayTab = null
                         app.showUpdate = true
                     },
+                    isFm1Busy = (svc?.fm1?.isTaken ?: notTaken).collectAsState().value,
                 )
             }
         }

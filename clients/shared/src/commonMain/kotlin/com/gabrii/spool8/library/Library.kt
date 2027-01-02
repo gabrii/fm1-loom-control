@@ -1,6 +1,7 @@
 package com.gabrii.spool8.library
 
 import com.gabrii.spool8.mirror.MirrorEdition
+import kotlin.jvm.JvmInline
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 
@@ -44,9 +45,18 @@ data class NewEntry(
     val savedBefore: String? = null,
     /** Of a project: its [com.gabrii.spool8.projects.ProjectSummary.checksum]. Null for anything else, and for what an older app saved. */
     val checksum: Long? = null,
-    /** Of a full backup: the number of the FM-1 it was made from, when it's known. It stays in the app. */
-    val fm1: String? = null,
+    /** Of a full backup: what started that FM-1. */
+    val bootloader: String? = null,
+    /** Of a full backup: the FM-1 it was copied from, which isn't in the file. */
+    val unitId: UnitId? = null,
 )
+
+/** The number of one FM-1, its flash chip's own, in hex. It's private: as a text it doesn't say it. */
+@JvmInline
+@Serializable
+value class UnitId(val hex: String) {
+    override fun toString(): String = "one FM-1"
+}
 
 enum class EntryKind {
     /** What the firmware keeps: a `.loom8` file. */
