@@ -9016,10 +9016,11 @@ void ui_init(void)
  * nothing asked or typed, and the project has a slot; quietly ("unsaved" goes) */
 #define AUTOSAVE_MS 3000u
 #define AUTOSAVE_QUIET 90u                       /* blocks of quiet (256 samples: about 0.5 s) */
+static int ps_busy(void);                        /* (projio.c) a project is coming over SysEx: after it */
 static void autosave(void)
 {
     if (!ui.dirty || (proj.rsv[2] & AUTOSAVE_OFF) || proj_slot >= NPROJ || playing() || seq.rec || seq.rec_wait || ui.ask || lst.open ||
-        ui.btn || ui.keys || plat_ms() - ui.act_t < AUTOSAVE_MS || eng_voices || eng_quiet < AUTOSAVE_QUIET)
+        ui.btn || ui.keys || plat_ms() - ui.act_t < AUTOSAVE_MS || eng_voices || eng_quiet < AUTOSAVE_QUIET || ps_busy())
         return;
 #if LOOM_CARD
     if (card_streaming())                        /* (the card build: not while a card sample sounds) */

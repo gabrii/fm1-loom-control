@@ -217,14 +217,16 @@ static void card_up(void)                           /* the card (or the USB driv
         plat_sd_cache(efx_pool[lent], CARD_CACHE_NB * sizeof efx_pool[0]);
     if (plat_sd_start() == 0)                       /* the card: the slots' files (main loop from here: docs/SD.md) */
     {
-        if (lproj_mount() && boot_none && !ui_dirty()) {   /* the flash held no project (an install of the other build
-                                                     * erases its data), the card does: the one saved last, as at
-                                                     * power-on, while nothing has been changed since */
+        const int m = lproj_mount(), put = m & 2;   /* (put: one came over SysEx for the open slot) */
+        if ((put ? !seq.playing : m && boot_none) && !ui_dirty()) {   /* the flash held no project (an install of the
+                                                     * other build erases its data), the card does: the one saved last,
+                                                     * as at power-on, while nothing has been changed since */
             engine_transport(0);
             engine_panic();
-            project_load(project_last_slot());
+            project_load(put ? proj_slot : project_last_slot());
             after_load();
-        }
+        } else if (put)
+            ps_apart();
         boot_none = 0;
         cse_check();
         clib_scan();
@@ -736,6 +738,7 @@ static void usb_host_poll(void)
 #endif
 void app_frame(void)
 {
+    ps_tick();                                      /* (projio.c: a STAT being answered) */
 #if LOOM_CARD
     {   /* a card stream short of frames: no drawing (the screen shares the card's bus), the input still read, for
          * CS_SCREEN_OFF_MS at most */
@@ -889,6 +892,7 @@ void app_backup_hold(int on)
 }
 void app_backup_restored(void)
 {
+    ps_drop();                                      /* (a project coming meanwhile: its slot has another now) */
 #if LOOM_CARD
     if (lp_card)
         lp_staged(1);                               /* (the projects it staged on the card: current, lproj.c) */

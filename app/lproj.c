@@ -10,12 +10,15 @@
  * is out of reach (project_away): not opened, not saved over; one saved meanwhile stays in the flash until the card is
  * back (lproj_mount). A restore stages the projects as SnKk.NEW (app_backup_put) and makes them current in
  * app_backup_restored; a restore refused or cut off leaves them, dropped at the next mount (a committed restore leaves
- * no project in the flash: then they are made current). A backup with the card out leaves the projects on it out (each
+ * no project in the flash: then they are made current). A project replaced over SysEx comes through the file PUT the same
+ * way, finished at the mount when it was cut off (projio.c). A backup with the card out leaves the projects on it out (each
  * one whole), and a restore of it leaves those as they are. Included by project.c (its io_buf, its object caches). */
 #if LOOM_CARD
 #define LP_DIR CS_DIR "/PROJ"
 #define LP_NAME (sizeof LP_DIR + 11u)
 static uint8_t lp_card;                               /* the card in and read (lproj_mount) */
+static int ps_apply(int now);                         /* (projio.c) a project received over SysEx, made its slot's */
+static void ps_drop(void);                            /* ... one still coming: given up */
 
 static void lp_name(char *p, int slot, int k, int stg)    /* LP_DIR/S1K0 .. S16K6, or LP_DIR/S1K0.NEW (staged) */
 {
@@ -39,6 +42,13 @@ static int lp_in_flash(int slot)                      /* the slot's settings in 
         return 0;
     return PROJ_PLACE(slot) != 0 || h[TAG_AT] >> 4 == slot;   /* (the first place: whichever slot its tag names) */
 }
+static uint8_t lp_err;                                /* a read the card did not answer, since this was cleared (projio.c): not
+                                                       * a file that isn't there, or a damaged one */
+static FRESULT lp_read(FRESULT r)
+{
+    lp_err |= r != FR_OK && r != FR_NO_FILE && r != FR_NO_PATH;
+    return r;
+}
 /* object k of the slot's files: up to max bytes of its payload (all of it checked against its CRC), its length; -1 none */
 static int lp_file_load(int slot, int k, void *dst, uint32_t max, int stg)
 {
@@ -50,12 +60,12 @@ static int lp_file_load(int slot, int k, void *dst, uint32_t max, int stg)
     if (!lp_card)
         return -1;
     lp_name(p, slot, k, stg);
-    if (f_open(&f, p, FA_READ) != FR_OK)
+    if (lp_read(f_open(&f, p, FA_READ)) != FR_OK)
         return -1;
     const uint32_t len = (uint32_t)f_size(&f);
-    if (len >= 4u && len - 4u <= PLAT_STORE_MAX && f_read(&f, c, 4, &got) == FR_OK && got == 4u) {
+    if (len >= 4u && len - 4u <= PLAT_STORE_MAX && lp_read(f_read(&f, c, 4, &got)) == FR_OK && got == 4u) {
         const uint32_t all = len - 4u, m = all < max ? all : max;
-        if (f_read(&f, dst, m, &got) == FR_OK && got == m && (m < all || crc32_of(dst, m) == get32(c)))
+        if (lp_read(f_read(&f, dst, m, &got)) == FR_OK && got == m && (m < all || crc32_of(dst, m) == get32(c)))
             n = (int)m;
     }
     f_close(&f);
@@ -197,19 +207,24 @@ static int lp_copy(int slot)
 }
 static void lproj_saved(int slot) { lp_due = (uint8_t)(slot + 1); }
 void lproj_flush(void) { lproj_tick(0); }         /* the copy due, now (a restore erases the flash's projects) */
+static uint32_t lp_at;                                /* when the last files came from outside (plat_ms) */
+static int lp_arriving(int slot)                      /* files for it came just now: their question is next */
+{
+    return plat_ms() - lp_at < 10000u && lp_foreign(slot);
+}
 void lproj_tick(int busy)                             /* the main loop: a copy due, now, unless the card is busy */
 {
-    static uint32_t seen, at;
+    static uint32_t seen;
     const int s = lp_due - 1;
     const uint32_t c = plat_card_files_changed();
     if (c != seen) {
         seen = c;
-        at = plat_ms();
+        lp_at = plat_ms();
     }
     if (!lp_due || busy || !lp_card)
         return;
-    if (s < NPROJ && plat_ms() - at < 10000u && lp_foreign(s))
-        return;                                       /* (files for it just came from outside: their question is next) */
+    if (s < NPROJ && lp_arriving(s))
+        return;
     if (s < NPROJ && lp_in_flash(s) && lp_copy(s))
         return;                                       /* (tried again on the next pass) */
     lp_due = 0;
@@ -315,6 +330,7 @@ static void lp_staged(int commit)
 int lproj_card(void) { return lp_card; }
 void lproj_gone(void)
 {
+    ps_drop();
     lp_card = 0;
     slot_known = 0;
 }
@@ -341,15 +357,18 @@ static void lp_ident(void)
     f_write(&f, t, sizeof t - 1u, &put);
     f_close(&f);
 }
-/* the card read (app_ui_init): a restore's staged projects settled, then any project the flash holds but the open one
- * moved to the card */
+/* the card read (app_ui_init): a project replaced over SysEx finished, a restore's staged projects settled, then any
+ * project the flash holds but the open one moved to the card. Bit 0: the flash holds none, the card one; bit 1: the open
+ * slot has another project now, to be loaded */
 int lproj_mount(void)
 {
-    int any = 0;
+    int any = 0, put;
     lp_card = 1;
     cs_mkdirs();                                      /* (/FM1, CS_DIR: fm1-base's cards) */
     f_mkdir(LP_DIR);
     lp_ident();
+    ps_drop();
+    put = ps_apply(0) == 1 + proj_slot ? 2 : 0;
     for (int s = 0; s < NPROJ; s++)
         any |= lp_in_flash(s);
     lp_staged(!any);                                  /* (a committed restore erased the flash's: its projects current) */
@@ -359,7 +378,7 @@ int lproj_mount(void)
     slot_known = 0;
     for (int s = 0; s < NPROJ && !any; s++)           /* none in the flash, one on the card: app.c opens the newest */
         any = lp_file_load(s, 0, io_buf, 4, 0) == 4 ? 2 : 0;
-    return any == 2;
+    return put | (any == 2);
 }
 
 /* backup and restore (fm1-base backup.c, APP_BACKUP_ELSEWHERE): a project not in the flash is its files */
