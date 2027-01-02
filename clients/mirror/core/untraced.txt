@@ -1,0 +1,4 @@
+fun:mir_at
+fun:mir_gather
+fun:mir_hash
+fun:mir_sum

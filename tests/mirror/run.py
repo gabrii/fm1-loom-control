@@ -27,13 +27,15 @@ page and what the FM-1 says in the header are compared in the same way.
 The app draws the small type whatever the FM-1 is set to: each scenario runs with the FM-1 in either, for one picture.
 
 Then all of it over a link as slow as Bluetooth's, where values come late: the core has to come back from every frame, and
-the browser's build (32-bit) goes through the same messages and has to draw the same lists (replay.mjs; needs node). Then
+the browser's build (32-bit) goes through the same messages and has to draw the same lists (replay.mjs; needs node), and once
+more in the interpreter that the other apps have for a release's (wcore_check.c, which gives it files that are no core too). Then
 random values (fuzz.c): it may draw what it likes, but not take the app down with it. Last, a few random players (walk.py,
 which has thousands more, and cuts one that fails down to the lines it takes).
 A page that differs: SPOOL_MIRROR_SHOT=a.ppm SPOOL_MIRROR_PAGE=N SPOOL_MIRROR_STUCK=1 with the scenario draws both."""
 import argparse
 import bisect
 import collections
+import importlib.util
 import os
 import platform
 import re
@@ -85,6 +87,15 @@ def unknown_reads(core, files):
                 out[n][0].add(v - at[i])
                 out[n][1].add(name)
     return out
+
+
+def interpreter(o, *flags):
+    """wcore_check.c and the interpreter, as build.py has it for the apps; and arm_check"""
+    spec = importlib.util.spec_from_file_location("mirror_build", ROOT / "clients/mirror/build.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    subprocess.run([*b.clang(), *b.WASM3_FLAGS, *flags, "-o", o, "tests/mirror/wcore_check.c", *b.WCORE, "-lm", "-lpthread"], cwd=ROOT, check=True)
+    subprocess.run([*b.clang(), "-O2", "-o", f"{o}.arm", "tests/mirror/arm_check.c"], cwd=ROOT, check=True)
 
 
 def page_names():
@@ -286,6 +297,19 @@ def main():
             print(f"  over a slow link: {late[0]} frames, {late[1]} left halfway. The browser's build: {n[1]} lists and {n[2]} requests differ; "
                   f"{us:.0f} us a frame")
             ok &= n[0] > 0 and not n[1] and not n[2]
+            odd, its = Path(tmp) / "odd", Path(tmp) / "its"
+            interpreter(odd, "-O1", "-g", "-DWCORE_GAS=1000000", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+            interpreter(its, "-O3")
+            with ThreadPoolExecutor(WORK) as ex:
+                res = list(ex.map(lambda j: subprocess.run(j, capture_output=True, text=True),
+                                  [[f"{odd}.arm"], [odd, wasm], *([its, wasm, *recs[k::WORK]] for k in range(WORK if recs else 0))]))
+            for r in res:
+                ok &= r.returncode == 0
+                sys.stdout.write(r.stderr[-3000:] + (r.stdout if r.returncode else ""))
+            n = [[float(x) for x in r.stdout.split()] for r in res[2:] if not r.returncode]
+            same = [int(sum(x[k] for x in n)) for k in range(3)]
+            print(f"  in the interpreter: {same[0]} frames, {same[1]} lists and {same[2]} requests differ; {max([x[3] for x in n], default=0):.0f} us a frame")
+            ok &= same[0] > 0 and not same[1] and not same[2]
     if not a.scenario and not a.rate:                # random values: native, and the browser's
         with tempfile.TemporaryDirectory() as tmp:
             cc = ["xcrun", "clang"] if platform.system() == "Darwin" else [os.environ.get("CC", "cc")]

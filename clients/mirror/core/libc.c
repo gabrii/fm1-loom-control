@@ -7,6 +7,18 @@
 #undef memcpy
 #undef memmove
 #undef memcmp
+#ifdef __wasm_bulk_memory__
+FN void *memmove(void *d, const void *s, size_t n)
+{
+    __asm__ volatile("local.get %0\n local.get %1\n local.get %2\n memory.copy 0, 0" : : "r"(d), "r"(s), "r"(n) : "memory");
+    return d;
+}
+FN void *memset(void *d, int c, size_t n)
+{
+    __asm__ volatile("local.get %0\n local.get %1\n local.get %2\n memory.fill 0" : : "r"(d), "r"(c), "r"(n) : "memory");
+    return d;
+}
+#else
 FN void *memmove(void *d, const void *s, size_t n)
 {
     uint8_t *o = d;
@@ -19,13 +31,16 @@ FN void *memmove(void *d, const void *s, size_t n)
             o[n] = p[n];
     return d;
 }
+#endif
 FN void *memcpy(void *restrict d, const void *restrict s, size_t n) { return memmove(d, s, n); }
+#ifndef __wasm_bulk_memory__
 FN void *memset(void *d, int c, size_t n)
 {
     for (uint8_t *o = d; n--; )
         *o++ = (uint8_t)c;
     return d;
 }
+#endif
 FN int memcmp(const void *a, const void *b, size_t n)
 {
     const uint8_t *p = a, *q = b;
