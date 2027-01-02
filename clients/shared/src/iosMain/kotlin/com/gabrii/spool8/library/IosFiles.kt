@@ -7,6 +7,9 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSNumber
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
 import platform.posix.EDQUOT
@@ -33,6 +36,14 @@ internal class FileError(what: String, val number: Int) : Exception("$what: erro
 
 internal fun makeFolder(path: String) {
     if (!NSFileManager.defaultManager.createDirectoryAtPath(path, true, null, null)) throw FileError("no folder at $path", 0)
+}
+
+/**
+ * Asks iOS to leave the folder at [path] out of the iPhone's backups, in iCloud and on a computer. Apple doesn't promise that it
+ * does. A folder that is made anew has to be marked again.
+ */
+internal fun keepOutOfBackups(path: String) {
+    NSURL.fileURLWithPath(path, isDirectory = true).setResourceValue(NSNumber(bool = true), NSURLIsExcludedFromBackupKey, null)
 }
 
 /** On the disk when it returns. */

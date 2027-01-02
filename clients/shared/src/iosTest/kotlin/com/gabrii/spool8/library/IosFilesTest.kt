@@ -12,6 +12,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.posix.ENOSPC
 import platform.posix.chmod
 
@@ -34,6 +36,22 @@ class IosFilesTest {
         assertEquals(listOf("one.json"), IosFileStore(folder).names())
         assertEquals(null, readFile("$folder/one.json.part"))
     }
+
+    @Test
+    fun theFolderStaysOutOfTheIPhonesBackupsAlsoWhenItIsMadeAnew() = runBlocking {
+        makeFolder(folder)
+        assertEquals(false, isLeftOut())
+        for (start in 1..2) {
+            IosFileStore(folder).write("one.json", byteArrayOf(1))
+            assertEquals(true, isLeftOut())
+            NSFileManager.defaultManager.removeItemAtPath(folder, null)
+            makeFolder(folder)
+            assertEquals(false, isLeftOut())
+        }
+    }
+
+    private fun isLeftOut() =
+        NSURL.fileURLWithPath(folder).resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), null)?.get(NSURLIsExcludedFromBackupKey)
 
     @Test
     fun aWriteThatFailsLeavesWhatWasThere() = runBlocking {
