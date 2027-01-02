@@ -47,6 +47,7 @@ CMD_CLIP_PASTE = 0x1D
 CMD_PATTERN_LEN = 0x1E
 CMD_MENU_ROW = 0x1F
 CMD_WATCH = 0x20
+CMD_VERSION = 0x21
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -73,6 +74,7 @@ MSG_MENU_ROW = 0x55
 MSG_MENU_OPTS = 0x56
 MSG_CHUNK = 0x57
 MSG_MIRROR_INFO = 0x58
+MSG_VERSION = 0x59
 
 
 def s7(v: int) -> int:
@@ -195,6 +197,10 @@ def decode_lcp(frame: bytes) -> dict | None:
         out.update(gen=d[0], row=d[1], n=d[2], cur=d[3], start=d[4], names=names)
         if not d[2]:                                                    # an amount: its last place, its place
             out.update(hi=d[o] | (d[o + 1] << 7), val=d[o + 2] | (d[o + 3] << 7))
+    elif msg == MSG_VERSION:
+        v = 6 + d[5]
+        out.update(req=d[0], build=d[1] | (d[2] << 7), interface=d[3], card=d[4], name=d[6 : v].decode("ascii"),
+                   version=d[v + 1 : v + 1 + d[v]].decode("ascii"), rest=d[v + 1 + d[v]:])
     return out
 
 
@@ -1974,6 +1980,48 @@ def test_app_names():
     print("  ok   the app's names for pages, tracks, engines and drums are the firmware's")
 
 
+def test_version():
+    """The firmware's name, version, build, edition and interface number, and an app from before they could be asked for."""
+    import re
+    fw = (ROOT / "app/app.h").read_text()
+    build, interface = (int(re.search(r"#define %s (\d+)" % n, fw).group(1)) for n in ("SPOOL_BUILD", "SPOOL_INTERFACE"))
+    kt = (ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Release.kt").read_text()
+    assert int(re.search(r"const val NEWEST = (\d+)", kt).group(1)) == interface, "the app built here knows this firmware"
+    told = lambda msgs: [m for m in msgs if m["msg"] == MSG_VERSION]
+    hellos = lambda msgs: [m["raw"] for m in msgs if m["msg"] == MSG_HELLO_REPLY]
+    want = dict(build=build, interface=interface, card=int("card" in HOST.name), name="SPOOL-8", version="DEV", rest=b"")
+
+    def is_told(m, req):
+        assert {k: m[k] for k in want} == want and m["req"] == req, m
+
+    # an app from before: its HELLO's reply as it always was, byte for byte, and nothing it does not know
+    old = ["wait 40", sx(CMD_HELLO, 1, 0x1F, 0x00, 50), "wait 250", sx(CMD_HELLO, 2, 0x17, 0x03, 50), "wait 100", sx(CMD_HELLO, 3), "wait 250"]
+    _, msgs = run_scenario(old)
+    was = [bytes([r, 1, 0, 48, 0x1F, 0x03, 8, 32, 36]) for r in (1, 2, 3)]
+    assert [h[:9] for h in hellos(msgs)] == was and all(len(h) == 12 for h in hellos(msgs)) and not told(msgs), hellos(msgs)
+    # one that asks: the reply has the bit and is the same otherwise
+    _, new = run_scenario([*old[:1], sx(CMD_HELLO, 1, 0x1F, 0x04, 50), "wait 250", sx(CMD_VERSION, 2), "wait 40"])
+    assert hellos(new)[0] == was[0][:5] + b"\x07" + hellos(msgs)[0][6:], hellos(new)
+    assert len(told(new)) == 1 and not acks_of(new)
+    is_told(told(new)[0], 2)
+    # without a session it is answered too, and starts none
+    _, msgs = run_scenario(["wait 40", sx(CMD_VERSION, 7), "wait 40", "tap PLAY", "wait 100", "tap PLAY", "wait 40"])
+    assert [m["msg"] for m in msgs] == [MSG_VERSION], msgs
+    is_told(msgs[0], 7)
+    # the reply that had to wait has the bit if its HELLO had it
+    for hi in (0x00, 0x04):
+        _, msgs = run_scenario(["wait 100", sx(CMD_HELLO, 9, 0x3F, 0x00, 50), "wait 200", "usb stall", sx(CMD_GET_STATE, 11, 0x7F), "wait 100",
+                                sx(CMD_HELLO, 10, 0x3F, hi, 50), "wait 40", "usb read", "wait 300"])
+        late = [h for h in hellos(msgs) if h[0] == 10]
+        assert [h[5] for h in late] == [0x03 | hi], (hi, late)
+    # over Bluetooth, to the one that asked
+    ble = lambda cmd, req, *a: "blesx " + lcp_hex(cmd, req, *a).replace(" ", "")
+    _, msgs = run_scenario(["wait 1100", "ble connect", "wait 40", ble(CMD_HELLO, 1, 0x1F, 0x04, 50), "wait 250", ble(CMD_VERSION, 5), "wait 60"])
+    assert hellos(msgs)[0][5] == 0x07 and len(told(msgs)) == 1, msgs
+    is_told(told(msgs)[0], 5)
+    print(f"  ok   Name, version, build {build}, edition and interface {interface} (0x21); an older app's HELLO_REPLY unchanged")
+
+
 def test_engine_pick():
     """The track's engine (0x48): its names asked for on any page, one picked; none on an aux track."""
     pre = ["wait 100", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 200", sx(CMD_SELECT_TRACK, 2, 1), "wait 100"]
@@ -2155,6 +2203,7 @@ def main():
     test_engine_pick()
     test_sound_pick()
     test_app_names()
+    test_version()
     test_screen_mirror()
     print("ALL LCP HOST TESTS PASSED")
 
