@@ -79,7 +79,7 @@ internal class LoaderProbe(private val line: Fm1Line, private val canSendLong: B
         return null
     }
 
-    private suspend fun isFastNow() = canSendLong && (line.agreeOnFast() || line.agreeOnFast())
+    private suspend fun isFastNow() = canSendLong && line.agreeOnFast()
 
     /** An older one says who it is in the middle of an install too. But there it repeats what it asks for, every 5 s. */
     private suspend fun isBetweenInstalls(): Boolean = isFast || isFastNow() || line.answer(REPEATS_IN, ReadRequest::of) == null

@@ -223,7 +223,7 @@ class SampleBankTest {
     fun aBankThatArrivesDamagedIsNotGivenBack() {
         val fm1 = FakeBank(image).apply { flash[4000] = (flash[4000] + 1).toByte() }
         assertEquals(
-            "The samples from the FM-1 arrived damaged. Check the cable and try again.",
+            "The samples from the FM-1 arrived damaged. Check the connection and try again.",
             assertFailsWith<SamplesException> { read(lineTo(fm1)) }.message,
         )
     }

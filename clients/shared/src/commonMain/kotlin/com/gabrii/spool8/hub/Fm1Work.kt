@@ -56,7 +56,7 @@ private val Fm1Firmware.isLooms: Boolean
     get() = maker == FirmwareMaker.SPOOL8 || (maker == FirmwareMaker.FM1_BASE && edition != null)
 
 /** Why the FM-1 can't be asked for its [what] ("Backups") now, and what to do about it: null when it can. */
-internal fun Fm1Now.whyNot(what: String, needsCable: Boolean): String? {
+internal fun Fm1Now.whyNot(what: String): String? {
     val runs = firmware
     return when {
         // (an install restarts it: it isn't there for a moment then)
@@ -65,11 +65,9 @@ internal fun Fm1Now.whyNot(what: String, needsCable: Boolean): String? {
         runs == null -> "Waiting for the FM-1 to answer. If nothing comes, switch it off and on."
         runs.isUpdating -> "An install on this FM-1 was cut off. Finish it first: press FIRMWARE at the top."
         !runs.isLooms -> "This FM-1 runs ${runs.name}. $what need SPOOL-8: to install it, press FIRMWARE at the top."
-        needsCable && transport == ActiveFm1Transport.BLUETOOTH -> needsCable(what)
         else -> null
     }
 }
 
 internal const val NO_FM1 = "No FM-1 is connected. Connect it on the Devices tab."
 internal const val BUSY_ELSEWHERE = "The FM-1 is busy with something else. Wait until that's done."
-internal fun needsCable(what: String) = "$what need the USB cable. Connect the FM-1 with it."
