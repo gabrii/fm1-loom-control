@@ -220,7 +220,7 @@ static struct {
     uint8_t wv_step;                                 /* WEAVE's Steps: the step held (0xFF none) */
     uint8_t chordmode;                               /* a step held, SEQ tapped: the keys write its chord */
     int8_t oct;                                      /* the keys' octave -4..4 */
-    uint8_t grid_low[NTRK];                          /* the Grid's lowest MIDI note + 1, 0 follows the notes shown */
+    uint8_t grid_low[NTRK];                          /* Grid's lowest note as KNOB 4 set it, 0: the notes' own */
     uint8_t dirty;                                   /* the project changed since it was saved */
     uint8_t px_mode;                                 /* a throw at both groups: PXB_* */
     uint8_t pick_kit, pick_kslot;                    /* a kit track's KIT and SAVE KIT */
@@ -1177,34 +1177,22 @@ static int step_length_pending(void)
            plat_ms() - ui.key_t[WHITE_K[end]] < STEP_TAP_MS;
 }
 
-/* MIDI note 0 marks an empty sequencer note. */
-enum { GRID_PITCHES = 25, GRID_LOW_MIN = 1, GRID_LOW_MAX = 128 - GRID_PITCHES, GRID_F = KEY_BASE % 12 };
-
+/* the lowest of the notes Grid shows: as KNOB 4 set it, else the F at or under the bar's first note (none: the keys' F3) */
+enum { GRID_PITCHES = 25, GRID_LOW_MIN = 1, GRID_LOW_MAX = 128 - GRID_PITCHES };   /* (note 0: none) */
 static int grid_low_note(int trk)
 {
-    int note = KEY_BASE;   /* an empty bar starts at F3, regardless of the notes chosen or played */
-    if (is_aux(trk))
-        return note;
-    if (ui.grid_low[trk])
-        return clampi(ui.grid_low[trk] - 1, GRID_LOW_MIN, GRID_LOW_MAX);
-    if (!pat_none(trk)) {
-        for (int i = step_shown(0); i < step_shown(16) && i < tp_len(tpat(trk)); i++) {
-            const int n = pst(tpat(trk), i)->note[0];
-            if (n > 0 && n <= 127) {
-                note = n;
-                break;
-            }
-        }
-    }
-    /* Start on the F at or below the first note, including the clipped ends of the MIDI range. */
-    return clampi((note + 12 - GRID_F) / 12 * 12 + GRID_F - 12, GRID_LOW_MIN, GRID_LOW_MAX);
+    const tpat_t *tp = tpat(trk);
+    int n = is_aux(trk) ? KEY_BASE : ui.grid_low[trk];   /* (tracks without Grid: nothing kept) */
+    if (n)
+        return n;
+    for (int i = step_shown(0); !n && i < step_shown(16) && i < tp_len(tp) && !pat_none(trk); i++)
+        n = pst(tp, i)->note[0];
+    n = n ? n : KEY_BASE;
+    return clampi(n - (n + 12 - KEY_BASE % 12) % 12, GRID_LOW_MIN, GRID_LOW_MAX);
 }
-
-static void grid_pitch_text(int low, char *text)
+static void grid_range(int low, char *t)             /* "F3-5" */
 {
-    const int high = low + GRID_PITCHES - 1;
-    char *end = s_cat(note_name(low, text), "-");
-    num_i(high / 12 - 1, end);
+    num_i((low + GRID_PITCHES - 1) / 12 - 1, s_cat(note_name(low, t), "-"));
 }
 /* LOOP BAR: the bar track trk loops, or will from the next bar line (seq_bar_go); -1 none */
 static int bar_loop(int trk)
@@ -3137,7 +3125,7 @@ static void page_knobs(knob_t *k)
         kname(&k[2], T(SCALE), TS_NAME, TP_SC(tp), NTS);
         if (p == P_GRID && !is_drum(trk)) {
             const int low = grid_low_note(trk);
-            grid_pitch_text(low, t);
+            grid_range(low, t);
             kv(&k[3], T(VIEW_PITCH), t, low, GRID_LOW_MAX);
         } else {
             kname(&k[3], T(DIRECTION), DIR_NAME, (int)TP_DIR(tp), NDIR);   /* (GROOVE: Feel's KNOB 1) */

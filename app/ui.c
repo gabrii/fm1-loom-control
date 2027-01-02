@@ -3548,6 +3548,13 @@ static void steps_knob(int k, int32_t e, int32_t clicks)
         pattern_step(trk, (int)e);
         return;
     }
+    if (k == 3 && ui.page == P_GRID && !is_drum(trk)) {   /* the notes Grid shows */
+        char t[16];
+        ui.grid_low[trk] = (uint8_t)clampi(grid_low_note(trk) + e, GRID_LOW_MIN, GRID_LOW_MAX);
+        grid_range(ui.grid_low[trk], t);
+        say(T(VIEW_PITCH), t);
+        return;
+    }
     if (pat_none(trk))                           /* (no pattern: nothing else to set) */
         return;
     undo_keep();
@@ -4849,16 +4856,8 @@ static void knob_do(int k, int32_t e)
     case P_ARRANGE: arrange_knob(k, e); return;
     case P_SONG:    song_knob(k, e); return;
     case P_GRID:
-        if (proj.trk_sel >= NTRK)
+        if (proj.trk_sel >= NTRK)                /* (no Grid there) */
             return;
-        if (!is_drum(trk) && k == 3) {
-            char t[16];
-            const int low = clampi(grid_low_note(trk) + e, GRID_LOW_MIN, GRID_LOW_MAX);
-            ui.grid_low[trk] = (uint8_t)(low + 1);
-            grid_pitch_text(low, t);
-            say(T(VIEW_PITCH), t);
-            return;
-        }
         /* fall through */
     case P_STEPS:   steps_knob(k, e, one); return;
     case P_BAR:     bar_knob(k, e); return;
