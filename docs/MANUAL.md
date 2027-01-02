@@ -249,7 +249,7 @@ random     3 1 4 4 2 1 3 2 4 1 1 3
 Press **SEL** for what you can do to the pattern.
 
 - COPY TO EMPTY is the quickest way to make a variation. It copies the pattern to the track's first empty one and switches to it.
-- COPY PATTERN and PASTE take it to another pattern or track. A kit's steps only paste onto a kit.
+- COPY PATTERN and PASTE take it to another pattern or track, and [to the conductor and back](#write-a-progression). A kit's steps only paste onto a kit.
 - DOUBLE PATTERN repeats the pattern, so you can change the second half.
 - ROTATE slides every step left or right, and SHIFT NOTES moves every note up or down. Turn **ALGORITHM** to choose how far, then press **SEL**.
 - CLEAR removes the notes, the locks, or both. On a drum track, the row below it clears only the sound you've chosen.
@@ -1096,6 +1096,8 @@ COND  C . . . Am . . . F . . . G . . .
 ```
 
 You can record the chords too. Turn **KNOB 3** (SCALE) to 16, and each step lasts a whole bar, which is good for slow changes.
+
+Chords you already have on a synth track can come here, and these can go to a synth track: COPY PATTERN or COPY BAR on the **SEL** list, then PASTE. The notes go over and the locks stay behind, as the knobs do other things here. A pattern brings its SCALE. A bar goes step by step, so a track's sixteenths last a beat each here. If a bass line takes the tracks that follow down with it, move it up: hold **SEQ** and press **OCT+**.
 
 The first 8 keys can also play [ready-made chords](#chords) in the song's key. On COND, press **ARP** to choose them.
 

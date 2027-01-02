@@ -129,7 +129,7 @@ enum {
     LCP_ERR_EMPTY  = 4,
     LCP_ERR_FORMAT = 5,
     LCP_ERR_KIND   = 6,                /* CLIP_PASTE: a kit's onto a synth, another aux track's, ... */
-    LCP_ERR_PART   = 7                 /* pasted, some locks left out (no lane free) */
+    LCP_ERR_PART   = 7                 /* pasted, some locks left out (no lane free, or to or from COND) */
 };
 
 /* What CLIP_PASTE carries */
