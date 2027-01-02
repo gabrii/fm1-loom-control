@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The list of SPOOL-8's releases and their files, from its site (net/AndroidFetcher.kt) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- How backups and projects leave the app and come in (library/AndroidFileExchange.kt): the system's own screens -->
     <application>
         <activity
