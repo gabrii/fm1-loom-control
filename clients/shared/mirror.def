@@ -1,4 +1,4 @@
 package = com.gabrii.spool8.mirror.native
-headers = api.h
-headerFilter = api.h
-staticLibraries = libmirror.a
+headers = api.h wcore.h
+headerFilter = api.h wcore.h
+staticLibraries = libmirror.a libwasmcore.a
