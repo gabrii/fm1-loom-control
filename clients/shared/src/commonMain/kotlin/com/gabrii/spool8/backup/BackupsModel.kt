@@ -9,6 +9,7 @@ import com.gabrii.spool8.hub.whyNot
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.update.InstallNeed
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlinx.coroutines.flow.StateFlow
 
@@ -60,6 +61,8 @@ data class BackupsState(
     val needsBootloader: Boolean = false,
     /** Full backups that were cut off, also before the app was last closed: one for each FM-1 that waits for the rest. */
     val unfinished: List<UnfinishedRestore> = emptyList(),
+    /** The backups, by their ids, that an install made which isn't over. */
+    val installNeeds: Map<String, InstallNeed> = emptyMap(),
 )
 
 data class UnfinishedRestore(
@@ -99,6 +102,8 @@ fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
 fun BackupsState.whyNotRemoved(id: String): String? = when {
     unfinished.any { it.entry.id == id } -> "The FM-1 still needs this backup. Finish putting it back first."
     work?.entry?.id == id || question?.id == id -> "This backup is being put back now. Delete it when that is done."
+    installNeeds[id] == InstallNeed.RUNS -> "An install needs this backup now. Delete it when that is done."
+    installNeeds[id] == InstallNeed.WAITS -> "The FM-1 still needs this backup. Finish the install first."
     else -> null
 }
 
