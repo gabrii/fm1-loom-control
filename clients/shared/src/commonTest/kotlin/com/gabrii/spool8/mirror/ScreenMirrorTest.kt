@@ -52,6 +52,8 @@ class ScreenMirrorTest {
         override fun frame(nowMs: Long): Int = words
         override val list = shortArrayOf(1, 6, 0, 28, 240, 100, 5, 7)
         override fun ask(): ByteArray? = asks.removeFirstOrNull()
+        val samples = mutableListOf<Int>()
+        override fun sample(page: Int, theme: ByteArray): Boolean = samples.add(page)
         override fun isWaiting() = waiting
     }
 
@@ -107,6 +109,34 @@ class ScreenMirrorTest {
         assertEquals(MirrorStatus.WAITING, mirror.status.value)
         tick()
         assertEquals(listOf(listOf(1)), sent())
+    }
+
+    @Test
+    fun aThemesPreviewIsNeverDrawnByTheCoreOfTheFm1sScreen() {
+        val own = MirrorEdition.entries.associateWith { FakeCore().apply { words = 8 } }
+        val pictures = mutableListOf<MirrorPicture?>()
+        fun preview() = mirror.sample(2, ByteArray(48)) { pictures += it }
+        for (edition in MirrorEdition.entries) {
+            cores = { own[it] }
+            mirror.show(true)
+            mirror.onLinked(LcpConstants.CAP_MIRROR)
+            tick()
+            info(edition)
+            tick()
+            info(edition)
+            preview()
+            val (live, other) = own.getValue(edition) to own.getValue(MirrorEdition.entries.first { it != edition })
+            assertEquals(emptyList(), live.samples)
+            assertEquals(listOf(2), other.samples)
+            assertTrue(pictures.last()!!.regions.isNotEmpty())
+            other.samples.clear()
+            mirror.onUnlinked()
+        }
+        // a build of the app without cores
+        val bare = ScreenMirror(send = { _, _ -> }, load = { _, then -> then(null) })
+        bare.sample(0, ByteArray(48)) { pictures += it }
+        assertEquals(null, pictures.last())
+        assertEquals(3, pictures.size)
     }
 
     @Test

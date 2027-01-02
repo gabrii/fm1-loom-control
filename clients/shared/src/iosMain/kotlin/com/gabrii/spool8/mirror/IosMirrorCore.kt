@@ -102,6 +102,9 @@ private class LinkedMirrorCore(private val core: mir_core_t) : MirrorCore {
         if (n > 0) ByteArray(n) { out[it].toByte() } else null
     }
 
+    override fun sample(page: Int, theme: ByteArray): Boolean =
+        theme.copyOf(48).usePinned { fedOf(core.sample!!(page, it.addressOf(0).reinterpret())) } == MirrorCore.Fed.RUNNING
+
     override fun isWaiting(): Boolean = core.waits!!() != 0
 }
 
