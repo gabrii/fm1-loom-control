@@ -4,6 +4,7 @@ import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.mirror.MirrorEdition
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -176,18 +177,22 @@ class RealUpdateTest : RealPrograms() {
             val app = inBackground { fromTheApp(case.file, resources.takeIf { !case.isMvaves }, canSendLong = mode == "fast", lives("app")) }
             Triple(case, site, app)
         }.forEach { (case, site, app) ->
-            val (said, asked) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
-            val (all, told) = app.get(120, TimeUnit.SECONDS)
+            val (said, siteSent) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
+            val (appSent, told) = app.get(120, TimeUnit.SECONDS)
+            // (how often it's asked who it is or told to begin goes by the clock. And on a busy computer the FM-1 asks again for what
+            // took too long, and gets the same answer twice. So what counts is what carries data, each once)
+            val (asked, all) = listOf(siteSent, appSent).map { its -> its.filter { it !in words }.distinct() }
             // (a loader is first asked where it ends, by each in its own way and with its own waits, and by the app one that waited
-            // whether it's a full backup's helper. So the messages are the same but for a few short ones in one place)
-            val alike = all.zip(asked).takeWhile { (ours, theirs) -> ours == theirs }.size
-            val rest = all.drop(alike).asReversed().zip(asked.drop(alike).asReversed()).takeWhile { (ours, theirs) -> ours == theirs }.size
-            for ((by, its) in listOf("site" to asked, "app" to all)) {
-                val asks = its.subList(alike, its.size - rest)
-                val most = if (case.isWaiting) 3 + 11 * 5 else 3 * 5
-                assertTrue(asks.size <= most && asks.none { it.length > 2 * 1_300 }, "${case.name}: ${asks.size} of the $by's ${its.size}: " + asks.joinToString(" ") { it.take(40) })
+            // whether it's a full backup's helper. So each has a few short ones of its own. The others are the same, in one order)
+            val most = if (case.isWaiting) 3 + 11 * 5 else 3 * 5
+            for ((by, own) in listOf("site" to asked - all.toSet(), "app" to all - asked.toSet())) {
+                assertTrue(own.size <= most && own.none { it.length > 2 * 1_300 }, "${case.name}: ${own.size} only by the $by: " + own.joinToString(" ") { it.take(40) })
             }
-            val sent = all.take(alike) + all.takeLast(rest)
+            val sent = all.filter(asked.toSet()::contains)
+            assertEquals(asked.filter(all.toSet()::contains).joinToString("\n") { it.take(40) }, sent.joinToString("\n") { it.take(40) }, case.name)
+            // (an older loader reads it all twice, and then both send it twice)
+            val (siteAgain, appAgain) = listOf(siteSent to asked, appSent to all).map { (sent, once) -> sent.count { it !in words } - once.size }
+            assertTrue(abs(siteAgain - appAgain) <= most + asked.size / 50, "${case.name}: $siteAgain again by the site, $appAgain by the app")
             assertEquals(case.isFast, sent.any { it.length > 2 * 4_096 }, case.name)
             val saidSteps = steps(said.map { it.split(' ').let { (_, step, percent) -> step to percent.toFloat() } })
             if (!case.isMvaves) assertEquals(saidSteps, told, case.name)
@@ -200,6 +205,9 @@ class RealUpdateTest : RealPrograms() {
             }
         }
     }
+
+    /** Who are you, in both lengths; can you do a fast install; begin. */
+    private val words = setOf("f0003245000000407ff7", "f000324508000040007e01f7", "f0003245190000400000203807f7", "f02224357ff7")
 
     /** What is said of the way: each step with its first and its last percent, in whole ones. */
     private fun steps(said: List<Pair<String, Float>>): Map<String, Pair<Int, Int>> =
