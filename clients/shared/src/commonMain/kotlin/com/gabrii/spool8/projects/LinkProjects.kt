@@ -111,11 +111,8 @@ class LinkProjects(
         return written.copy(note = listOfNotNull(note, written.note).joinToString(" ").ifEmpty { null })
     }
 
-    /**
-     * Empties [slot], which holds the project [expected] and isn't the open one. Where there is no room for a project beside the one
-     * it replaces ([ProjectProblem.ROOM]), this makes some: until the next [write] is done, only the app has either of them.
-     */
-    suspend fun clear(line: Fm1Line, slot: Int, expected: Long) {
+    /** Needs it stopped, as [write] does. */
+    override suspend fun clear(line: Fm1Line, slot: Int, expected: Long) {
         put(line, slot, expected, loseChanges = false, {}) { List(Proj.PARTS) { EMPTY } }
     }
 
@@ -171,6 +168,7 @@ class LinkProjects(
             stat.isAway -> throw ProjRefusal(ProjOp.STAT, ProjCode.CARD)
             isDone(order, stat) -> return WrittenProject(stat.mark).also { unanswered = null }
             stat.mark != order.expected -> throw ProjRefusal(ProjOp.STAT, ProjCode.CHANGED)
+            stat.isOpen && image.isEmpty() -> throw ProjectException(isOpen(order.slot), ProjectProblem.NOT_ALLOWED)
             stat.isOpen && stat.isUnsaved && !loseChanges -> throw ProjRefusal(ProjOp.STAT, ProjCode.UNSAVED)
         }
         val begun = ask(ProjOp.BEGIN, Proj.begin(order.slot, order.expected, order.sums))
@@ -242,6 +240,9 @@ class LinkProjects(
             "It comes from $NAME SD, whose samples are files on its card. Choose samples for its tracks again."
         private const val FROM_STANDARD =
             "Its samples aren't in the file. If its tracks play the wrong ones, choose them again."
+
+        /** Why the project in [slot] can't be removed. */
+        fun isOpen(slot: Int) = "Project ${slot + 1} is open. Open another one on the FM-1 first."
 
         /** Why there are no projects when [projectsOn] has no way to them. */
         const val OLDER_OVER_BLUETOOTH = "Update SPOOL-8 on the FM-1 to copy single projects over Bluetooth."

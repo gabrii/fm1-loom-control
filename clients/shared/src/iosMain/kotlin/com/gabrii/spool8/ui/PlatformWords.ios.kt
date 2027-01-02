@@ -7,6 +7,7 @@ private val device = if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInte
 
 internal actual val platformWords = PlatformWords(
     device = device,
+    here = "this $device",
     hasBackgroundService = false,
     noPower = "your $device isn't giving it the 500 mA it asks for — plug it in through a powered USB-C hub.",
     securityTitle = "Let the $device use it",

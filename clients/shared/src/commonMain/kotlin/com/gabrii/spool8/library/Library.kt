@@ -41,8 +41,10 @@ data class NewEntry(
     val edition: MirrorEdition? = null,
     /** What is in it, as the lists show it: "3 projects", "12 presets", "124 BPM". */
     val contents: List<String> = emptyList(),
-    /** Saved by the app itself before it replaced something, and what that was. */
+    /** Saved by the app itself before it did something, and what that was: "installing SPOOL-8 0.48". */
     val savedBefore: String? = null,
+    /** Of a project: its [com.gabrii.spool8.projects.ProjectSummary.checksum]. Null for anything else, and for what an older app saved. */
+    val checksum: Long? = null,
     /** Of a full backup: what started that FM-1. */
     val bootloader: String? = null,
     /** Of a full backup: the FM-1 it was copied from, which isn't in the file. */
