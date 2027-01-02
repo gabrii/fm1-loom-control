@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,9 @@ internal fun InWindow(content: @Composable () -> Unit) {
 
 /** A tap that nothing in here took. (To a screen reader a clickable is one button, and all that's in it only that button's name) */
 internal fun Modifier.onBareTap(onTap: () -> Unit): Modifier = pointerInput(onTap) { detectTapGestures { onTap() } }
+
+/** With something else over all of it while it [isCovered]: a screen reader would go through both. */
+internal fun Modifier.silentWhen(isCovered: Boolean): Modifier = if (isCovered) clearAndSetSemantics {} else this
 
 /**
  * Where the menus are: on a phone all of the window is theirs; on a large screen they are a panel in its middle, with the

@@ -15,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.ApcUi
 import com.gabrii.spool8.engine.BleConnectionState
@@ -194,8 +193,6 @@ private fun SpoolScreens(
         if (!connection.bridgeStopped) svc?.refreshUsbDevices()
     }
 
-    // (a screen reader would go through both, the panel and what's under it)
-    val underPanel = if (isOverlaid) Modifier.clearAndSetSemantics {} else Modifier
     val signAction = remember(sign) { sign?.let { UpdateSignAction(it) { app.showUpdate = true } } }
     Box(modifier = Modifier.fillMaxSize().then(keyboard)) {
         CompositionLocalProvider(LocalUpdateSign provides signAction) { SpoolDashboardScreen(
@@ -231,7 +228,7 @@ private fun SpoolScreens(
                 onShowApc = { shown -> svc?.updateConfig { it.copy(showPads = shown) } },
                 onTurnKnob = { knob, clicks -> svc?.turnKnob(knob, clicks) },
             ),
-            modifier = underPanel,
+            modifier = Modifier.silentWhen(isOverlaid || dashboard.menu != null),
             mirror = MirrorPlace(
                 onShow = { shown -> svc?.updateConfig { it.copy(showFm1Screen = shown) } },
                 message = if (mirrorMessage == null) null else { place -> MirrorMessage(mirrorMessage, place) },
@@ -274,7 +271,7 @@ private fun SpoolScreens(
                     onBack = { svc?.withEngine { menuBack() } },
                     onClose = { svc?.withEngine { menuClose() } },
                     onConfirm = { svc?.withEngine { menuConfirm() } },
-                    modifier = underPanel,
+                    modifier = Modifier.silentWhen(isOverlaid),
                 )
             }
         }

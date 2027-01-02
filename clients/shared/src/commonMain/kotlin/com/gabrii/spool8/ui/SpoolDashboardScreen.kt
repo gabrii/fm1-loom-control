@@ -128,16 +128,18 @@ internal fun SpoolDashboardScreen(
         onTapRow(row, bounds)
     }
 
+    val at = tapped
+    val options = when (at?.row) {
+        ROW_SECTIONS -> OptionsUi(ROW_SECTIONS, state.sections.indexOfFirst { it.name == state.headerSectionText }, state.sections.map { it.name })
+        LcpConstants.ROW_PAGES -> OptionsUi(LcpConstants.ROW_PAGES, state.pages.current, state.pages.names)
+        else -> state.options
+    }
     Box(modifier.fillMaxSize()) {
-        Dashboard(
-            state, activeTransport, bridgeStopped, palette, onSelectTrack, onToggleTrackMute, onToggleTrackSolo, onSelectAuxTrack, onTapKnob,
-            onTapRow, onOpenDevices, onOpenSettings, onOpenGuide, large, mirror,
-        )
-        val at = tapped
-        val options = when (at?.row) {
-            ROW_SECTIONS -> OptionsUi(ROW_SECTIONS, state.sections.indexOfFirst { it.name == state.headerSectionText }, state.sections.map { it.name })
-            LcpConstants.ROW_PAGES -> OptionsUi(LcpConstants.ROW_PAGES, state.pages.current, state.pages.names)
-            else -> state.options
+        Box(Modifier.fillMaxSize().silentWhen(at != null && options?.row == at.row)) {
+            Dashboard(
+                state, activeTransport, bridgeStopped, palette, onSelectTrack, onToggleTrackMute, onToggleTrackSolo, onSelectAuxTrack, onTapKnob,
+                onTapRow, onOpenDevices, onOpenSettings, onOpenGuide, large, mirror,
+            )
         }
         if (at != null && options?.row == at.row) {
             val knob = (state.row1Knobs + state.row2Knobs).getOrNull(at.row - LcpConstants.ROW_KNOB) // (null: none of them)

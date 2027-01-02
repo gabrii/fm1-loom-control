@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +44,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -99,7 +99,9 @@ internal fun Picker(
         modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.6f))
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            .onBareTap(onDismiss)
+            // (a screen reader's way out of a slider)
+            .semantics { contentDescription = "Close"; onClick { onDismiss(); true } },
     ) {
         Box(
             Modifier
@@ -108,7 +110,7 @@ internal fun Picker(
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
                 // (a tap beside the slider is not one outside)
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
+                .onBareTap {},
             propagateMinConstraints = true, // (as wide as the value's place: a picked name's row too)
         ) {
             if (amount != null) {
