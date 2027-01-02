@@ -226,6 +226,11 @@ app/build/host/loom-card_host tests/card/multi2.xy build/card > build/card/multi
 if grep -q FAIL build/card/multi2.txt; then grep FAIL build/card/multi2.txt; exit 1; fi
 grep -c "  ok" build/card/multi2.txt | sed "s/^/multi2.xy: /; s/$/ checks ok/"
 "$PY" tests/card/check_multi2.py build/card
+# single projects over SysEx (app/projio.c): none lost or mixed, the power or the card gone at any write
+FM1B_HOST_NOR=1 ./build.sh --card --host >/dev/null
+"$PY" tests/host/projects_test.py app/build/host/loom-card_host_nor build/card/projects > build/card/projects.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects.txt; exit 1; }
+grep -c "^  ok" build/card/projects.txt | sed "s/^/projects: /; s/$/ checks ok/"
 # the card samples page in Chrome against this simulator (skipped without Playwright)
 if command -v node >/dev/null; then
     node tests/host/card_samples_page.mjs app/build/host/loom-card_host "$PY" > build/card/page.txt 2>&1 || { cat build/card/page.txt; exit 1; }
