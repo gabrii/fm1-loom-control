@@ -192,7 +192,7 @@ class UsbProjectsTest {
             Triple({ answer = 11 }, "Not restored. HOME was pressed on the FM-1. Nothing changed.", ProjectProblem.OTHER),
             Triple({ answer = 13 }, "Not restored. Nobody answered on the FM-1 within a minute. Nothing changed. Try again, then press SEL on the FM-1.", ProjectProblem.OTHER),
             Triple({ isPlaying = true }, "STOP FIRST. SPOOL-8 is playing. Press PLAY on the FM-1 to stop it, then try again. Nothing changed.", ProjectProblem.PLAYING),
-            Triple({ isOld = true }, "Not restored. This SPOOL-8 can't take a backup that leaves parts out. Update it on the Install page, then restore again. Nothing changed.", ProjectProblem.OTHER),
+            Triple({ isOld = true }, "Not restored. This SPOOL-8 can't take a backup that leaves parts out. Press FIRMWARE at the top to update it, then restore again. Nothing changed.", ProjectProblem.OTHER),
         )) {
             val fm1 = FakeFm1(standard.image).apply(setUp)
             assertEquals(said, failure(problem) { write(fm1, 2, one) })

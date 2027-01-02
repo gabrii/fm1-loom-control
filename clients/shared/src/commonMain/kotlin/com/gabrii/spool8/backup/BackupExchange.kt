@@ -65,7 +65,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
                 if (hasBegun) {
                     "$NAME stopped sending. $saveAgain"
                 } else {
-                    "$NAME didn't answer. If it's an older $NAME without backup, update it on the Install page."
+                    "$NAME didn't answer. If it's an older $NAME without backup, press FIRMWARE at the top to update it."
                 },
             )
             val body = frame.body
@@ -146,7 +146,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
         while (true) {
             val request = nextRequest(patience) ?: throw gone(
                 when {
-                    patience == FIRST_MS -> "$NAME didn't answer. If it's an older $NAME without restore, update it on the Install page."
+                    patience == FIRST_MS -> "$NAME didn't answer. If it's an older $NAME without restore, press FIRMWARE at the top to update it."
                     how.isWriting -> "$NAME stopped asking for the file. $ONLY_A_PART"
                     else -> "$NAME stopped asking for the file. Nothing changed."
                 },
@@ -190,8 +190,8 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
                 "then press SEL on the FM-1."
         code == DECLINED -> "Not restored. HOME was pressed on the FM-1. Nothing changed."
         code == BAD_PART && leavesOut ->
-            "Not restored. This $NAME can't take a backup that leaves parts out. Update it on the Install page, then restore " +
-                "again. Nothing changed."
+            "Not restored. This $NAME can't take a backup that leaves parts out. Press FIRMWARE at the top to update " +
+                "it, then restore again. Nothing changed."
         isWriting -> "There was a problem with ${PROBLEMS[code] ?: "code $code"}. $ONLY_A_PART"
         else -> "Not restored. There was a problem with ${PROBLEMS[code] ?: "code $code"}." +
             if (code == LAST_STEP) "" else " Nothing changed. Try again."

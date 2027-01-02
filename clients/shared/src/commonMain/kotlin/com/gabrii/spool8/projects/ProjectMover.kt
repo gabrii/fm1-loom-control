@@ -247,8 +247,10 @@ class ProjectMover(
             val hasChanged = (e as? ProjectException)?.problem == ProjectProblem.CHANGED
             val rest = listOf(Coming(slot, it.isMove, read.takeUnless { hasChanged })) + after
             val slots = after.map { a -> a.slot }
+            // (the FM-1 says the same of one that was opened)
+            val what = if (isRemoving && hasChanged) "Project ${slot + 1} was opened or saved again on the FM-1 in the meantime." else e.inWords()
             say(
-                error = e.inWords() + if (it.isMove) unmoved(slot, slots, e, isRemoving) else unsaved(slot, slots),
+                error = what + if (it.isMove) unmoved(slot, slots, e, isRemoving) else unsaved(slot, slots),
                 again = { rest.forEach(::come) }.takeIf { e.mayPass || hasChanged },
             )
             if (hasChanged && isShown) look()
@@ -282,7 +284,7 @@ class ProjectMover(
     /** Where each project is now that one of them couldn't be moved. */
     private fun unmoved(slot: Int, after: List<Int>, why: Throwable, isHere: Boolean): String = listOfNotNull(
         when {
-            (why as? ProjectException)?.problem == ProjectProblem.CHANGED -> "It stays there, and the copy here is from before."
+            (why as? ProjectException)?.problem == ProjectProblem.CHANGED -> "It stays there, and the copy here was made before that."
             // (the FM-1 may have done it, and its answer got lost)
             isHere && why.isLinkGone -> "Project ${slot + 1} is saved here, and may still be on the FM-1 too."
             isHere -> "Project ${slot + 1} is saved here, and still on the FM-1 too."
@@ -412,6 +414,14 @@ class ProjectMover(
         if (!link.isSlow && isShown) look()
     }
 
+    /**
+     * Not while the FM-1 is written or asked about: the project that goes there is needed until then, and so is the copy of one that
+     * is about to go from there.
+     */
+    override fun remove(id: String) {
+        if (_state.value.work != null || asked != null) fail(NOT_NOW) else super.remove(id)
+    }
+
     override suspend fun onTaken(name: String, file: ByteArray, contents: BackupContents) {
         when {
             contents.projects.isEmpty() -> throw ProjectException("There is no project in this file.", ProjectProblem.NOT_A_PROJECT)
@@ -450,6 +460,8 @@ class ProjectMover(
 
         const val NO_ROOM = "The FM-1 has no room for this project. Move one here first: pick it on the left and press Move."
         const val NO_ROOM_OLDER = "The FM-1 has no room for this project. Delete one on the FM-1 first."
+
+        const val NOT_NOW = "The FM-1 is being written now. Delete it when that is done."
 
         /** How much of a move is the reading. */
         const val READ = 0.9f
