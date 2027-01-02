@@ -164,17 +164,7 @@ private fun SpoolScreens(
         actions = ShortcutActions(
             onPress = { note, down -> svc?.pressApc(note, down) },
             onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
-            onClose = {
-                if (mustStay) {
-                    // (nothing closes its page)
-                } else if (isOverlaid) {
-                    app.showGuide = false
-                    app.showUpdate = false
-                    app.activeOverlayTab = null
-                } else if (dashboard.menu != null) {
-                    svc?.withEngine { menuBack() }
-                }
-            },
+            onClose = rememberGoBack(),
         ),
     )
 
