@@ -27,6 +27,7 @@ import com.gabrii.spool8.midi.UsbMidiBridge
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.update.Fm1Firmware
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -195,6 +196,12 @@ class SpoolSession(
         initialConfig = _config.value,
         initialReqId = initialReqId,
     )
+
+    /**
+     * What the linked FM-1 runs: SPOOL-8 for certain, and null while none is linked or it hasn't told yet. An install takes the
+     * FM-1 from the session ([fm1]), and this is null then: look before.
+     */
+    val firmware: StateFlow<Fm1Firmware?> get() = engine.firmware
 
     /** The FM-1's screen, told only while the app shows it: see [setMirrorShown]. */
     val mirrorPicture: StateFlow<MirrorPicture> get() = engine.mirror.picture
