@@ -275,6 +275,7 @@ internal class FakeLine(
 /** The bank of an FM-1, [image] as it is in a backup, without its messages. */
 internal class PlainBank(var image: ByteArray = BankHeader.empty()) : SampleBank by Fm1SampleBank() {
     var breaksWith: Exception? = null
+    var breaksNamesWith: Exception? = null
     var namesAsked = 0
 
     override suspend fun read(line: Fm1Line, onProgress: (Float) -> Unit): ByteArray {
@@ -291,6 +292,7 @@ internal class PlainBank(var image: ByteArray = BankHeader.empty()) : SampleBank
     }
 
     override suspend fun names(line: Fm1Line): List<BankSample> {
+        breaksNamesWith?.let { throw it }
         namesAsked++
         return namesIn(image)
     }

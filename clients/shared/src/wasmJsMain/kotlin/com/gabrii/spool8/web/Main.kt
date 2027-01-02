@@ -71,8 +71,7 @@ private class SpoolWebApp {
         // The goodbye goes out before the page is gone; one that comes back from the browser's memory links again
         var isPaused = false
         window.addEventListener("pagehide") {
-            isPaused = !session.isBridgeStopped()
-            if (isPaused) session.stopBridge()
+            isPaused = !session.isBridgeStopped() && session.stopBridge()
             loop.runPosted()
         }
         window.addEventListener("pageshow") {

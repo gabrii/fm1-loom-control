@@ -159,9 +159,9 @@ class SpoolService : Service() {
         }
     }
 
-    /** Lets go of the FM-1 and the APC, and ends the service. */
+    /** Lets go of the FM-1 and the APC, and ends the service. Not in the middle of an install or a copy. */
     fun stopBridgeAndService() {
-        session.stopBridge()
+        if (!session.stopBridge()) return
         releaseWakeLock()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -234,6 +234,7 @@ class SpoolService : Service() {
             ActiveFm1Transport.NONE -> ""
         }
         val fm1 = when {
+            session.fm1.isTaken.value -> "FM-1 busy: installing or copying"
             dash.linkStatus == LinkStatus.LINKED ->
                 "FM-1 $via · ${dash.headerTrackText} · ${dash.sceneText} · ${dash.bpmText}"
             conn.activeFm1Transport != ActiveFm1Transport.NONE -> "FM-1 $via syncing..."
