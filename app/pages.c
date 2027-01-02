@@ -206,8 +206,8 @@ static struct {
     uint16_t sel_steps, sel_released;                 /* lock clearing: the held steps captured by SEL and those let go */
     uint8_t sel_lock_trk, sel_lock_pat, sel_lock_bar;
     uint16_t solo;                                   /* the black keys held on Mix: the tracks soloed at the mixer (bit t) */
-    uint16_t k_n, k_t, k_m;                          /* current page's track ink, thinned, half thinned */
-    uint16_t chord_held;                             /* chord mode: the steps it writes to */
+    uint16_t k_n, k_t, k_m, k_l;                     /* current page's track ink, thinned, half thinned (CK_NOW ..), and half
+                                                      * way from now_m: a note's tail under the playhead */
     uint16_t wv_held, wv_latched;                    /* the WEAVE track's keys: the tracks woven now (seq.wv_live) */
     /* 32..63: hottest 32-bit/pointer fields (2-byte [r+N] offsets <= 60) */
     const theme_t *th;
@@ -249,6 +249,7 @@ static struct {
     uint16_t wv_last, srec_span, solo_lat;
     uint16_t preset_i, pick_preset;                  /* (more than 255 presets and user slots) */
     uint16_t mod_tap;
+    uint16_t chord_held;                             /* chord mode: the steps it writes to */
     uint32_t act_t, msg_until, undo_tip, touch_until;
     uint32_t play_t, punch_latched, px_held, px_ms, solo_tap_t, sl_keys;
     void (*ask_yes)(void);
@@ -868,7 +869,7 @@ static int32_t wrap_do(int32_t x, int32_t y, int32_t w, const felucca_font_t *f,
 /* Compact 4-arg drawing primitives (fits pi32v2 r0..r3 with zero stack spill and zero per-call &theme/&FONT_* loads). */
 enum {
     CK_BG, CK_PANEL, CK_PANEL2, CK_LINE, CK_FAINT, CK_DIM, CK_TEXT, CK_NOW_M, CK_REC,
-    CK_NOW, CK_TINT, CK_NOW_T, CK_AUX
+    CK_NOW, CK_TINT, CK_NOW_T, CK_NOW_L, CK_AUX
 };
 #define CK_SEL CK_TEXT
 _Static_assert(__builtin_offsetof(theme_t, rec) == __builtin_offsetof(theme_t, bg) + 8 * sizeof(uint16_t),
@@ -1250,13 +1251,10 @@ static int kit_slot(int t)                           /* a kit track's place amon
     return k < NKITM ? k : -1;
 }
 static int pl_lock_page(void) { return ui.lockpg >= P_PLAYERS + 1 && ui.lockpg <= P_PLAYERS3 + 1; }   /* (a held step's) */
-static int step_player_from_lock(int trk, int lock)
-{
-    return lock < NPL ? lock : proj.trk[trk].par[TP_PLAYER] % NPL;
-}
 static int step_player(int trk, int pt, int step)
 {
-    return step_player_from_lock(trk, step_lock_value(trk, pt, TP_PLAYER, step));
+    const int lock = step_lock_value(trk, pt, TP_PLAYER, step);
+    return lock < NPL ? lock : proj.trk[trk].par[TP_PLAYER] % NPL;
 }
 static int remembered_step_notes(int player, const uint8_t **notes)
 {
@@ -1578,6 +1576,15 @@ static void strip_begin(int32_t band_h, int32_t r0, uint16_t bg)
 #ifdef GFX_AUDIT
     ga_lo = -r0, ga_hi = band_h - r0, ga_quiet = r0 > 0;   /* (the first strip audits the whole band) */
 #endif
+}
+/* whether the strip drawn now has any of the band's rows y0 .. y1 - 1 (the layout audit's first: all of them) */
+static int in_strip(int32_t y0, int32_t y1)
+{
+#ifdef GFX_AUDIT
+    if (!cv_oy)
+        return 1;
+#endif
+    return y1 > -cv_oy && y0 < -cv_oy + cv_y1;
 }
 typedef struct { float x, y, px, py; int down, steep; } pen_t;   /* (px, py: the last segment's start; steep: its axis,
                                                                  * -1 none yet) */
@@ -2014,28 +2021,24 @@ static __attribute__((noinline)) void kn(knob_t *k, const char *name, int32_t v,
 /* the Euclid page's (P_EUC): the entry it shows (a kit: the key shown; a synth track: its one), and its values (none: 0)
  * on the pattern shown; the length its hits go round (its own, else the pattern's loop) */
 static int eu_entry(int trk) { return is_drum(trk) ? ui.dsound % NDRUM : 0; }
-static int eu_get(int trk, int f)
+static int eu_at(int trk, int entry, int f)
 {
-    const int v = lane_val(pats.lane, NLANE, trk, cur_pat(trk), LANE_EUC, f == EU_NOTE ? EU_NOTE : EU_AT(eu_entry(trk)) + f);
+    const int v = lane_val(pats.lane, NLANE, trk, cur_pat(trk), LANE_EUC, f == EU_NOTE ? EU_NOTE : EU_AT(entry) + f);
     return v == LOCK_NONE ? 0 : v;
 }
-/* Show Euclid's hits as they fall from the start of the pattern loop. */
-static int eu_step_at(const lane_t *lane, int entry, int f, int e, int s)
-{
-    const uint8_t *v = &lane->val[EU_AT(entry)];
-    const int k = v[EU_PULSES];
-    if (!k || k == LOCK_NONE || s < f || s >= e)
-        return 0;
-    const int own = v[EU_LEN] == LOCK_NONE ? 0 : v[EU_LEN];
-    const int rot = v[EU_ROT] == LOCK_NONE ? 0 : v[EU_ROT];
-    return eu_hit(k, own ? own : e - f, rot, s - f);
-}
+static int eu_get(int trk, int f) { return eu_at(trk, eu_entry(trk), f); }
+/* Euclid hits step s (the entry shown), by its place in the pattern's loop (its own length: the first round from the
+ * loop's start, as it plays once the pattern starts) */
 static int eu_step(int trk, int s)
 {
-    const int lane = lfind(trk, cur_pat(trk), LANE_EUC, 0);
+    const int k = eu_get(trk, EU_PULSES), own = eu_get(trk, EU_LEN);
     int f, e;
+    if (!k)
+        return 0;
     pat_loop(tpat(trk), &f, &e);
-    return lane >= 0 && eu_step_at(&pats.lane[lane], eu_entry(trk), f, e, s);
+    if (s < f || s >= e)
+        return 0;
+    return eu_hit(k, own ? own : e - f, eu_get(trk, EU_ROT), own ? (s - f) % own : s - f);
 }
 /* the Players page of a kit: the key shown's player (pattern.h LANE_KPL) */
 NAMES(KP_NAME, NKP, "off", "ghost", "fill");
@@ -2959,16 +2962,14 @@ static void sl_knobs(knob_t *k)
     kv(&k[3], NM[3], t, ui.sl_zoom, SL_ZOOM);
 }
 /* the steps the notes shown go round after, and where they are: the pattern's, or the drum shown's own (drum_len) */
-static int shown_own(int trk)
+static int sound_own(int trk, int snd)
 {
-    return is_drum(trk) ? drum_len_plays(drum_len(pats.lane, trk, cur_pat(trk), ui.dsound % NDRUM), tpat(trk)) : 0;
+    return is_drum(trk) ? drum_len_plays(drum_len(pats.lane, trk, cur_pat(trk), snd), tpat(trk)) : 0;
 }
+static int own_pos(int trk, int n) { return n && !seq.t[trk].wv_on ? (int)(seq.t[trk].nstep % (uint32_t)n) : eng_step[trk]; }
+static int shown_own(int trk) { return sound_own(trk, ui.dsound % NDRUM); }   /* (the sound shown's) */
 static int shown_len(int trk) { const int n = shown_own(trk); return n ? n : tp_len(tpat(trk)); }
-static int shown_pos(int trk)
-{
-    const int n = shown_own(trk);
-    return n && !seq.t[trk].wv_on ? (int)(seq.t[trk].nstep % (uint32_t)n) : eng_step[trk];
-}
+static int shown_pos(int trk) { return own_pos(trk, shown_own(trk)); }
 static int drum_held(void)                           /* a kit's black key held on Steps or Feel: KNOB 2 its length */
 {
     for (int k = 0; steps_page(ui.page) && !ui.held && is_drum(sel_trk()) && k < NKEYS; k++)
@@ -9604,6 +9605,7 @@ static void ink_follow(void)                         /* another track: its ink, 
     k_now = page_ink();
     k_tint = ink_mix(k_now, theme->tint);
     k_mid = ink_mix(k_now, theme->mid);
+    ui.k_l = col_mix(K_NOW_M, k_now, 8);
     for (uint32_t i = 0; i < sizeof ui.sig / sizeof ui.sig[0]; i++)
         ui.sig[i] ^= 0x5A5A5A5Au;
 }
@@ -9899,15 +9901,8 @@ static __attribute__((noinline)) void draw_mod(void)
     }
 }
 static void draw_main(int trk);
-static uint8_t grid_labels_valid;
 static void draw_page(void)
 {
-    if (ui.page != P_GRID || ui.card || lst.open
-#if LOOM_CARD
-        || cfb.on
-#endif
-    )
-        grid_labels_valid = 0;
     if (ui.card) {
         draw_card();
         return;
@@ -9963,440 +9958,268 @@ static __attribute__((noinline)) void draw_euclid(int trk)
         ui_r(1 + (i % 16) * (cs + 2), LY(64, 38) + (i / 16) * (cs + 2), cs,
              HRC(cs, LARGE ? 2 : 3, eu_hit(k, n, r, i) ? CK_TEXT : CK_PANEL));
 }
-enum { GRID_DRUM_CW = 12, GRID_NOTE_CW = 13, GRID_Y = 21, GRID_COLS = 16, GRID_DRUM_ROW_H = 12,
-       GRID_GROUP = 4, GRID_KEY_X = 2, GRID_KEY_W = 25, GRID_BLACK_W = 13,
-       GRID_DRUM_LEFT = 240 - GRID_COLS * GRID_DRUM_CW - (GRID_COLS / GRID_GROUP - 1) };
-
-static int grid_column_x(int left, int width, int col)
-{
-    return left + col * width + col / GRID_GROUP;
-}
+/* SEQ's Grid: a bar of the whole pattern, its 16 steps across: a kit's sounds down, or 25 notes beside their keys */
+enum { GRID_Y = 21, GRID_COLS = 16, GRID_NAMES = 45 };   /* (the steps' top; the sounds' names, left of them) */
+typedef struct {                                     /* what the picture shows, beside the steps and the lanes themselves */
+    const tpat_t *tp;
+    int trk, drum, first, len, play, loop, free;     /* (first: the bar's first step; play: the playhead's, -1 none) */
+    int rec, low, key0;                              /* the step recorded next (-1 none); the lowest row's note, the keys' */
+    uint32_t lit, down, held;                        /* the rows lit and the keys down (grid_lit); the steps held */
+    uint16_t till[GRID_PITCHES];                     /* how long a note from before the bar sounds on, in 1/100 steps */
+    uint16_t lock[NDRUM + 1];                        /* the sounds' cells with a lock; the last: the columns */
+    char nm[NAME_LEN + 2], t[48];                    /* (steps_head) */
+} grid_t;
 static int key_note(int k);
 
-typedef struct {
-    uint8_t onset : 4, tail : 4;
-} grid_note_cell_t;
-_Static_assert(GRID_NOTE_CW < 16 && sizeof(grid_note_cell_t) == 1, "both widths fit in one byte");
-
-/* A pitch sustains until the longest currently active note on it ends.
- * Walk the preceding lap too, so the first displayed step gets its tails. */
-static void grid_notes(const tpat_t *tp, int first, int low,
-                       grid_note_cell_t cells[GRID_PITCHES][GRID_COLS],
-                       uint16_t *above, uint16_t *below)
+static int32_t grid_x(const grid_t *g, int i)        /* step i's left edge, 1 px more after each beat */
 {
-    const int len = tp_len(tp), loop = len * 100;
-    const int last = first + GRID_COLS < len ? first + GRID_COLS : len;
-    if (first >= last)
-        return;
-    uint16_t ends[GRID_PITCHES] = {0};
-    for (int s = first - len; s < last; s++) {
-        const int time = s * 100;
-        const int shown = s >= first;
-        const int col = s - first;
-        if (shown) {
-            for (int pitch = 0; pitch < GRID_PITCHES; pitch++) {
-                if (ends[pitch] > time) {
-                    const int units = ends[pitch] - time;
-                    cells[pitch][col].tail = (uint8_t)(units >= 100 ? GRID_NOTE_CW : (units * GRID_NOTE_CW + 99) / 100);
-                }
-            }
-        }
-        const step_t *st = pst(tp, s < 0 ? s + len : s);
-        if (!st->note[0])
-            continue;
-        const int duration = st->len ? step_len_q(st->len) * 25 : tp->nlen;
-        const int end = time + (duration < loop ? duration : loop);
-        const int onset = ((GRID_NOTE_CW - 1) * clampi(duration, 50, 100) + 50) / 100;
-        for (int n = 0; n < SN && st->note[n]; n++) {
-            const int pitch = st->note[n] - low;
-            if ((unsigned)pitch < GRID_PITCHES) {
-                if (end > (int)ends[pitch])
-                    ends[pitch] = (uint16_t)end;
-                if (shown)
-                    cells[pitch][col].onset = (uint8_t)onset;
-            } else if (shown) {
-                if (pitch < 0)
-                    *below |= (uint16_t)(1u << col);
-                else
-                    *above |= (uint16_t)(1u << col);
-            }
-        }
-    }
+    return (int32_t)cv_w - 3 - (GRID_COLS - i) * (13 - g->drum) + i / 4;
+}
+/* a cell or a note on it: HRC(height, cut, colour), cut's bit 0 leaves its left corners out, bit 1 its right ones */
+static void grid_cell(int32_t x, int32_t y, int32_t w, uint32_t hcc)
+{
+    const int h = hcc >> 4 & 255, cut = w < 2 ? 0 : hcc >> 12, l = cut & 1, in = w - l - (cut >> 1);
+    const uint16_t c = ui_col(hcc);
+    cv_rect(x, y + 1, w, h - 2, c);
+    cv_rect(x + l, y, in, 1, c);
+    cv_rect(x + l, y + h - 1, in, 1, c);
+}
+/* a small glyph: w bits a row, the lowest at the left, until no bit is left */
+static void grid_glyph(int32_t x, int32_t y, uint32_t w, uint32_t bits, uint32_t c)
+{
+    for (uint32_t i = 0; bits >> i; i++)
+        if (bits >> i & 1u)
+            ui_r(x + (int32_t)(i % w), y + (int32_t)(i / w), 1, HRC(1, 0, c));
+}
+/* a note's row as a bit: 1 the lowest and up, 0 a note under the rows shown, 26 one over them */
+static uint32_t grid_bit(const grid_t *g, int note) { return 1u << (clampi(note - g->low, -1, GRID_PITCHES) + 1); }
+/* an arrow over the rows and one under them (y: their foot), where rows (grid_bit) has a note not shown */
+static void grid_more(int32_t x, int32_t y, uint32_t rows, uint32_t c)
+{
+    if (rows >> (GRID_PITCHES + 1))
+        grid_glyph(x, GRID_Y - 4, 5, 0x4544u, c);
+    if (rows & 1u)
+        grid_glyph(x, y + 1, 5, 0x1151u, c);
 }
 
-/* Paint a small one-bit glyph, least significant bit first in each row. */
-static __attribute__((noinline)) void grid_glyph(int x, int y, int width, uint32_t bits, uint16_t ink)
+static char grid_hit_symbol(const hit_t *o)          /* a hit's chance or trick in its cell; more than one: a plus */
 {
-    for (; bits; y++)
-        for (int col = 0; col < width; col++, bits >>= 1)
-            if (bits & 1u)
-                cv_rect(x + col, y, 1, 1, ink);
-}
-
-/* Small chevrons share a column with the lock dot without covering a pitch cell. */
-static void grid_chevron(int x, int y, int up, uint16_t color)
-{
-    const uint32_t tip = 4u, arms = 10u << 5, ends = 17u;
-    grid_glyph(x, y, 5, up ? tip | arms | (ends << 10) : ends | arms | (tip << 10), color);
-}
-
-/* Mark sound locks in their cells and other parameter locks above the column. */
-static uint16_t grid_drum_locks(int trk, int pt, int first, int len, const uint16_t *ends, uint16_t *cell_locks)
-{
-    uint16_t columns = 0;
-    for (int k = 0; k < NLANE; k++) {
-        const lane_t *l = &pats.lane[k];
-        if (!lane_on(l, first) || l->trk != trk || l->pat != pt || lane_is_note(l->param))
-            continue;
-        const int key = tp_dkey(l->param);
-        for (int i = 0; i < GRID_COLS && first + i < len; i++) {
-            if (l->val[LV(first + i)] == LOCK_NONE)
-                continue;
-            const uint16_t bit = (uint16_t)(1u << i);
-            if (key >= 0 && key < NDRUM && first + i < ends[key])
-                cell_locks[key] |= bit;
-            else
-                columns |= bit;
-        }
-    }
-    return columns;
-}
-
-static char grid_hit_symbol(const hit_t *hit)
-{
-    const unsigned first = SC_OF(hit->comp), second = SC_OF(hit->comp2);
-    const int count = !!hit->cond + !!first + !!second;
-    if (count > 1)
+    const unsigned a = SC_OF(o->comp), b = SC_OF(o->comp2);
+    if (!!o->cond + !!a + !!b > 1)
         return '+';
-    if (hit->cond == COND_NFILL)
-        return 'f';
-    if (hit->cond)
-        return hit->cond >= COND_LAST ? 'L' : hit->cond >= COND_FILL ? 'F' : '%';
-    return txt0(nm_at(COMP_GLYPH, (first ? first : second) % NSC));
+    if (o->cond)
+        return o->cond == COND_NFILL ? 'f' : o->cond >= COND_LAST ? 'L' : o->cond >= COND_FILL ? 'F' : '%';
+    return txt0(nm_at(COMP_GLYPH, (a ? a : b) % NSC));
 }
-
-typedef struct {
-    union {
-        struct {
-            uint32_t attack[GRID_COLS];
-            char symbol[NDRUM][GRID_COLS];
-            uint16_t cell_locks[NDRUM], ends[NDRUM], euclid[NDRUM];
-            int16_t pos[NDRUM];
-        };
-        struct {
-            grid_note_cell_t cells[GRID_PITCHES][GRID_COLS];
-            uint32_t dim_rows;
-            uint16_t above, below;
-            uint8_t selected_above, selected_below;
-        };
-    };
-    uint32_t selected_rows;
-    uint16_t locks, step_modifiers;
-    uint8_t freeplay;
-    uint8_t rec_col;  /* the recording cursor's column + 1 (0 when hidden) */
-    char name[NAME_LEN + 2], summary[48];
-} grid_frame_t;
-
-static __attribute__((noinline)) void grid_prepare_drum(grid_frame_t *f, int trk, int first, int play)
+/* how long a step's notes sound, in hundredths of a step: no longer than the pattern */
+static int grid_dur(const grid_t *g, const step_t *st)
 {
-    const tpat_t *tp = tpat(trk);
-    const int pt = cur_pat(trk), len = tp_len(tp);
-    const int eu = lfind(trk, pt, LANE_EUC, 0);
-    int loop_start, loop_end;
-    pat_loop(tp, &loop_start, &loop_end);
-    f->selected_rows = 1u << (ui.dsound % NDRUM);
-    for (int i = 0; i < GRID_COLS && first + i < len; i++) {
-        const step_t *st = pst(tp, first + i);
-        hit_t hit;
-        hit_of_step(st, &hit);
-        f->attack[i] = kit_mask(st);
-        if (!hit_plain(&hit))
-            f->step_modifiers |= (uint16_t)(1u << i);
-    }
-    for (int row = 0; row < NDRUM; row++) {
-        const int ln = lfind(trk, pt, (int)(LANE_HIT0 + (unsigned)row), first);
-        if (ln >= 0) {
-            for (int i = 0; i < GRID_COLS && first + i < len; i++) {
-                const unsigned entry = pats.lane[ln].val[LV(first + i)];
-                if ((f->attack[i] >> row & 1u) && entry < NHIT)
-                    f->symbol[row][i] = grid_hit_symbol(&pats.hit[entry]);
-            }
-        }
-        const int own = drum_len_plays(drum_len(pats.lane, trk, pt, row), tp);
-        f->ends[row] = (uint16_t)(own ? own : len);
-        f->pos[row] = (int16_t)(own && play >= 0 && !seq.t[trk].wv_on ? (int)(seq.t[trk].nstep % (uint32_t)own) : play);
-        if (eu >= 0)
-            for (int i = 0; i < GRID_COLS && first + i < loop_end; i++)
-                if ((first + i >= f->ends[row] || !(f->attack[i] >> row & 1u)) &&
-                    eu_step_at(&pats.lane[eu], row, loop_start, loop_end, first + i))
-                    f->euclid[row] |= (uint16_t)(1u << i);
-    }
-    f->locks = grid_drum_locks(trk, pt, first, len, f->ends, f->cell_locks);
+    const int d = st->len ? step_len_q(st->len) * 25 : g->tp->nlen, all = g->len * 100;
+    return d < all ? d : all;
 }
-
-/* The highlighted rows are shared by the empty steps in the bar. If any uses Random,
- * only the register note is common to both Random and chord entry. */
-static int grid_entry_notes(int trk, int pt, const tpat_t *tp, int first, const uint8_t **notes)
+/* the rows lit (grid_bit): in free play the keys just pressed (down: those held a while); else the notes that the bar's
+ * empty steps take, only the register's when one of them is a random player's */
+static void grid_lit(grid_t *g)
 {
-    if (ui.freeplay || ui.chordmode || recording())
-        return 0;
-    if (ui.nrem == 1)
-        return remembered_step_notes(PL_OFF, notes);
-    int player = step_player_from_lock(trk, LOCK_NONE);
-    const int lane = lfind(trk, pt, TP_PLAYER, first);
-    if (lane >= 0)
-        for (int s = first; s < first + GRID_COLS; s++) {
-            if (!step_empty(pst(tp, s)))
-                continue;
-            player = step_player_from_lock(trk, pats.lane[lane].val[LV(s)]);
-            if (player == PL_RAND)
+    if (g->free) {
+        for (int k = 0; k < NKEYS; k++)
+            if ((ui.keys >> k & 1u) && ui.kmode[k] == KM_PLAY)
+                *(plat_ms() - ui.key_t[k] < 240u ? &g->lit : &g->down) |= grid_bit(g, ui.knote[k]);
+    } else if (!recording()) {
+        const uint8_t *notes;
+        int player = proj.trk[g->trk].par[TP_PLAYER] % NPL;
+        for (int i = 0; i < GRID_COLS; i++)
+            if (step_empty(pst(g->tp, g->first + i)) &&
+                (player = step_player(g->trk, cur_pat(g->trk), g->first + i)) == PL_RAND)
                 break;
-        }
-    return remembered_step_notes(player, notes);
-}
-
-static __attribute__((noinline)) void grid_prepare_melody(grid_frame_t *f, int trk, int first, int low)
-{
-    const uint8_t *notes = 0;
-    const int pt = cur_pat(trk);
-    const tpat_t *tp = tpat(trk);
-    const int count = grid_entry_notes(trk, pt, tp, first, &notes);
-    const int len = tp_len(tp);
-    for (int i = 0; i < count; i++) {
-        const int pitch = notes[i] - low;
-        if (pitch < 0)
-            f->selected_below = 1;
-        else if (pitch >= GRID_PITCHES)
-            f->selected_above = 1;
-        else
-            f->selected_rows |= 1u << pitch;
+        for (int n = remembered_step_notes(player, &notes); n--; )
+            g->lit |= grid_bit(g, notes[n]);
     }
-    if (ui.freeplay) {
-        f->freeplay = 1;
-        const uint32_t now = plat_ms();
-        for (int k = 0; k < NKEYS; k++) {
-            if (!(ui.keys >> k & 1u) || ui.kmode[k] != KM_PLAY)
-                continue;
-            const int pitch = ui.knote[k] - low;
-            if (pitch < 0)
-                f->selected_below = 1;
-            else if (pitch >= GRID_PITCHES)
-                f->selected_above = 1;
-            else if (now - ui.key_t[k] < 240)
-                f->selected_rows |= 1u << pitch;
-            else
-                f->dim_rows |= 1u << pitch;
-        }
-    }
-    grid_notes(tp, first, low, f->cells, &f->above, &f->below);
-    for (int i = 0; i < GRID_COLS && first + i < len; i++)
-        f->locks |= (uint16_t)((unsigned)step_has_lock(pats.lane, trk, pt, first + i) << i);
 }
-
-/* Packed 3 × 5 octave digits, read left to right a row at a time. */
-static void grid_octave_digit(int octave, int top, int height)
+static __attribute__((noinline)) void grid_sound(const grid_t *g, int r, int32_t y)   /* a sound's row */
 {
-    static const uint16_t DIGIT[10] = {0x7b6f, 0x749a, 0x73e7, 0x79e7, 0x49ed,
-                                       0x79cf, 0x7bcf, 0x2527, 0x7bef, 0x79ef};
-    const int spare = height - 5;
-    if (spare < 0)
-        return;
-    const int x = GRID_KEY_X + GRID_KEY_W - 5, y = top + spare / 2 + (spare > 0);
-    grid_glyph(x, y, 3, DIGIT[octave], K_BG);
-}
-
-/* A one-pixel bevel: keep the pixels under any cut corners. */
-static __attribute__((noinline)) void grid_cut_rect(int x, int y, int w, int h,
-                                                  uint16_t ink, int cut_left, int cut_right)
-{
-    if (w < 2 || !(cut_left || cut_right)) {
-        cv_rect(x, y, w, h, ink);
-        return;
-    }
-    const int edge_x = x + cut_left, edge_w = w - cut_left - cut_right;
-    cv_rect(x, y + 1, w, h - 2, ink);
-    cv_rect(edge_x, y, edge_w, 1, ink);
-    cv_rect(edge_x, y + h - 1, edge_w, 1, ink);
-}
-
-static __attribute__((noinline)) void grid_paint(const grid_frame_t *f, int trk, int drum, int first,
-                                                int low, int len, int play, int loop, int crop_x)
-{
-    const int rows = drum ? NDRUM : GRID_PITCHES;
-    const int white = LARGE ? 5 : 6, dark = LARGE ? 4 : 5;
-    const int key_low = key_note(0), key_high = key_note(NKEYS - 1);
-    const int cw = drum ? GRID_DRUM_CW : GRID_NOTE_CW;
-    const uint16_t live_tail = col_mix(K_NOW_M, K_NOW, 8);
-    const int left = 240 - GRID_COLS * cw - (GRID_COLS / GRID_GROUP - 1) - crop_x;
-    const int end_y = GRID_Y + (drum ? NDRUM * GRID_DRUM_ROW_H : 2 * (7 * white + 5 * dark) + (BLACK_KEY(low) ? dark : white));
-    if (!crop_x) {
-        if (!main_r0) {
-            if (drum)
-                ui_t(1, 0, f->name, FSPEC(FT_LXS, AL_L, CK_TEXT));
-            else
-                seq_caption(f->name, f->summary);
-            seq_bars(trk, play);
-        }
-        for (int i = 0; i < GRID_COLS; i++) {
-            const int x = grid_column_x(left, cw, i);
-            if (!drum && (f->above >> i & 1u))
-                grid_chevron(x + 1, GRID_Y - 4, 1, K_TEXT);
-            if (!drum && (f->below >> i & 1u))
-                grid_chevron(x + 1, end_y + 1, 0, K_TEXT);
-            const int locked = f->locks >> i & 1u, modified = f->step_modifiers >> i & 1u;
-            if (modified)
-                ui_r(x + (locked ? 1 : 4), GRID_Y - 4, 4, HRC(4, 2, CK_TEXT));
-            if (locked)
-                ui_r(x + (drum ? modified ? 6 : 4 : 7), GRID_Y - 4, 4, HRC(4, 2, CK_REC));
-        }
-    }
-    int y = GRID_Y;
-    for (int row = 0; row < rows; row++) {
-        const int pitch = drum ? row : rows - 1 - row, note = low + pitch;
-        const int black = !drum && BLACK_KEY(note);
-        const int rh = drum ? GRID_DRUM_ROW_H : black ? dark : white;
-        const int cell_h = rh - 1;
-        const int selected = f->selected_rows >> pitch & 1u, dim = !drum && (f->dim_rows >> pitch & 1u);
-        const uint32_t row_ink = selected ? (f->freeplay ? CK_NOW_T : CK_TINT) :
-            dim ? CK_TINT : drum || black ? CK_PANEL : CK_PANEL2;
-        if (drum && !crop_x) {
-            if (selected)
-                cv_rect(0, y, left - 2, cell_h, K_TINT);
-            /* On 12-pixel drum rows, the native font's baseline is at y + 9. */
-            const int ly = y - 3;
-#ifndef GFX_AUDIT
-            if (ly + LFONT_XS.h > main_r0 && ly < main_r0 + CV_ROWS)
-#endif
-                cv_text(4, ly, &LFONT_XS, nm_at(DL_SOUND_NAME, pitch), selected ? K_SEL : K_TEXT);
-        } else if (!drum) {
-            const uint16_t ink = selected ? K_NOW : dim ? K_NOW_M : black ? K_PANEL :
-                note >= key_low && note <= key_high ? K_DIM : K_FAINT;
-            if (black) {
-                cv_rect(GRID_KEY_X, y - 1, GRID_BLACK_W - 1, rh + 1, ink);
-                cv_rect(GRID_KEY_X + GRID_BLACK_W - 1, y - 1, 1, rh + 1, K_BG);
-                if ((!row || row + 1 == rows) && !selected && !dim) {
-                    const int edge = row ? y + rh - 1 : y - 1;
-                    cv_rect(GRID_KEY_X, edge, GRID_BLACK_W - 1, 1, col_mix(K_PANEL, K_PANEL2, 8));
-                }
-            } else {
-                const int above = row && BLACK_KEY(note + 1) ? (dark + 1) / 2 : 0;
-                const int below = row + 1 < rows && BLACK_KEY(note - 1) ? dark / 2 : 0;
-                cv_rect(GRID_KEY_X, y, GRID_BLACK_W, cell_h, ink);
-                cv_rect(GRID_KEY_X + GRID_BLACK_W, y - above, GRID_KEY_W - GRID_BLACK_W, cell_h + above + below, ink);
-                if (note >= 12 && note % 12 == 0)
-                    grid_octave_digit(note / 12 - 1, y - above, cell_h + above + below);
-            }
-        }
-        const int columns = clampi((drum ? f->ends[pitch] : len) - first, 0, GRID_COLS);
-        for (int i = 0; i < columns; i++) {
-            const int x = grid_column_x(left, cw, i);
-            const int now = (drum ? f->pos[pitch] : play) == first + i;
-            const int hit = drum && (f->attack[i] >> pitch & 1u);
-            const uint32_t ink = hit ? now ? CK_NOW : CK_TEXT : drum && now ? CK_NOW_T : row_ink;
-            grid_cut_rect(x, y, cw - 1, cell_h, ui_col(ink), 1, 1);
-            if (drum) {
-                const int locked = f->cell_locks[pitch] >> i & 1u;
-                const char symbol = f->symbol[pitch][i];
-                if (symbol) {
-                    const char text[2] = {symbol, 0};
-                    text_c(x + (locked ? 4 : cw / 2), y + (locked ? 2 : 0), ui_font(FT_XXS), text, K_BG);
-                }
-                if (locked)
-                    cv_rect(x + cw - 5, y + 1, 3, 3, K_REC);
-            } else {
-                const int tail = f->cells[pitch][i].tail, onset = f->cells[pitch][i].onset;
-                const int joined = i + 1 < GRID_COLS && f->cells[pitch][i + 1].tail;
-                const int gap = 1 + ((i + 1) % GRID_GROUP == 0);
-                if (tail) {
-                    const int w = joined ? GRID_NOTE_CW - 1 + gap :
-                        tail < GRID_NOTE_CW ? tail : GRID_NOTE_CW - 1;
-                    grid_cut_rect(x, y, w, cell_h, now ? live_tail : K_NOW_M, 0, !joined);
-                    if (now && joined)
-                        cv_rect(x + GRID_NOTE_CW - 1, y, gap, cell_h, K_NOW_M);
-                } else if (joined) {
-                    cv_rect(x + GRID_NOTE_CW - 1, y, gap, cell_h, K_NOW_M);
-                }
-                if (onset)
-                    grid_cut_rect(x, y, onset, cell_h, now ? K_NOW : K_TEXT, 1, !joined || onset < GRID_NOTE_CW - 1);
-            }
-        }
-        if (drum)
-            for (uint32_t hits = f->euclid[pitch]; hits; hits &= hits - 1u) {
-                const int i = __builtin_ctz(hits);
-                const int x = grid_column_x(left, cw, i);
-                const uint32_t bg = i >= columns ? CK_BG : f->pos[pitch] == first + i ? CK_NOW_T : row_ink;
-                ui_fr(x + 3, y + 4, 5, HFR(5, 1, CK_TEXT, bg));
-            }
-        y += rh;
+    const int own = sound_own(g->trk, r), n = own ? own : g->len, pos = g->play < 0 ? -1 : own_pos(g->trk, own);
+    const int on = g->lit >> (r + 1) & 1u;
+    const int hl = lfind(g->trk, cur_pat(g->trk), (int)LANE_HIT0 + r, g->first);
+    const int eu = eu_at(g->trk, r, EU_PULSES), turn = eu_at(g->trk, r, EU_ROT);
+    int from, to, round = eu_at(g->trk, r, EU_LEN);
+    pat_loop(g->tp, &from, &to);
+    round = round ? round : to - from;
+    if (cv_w == 240u) {
+        if (on)
+            ui_r(0, y, GRID_NAMES - 2, HRC(11, 0, CK_TINT));
+        ui_t(4, y - 3, nm_at(DL_SOUND_NAME, r), FSPEC(FT_LXS, AL_L, CK_TEXT));
     }
     for (int i = 0; i < GRID_COLS; i++) {
-        const int recording = f->rec_col == i + 1, held = ui.held >> i & 1u;
-        const int playhead = !drum && play == first + i;
-        if (recording || held || playhead) {
-            const int x = grid_column_x(left, cw, i), height = end_y - GRID_Y - 1;
-            const uint16_t ink = recording ? K_REC : playhead ? K_NOW : K_SEL;
-            cv_rect(x, GRID_Y, 1, height, ink);
-            cv_rect(x + cw - 2, GRID_Y, 1, height, ink);
-            cv_rect(x + 1, GRID_Y, cw - 3, 1, ink);
-            cv_rect(x + 1, GRID_Y + height - 1, cw - 3, 1, ink);
-        }
+        const int32_t x = grid_x(g, i);
+        const int s = g->first + i, in = s < n, hit = in && kit_mask(pst(g->tp, s)) >> r & 1u, dot = g->lock[r] >> i & 1u;
+        const uint32_t c = !in ? CK_BG : hit ? s == pos ? CK_NOW : CK_TEXT : s == pos ? CK_NOW_T : on ? CK_TINT : CK_PANEL;
+        grid_cell(x, y, 11, HRC(11, 3, c));
+        if (hit) {
+            const int v = hl < 0 ? NHIT : pats.lane[hl].val[LV(s)];
+            const char sym[2] = {v < NHIT ? grid_hit_symbol(&pats.hit[v]) : 0, 0};
+            if (sym[0])
+                ui_t(x + 6 - 2 * dot, y + 2 * dot, sym, FSPEC(FT_XXS, AL_C, CK_BG));
+        } else if (s >= from && s < to && eu_hit(eu, round, turn, s - from))
+            ui_fr(x + 3, y + 4, 5, HFR(5, 1, CK_TEXT, c));
+        if (dot)
+            ui_r(x + 7, y + 1, 3, HRC(3, 0, CK_REC));
     }
-    if (!drum && f->selected_above)
-        grid_chevron(4, GRID_Y - 4, 1, K_NOW_T);
-    if (!drum && f->selected_below)
-        grid_chevron(4, end_y + 1, 0, K_NOW_T);
 }
-
-static void draw_grid(int trk)
+static __attribute__((noinline)) void grid_note(const grid_t *g, int r, int32_t y, int h)   /* a note's row: its key, its notes */
 {
-    const int drum = is_drum(trk), first = step_shown(0), low = drum ? 0 : grid_low_note(trk);
-    const int len = tp_len(tpat(trk)), play = playing() ? eng_step[trk] : -1, loop = bar_loop(trk);
-    static grid_frame_t f;
-#ifndef GFX_AUDIT
-    static uint32_t last_hash;
-#endif
-    static uint8_t keep_labels;
-    uint32_t h = 0;
-    if (!main_r0) {
-#ifndef GFX_AUDIT
-        const uint32_t selected = f.selected_rows;
-#endif
-        memset(&f, 0, sizeof f);
-        steps_head(trk, f.name, f.summary);
-        if (drum)
-            grid_prepare_drum(&f, trk, first, play);
-        else
-            grid_prepare_melody(&f, trk, first, low);
-        const int rec = ui.rec_armed ? ui.cursor : seq.rec_wait && (ui.frame / 8 & 1u) ? 0 : -1;
-        if (rec >= first && rec < first + GRID_COLS)
-            f.rec_col = (uint8_t)(rec - first + 1);
-
-        h = hash_tag(0x47524944u);   /* "GRID", the main-band cache tag. */
-        h = hash_u(h, (uint32_t)trk | (uint32_t)drum << 4 | (uint32_t)low << 5 | (uint32_t)first << 12);
-        h = hash_u(h, (uint32_t)(play + 1) | (uint32_t)(loop + 1) << 9 | (uint32_t)len << 14);
-        h = hash_u(h, ui.held | (uint32_t)(uint8_t)ui.oct << 16);
-        h = hash_bytes(h, (const uint8_t *)&f, (int)sizeof f);
-        keep_labels = 0;
-#ifndef GFX_AUDIT
-        keep_labels = drum && grid_labels_valid && ui.sig[1] &&
-                      ui.sig[1] == last_hash && f.selected_rows == selected;
-#endif
-    }
-    if (main_r0 && keep_labels) {
-        /* The first strip refreshes the top. The LCD keeps the names below it. */
-        const int rows = clampi(MAIN_H - main_r0, 0, CV_ROWS);
-        cv_begin(240 - GRID_DRUM_LEFT, (uint32_t)rows, K_BG);
-        cv_oy = -main_r0;
-        grid_paint(&f, trk, drum, first, low, len, play, loop, GRID_DRUM_LEFT);
-    } else if (begin_main(h)) {
-        grid_paint(&f, trk, drum, first, low, len, play, loop, 0);
-        if (!main_r0) {
-#ifndef GFX_AUDIT
-            last_hash = h;
-#endif
-            grid_labels_valid = (uint8_t)drum;
+    const uint32_t keys = 0x54A54Au >> (g->low + r + 11) % 12;   /* (black: bit 1 this key, bits 0 and 2 its neighbours) */
+    const int note = g->low + r, black = keys >> 1 & 1, on = g->lit & 2u << r, down = g->down & 2u << r;
+    const uint32_t c = on ? CK_NOW : down ? CK_NOW_M : black ? CK_PANEL : note >= g->key0 && note < g->key0 + NKEYS ? CK_DIM : CK_FAINT;
+    int until = g->till[r];                          /* (how long the note still sounds) */
+    ui_r(2, y - black, 13 - black, HRC(h + 2 * black, 0, c));
+    if (!black) {                                    /* (the keys' wide parts: up and down beside the black ones) */
+        const int up = r < GRID_PITCHES - 1 && (keys & 4u) ? (h + 1) / 2 : 0;
+        const int kh = h + up + (r && (keys & 1u) ? h / 2 : 0);
+        ui_r(15, y - up, 12, HRC(kh, 0, c));
+        if (note >= 12 && note % 12 == 0 && kh >= 5) {
+            static const uint16_t DIGIT[10] = {0x7b6f, 0x749a, 0x73e7, 0x79e7, 0x49ed,
+                                               0x79cf, 0x7bcf, 0x2527, 0x7bef, 0x79ef};   /* (3 x 5) */
+            grid_glyph(22, y - up + (kh - 4) / 2, 3, DIGIT[note / 12 - 1], CK_BG);
+        }
+    } else if (r % (GRID_PITCHES - 1) == 0 && c == CK_PANEL)
+        cv_rect(2, r ? y - 1 : y + h, 12, 1, col_mix(K_PANEL, K_PANEL2, 8));
+    for (int i = 0; i < GRID_COLS && g->first + i < g->len; i++, until -= 100) {
+        const int s = g->first + i;
+        const step_t *st = pst(g->tp, s);
+        int w = (until * 13 + 99) / 100, was = until, d = -1, more;
+        for (int k = 0; k < SN && st->note[k]; k++)
+            if (st->note[k] == note)
+                d = grid_dur(g, st);
+        if (d > until)
+            until = d;
+        const int32_t x = grid_x(g, i);
+        const int now = g->play == s;
+        more = until > 100 && i < GRID_COLS - 1 && s + 1 < g->len;   /* (on into the next step) */
+        grid_cell(x, y, 12, HRC(h, 3, on && g->free ? CK_NOW_T : on || down ? CK_TINT : black ? CK_PANEL : CK_PANEL2));
+        if (was > 0)
+            grid_cell(x, y, more || w > 12 ? 12 : w, HRC(h, more ? 0 : 2, now ? CK_NOW_L : CK_NOW_M));
+        if (more)
+            ui_r(x + 12, y, 1 + (i % 4 == 3), HRC(h, 0, CK_NOW_M));
+        if (d >= 0) {
+            w = (12 * clampi(d, 50, 100) + 50) / 100;
+            grid_cell(x, y, w, HRC(h, more && w == 12 ? 1 : 3, now ? CK_NOW : CK_TEXT));
         }
     }
+}
+static __attribute__((noinline)) void grid_columns(const grid_t *g, int32_t y)   /* over and under the columns (y: their
+                                                      * foot), and the lines around them */
+{
+    for (int i = 0; i < GRID_COLS; i++) {
+        const int32_t x = grid_x(g, i), tall = y - GRID_Y - 1;
+        const int s = g->first + i, in = s < g->len, dot = g->lock[NDRUM] >> i & 1u;
+        const step_t *st = pst(g->tp, s);
+        const uint32_t c = g->rec == s ? CK_REC : !g->drum && g->play == s ? CK_NOW : g->held >> i & 1u ? CK_SEL : CK_BG;
+        const int mod = g->drum && in && (st->cond | st->comp | st->comp2);
+        uint32_t rows = 0;
+        for (int n = 0; !g->drum && in && n < SN && st->note[n]; n++)
+            rows |= grid_bit(g, st->note[n]);
+        grid_more(x + 1, y, rows, CK_TEXT);
+        if (mod)
+            ui_r(x + 4 - 3 * dot, GRID_Y - 4, 4, HRC(4, 2, CK_TEXT));
+        if (dot)
+            ui_r(x + (!g->drum ? 7 : mod ? 6 : 4), GRID_Y - 4, 4, HRC(4, 2, CK_REC));
+        if (c)
+            for (int e = 0; e < 2; e++) {
+                ui_r(x + e * (11 - g->drum), GRID_Y, 1, HRC(tall, 0, c));
+                ui_r(x, GRID_Y + e * (tall - 1), 12 - g->drum, HRC(1, 0, c));
+            }
+    }
+    grid_more(4, y, g->lit | g->down, CK_NOW_T);
+}
+/* the pattern's steps into the picture's hash, and till: a note of another bar, or of the round before, sounds on into
+ * this one */
+static uint32_t grid_steps(grid_t *g, uint32_t h)
+{
+    for (int s = 0; s < g->len; s++) {
+        const step_t *st = pst(g->tp, s);
+        const int on = grid_dur(g, st) - (g->first - s + (s < g->first ? 0 : g->len)) * 100;
+        h = hash_bytes(h, (const uint8_t *)st, sizeof *st);
+        for (int n = 0; on > 0 && n < SN && st->note[n]; n++) {
+            const unsigned r = (unsigned)(st->note[n] - g->low);
+            if (r < GRID_PITCHES && on > g->till[r])
+                g->till[r] = (uint16_t)on;
+        }
+    }
+    return h;
+}
+/* and its lanes, and the bar's locks: a sound's in its row, the others and those past its own length over their column */
+static uint32_t grid_locks(grid_t *g, uint32_t h)
+{
+    for (const lane_t *l = pats.lane; l < pats.lane + NLANE; l++) {
+        if (!l->used || l->trk != g->trk || l->pat != cur_pat(g->trk))
+            continue;
+        h = hash_bytes(h, (const uint8_t *)l, sizeof *l);
+        if (l->param == LANE_DLEN)                   /* (sounds of their own lengths: their playheads) */
+            h = hash_u(h, seq.t[g->trk].nstep << 1 | seq.t[g->trk].wv_on);
+        if (!lane_on(l, g->first) || lane_is_note(l->param))
+            continue;
+        const int snd = g->drum ? tp_dkey(l->param) : -1, own = snd < 0 ? 0 : sound_own(g->trk, snd);
+        for (int i = 0; i < GRID_COLS && g->first + i < g->len; i++)
+            if (l->val[LV(g->first + i)] != LOCK_NONE)
+                g->lock[snd < 0 || (own && g->first + i >= own) ? NDRUM : snd] |= (uint16_t)(1u << i);
+    }
+    return h;
+}
+static __attribute__((noinline)) void draw_grid(int trk)
+{
+    static uint32_t names;                           /* the picture whose names are on the screen */
+    static uint8_t keep;
+    grid_t g;
+    memset(&g, 0, sizeof g);
+    g.tp = tpat(trk);
+    g.trk = trk;
+    g.drum = is_drum(trk);
+    g.first = step_shown(0);
+    g.len = tp_len(g.tp);
+    g.play = playing() ? eng_step[trk] : -1;
+    g.rec = ui.rec_armed ? ui.cursor : seq.rec_wait && (ui.frame / 8 & 1u) ? 0 : -1;
+    g.loop = bar_loop(trk);
+    g.held = ui.held;
+    steps_head(trk, g.nm, g.t);
+    if (g.drum)
+        g.lit = 2u << ui.dsound;
+    else {
+        g.low = grid_low_note(trk);
+        g.key0 = key_note(0);
+        g.free = ui.freeplay;
+        grid_lit(&g);
+    }
+    uint32_t h = hash_bytes(hash_pat(0x47u, g.tp), (const uint8_t *)&g, sizeof g);
+    h = hash_bytes(h, (const uint8_t *)pats.hit, sizeof pats.hit);
+    h = grid_locks(&g, grid_steps(&g, h));
+    if (!main_r0) {
+        keep = g.drum && names == hash_u(ui.sig[1], ui.dsound);
+        names = g.drum ? hash_u(h, ui.dsound) : 0;
+    }
+    if (!begin_main(h))
+        return;
+    if (!main_r0) {
+        if (g.drum)
+            ui_t(1, 0, g.nm, FSPEC(FT_LXS, AL_L, CK_TEXT));
+        else
+            seq_caption(g.nm, g.t);
+        seq_bars(trk, g.play);
+    } else if (keep)
+        cv_w = 240 - GRID_NAMES;                     /* (under the first strip the names stay on the screen) */
+    int32_t y = GRID_Y;
+    for (int row = 0; row < (g.drum ? NDRUM : GRID_PITCHES); row++) {
+        const int r = g.drum ? row : GRID_PITCHES - 1 - row, h = g.drum ? 11 : (LARGE ? 4 : 5) - BLACK_KEY(g.low + r);
+        const int past = g.drum ? 1 : 3;             /* (a name's p and g; a key's wide part, beside the black ones) */
+        if (in_strip(y - past, y + h + past)) {
+            if (g.drum)
+                grid_sound(&g, r, y);
+            else
+                grid_note(&g, r, y, h);
+        }
+        y += h + 1;
+    }
+    grid_columns(&g, y);
 }
 
 static void draw_main(int trk)
