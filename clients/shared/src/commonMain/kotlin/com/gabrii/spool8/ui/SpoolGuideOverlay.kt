@@ -1538,7 +1538,7 @@ private fun actionsFor(tab: GuideTab): List<GuideActionInfo> = when (tab) {
         GuideActionInfo(
             id = "pat_track",
             title = "Copy to Another Track",
-            detail = "Hold a pattern, tap another track on Row 5 and let go: the copy stays in hand. Tap a slot there to paste it. Tap Shift to put it down. (Kits only go to kits.)",
+            detail = "Hold a pattern, tap another track on Row 5 and let go: the copy stays in hand. Tap a slot there to paste it. Tap Shift to put it down. (Kits only go to kits. Synths and COND swap notes, not locks.)",
             durationMs = 5_400L,
         ),
         GuideActionInfo(
