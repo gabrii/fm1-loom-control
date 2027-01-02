@@ -13,6 +13,7 @@ import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition.SD_CARD
 import com.gabrii.spool8.mirror.MirrorEdition.STANDARD
+import com.gabrii.spool8.ui.update.stoppedAt
 import com.gabrii.spool8.update.install.InstallException
 import com.gabrii.spool8.update.install.InstallNotice
 import com.gabrii.spool8.update.install.InstallProblem
@@ -613,6 +614,109 @@ class UpdaterTest {
         val asked = UpdaterRig("ota-FM-1_900").start().install(SD_CARD)
         assertEquals(UpdateStep.DONE, asked.work?.step)
         assertTrue("the person did", asked.tools.isChosen)
+    }
+
+    /** The look itself answers that question, so the FM-1 has a firmware after it. */
+    @Test
+    fun anInstallThatWaitedOnlyForItsLastQuestionIsFinishedByTheLook() {
+        val rig = UpdaterRig("FM-1_10004800").start(spool8 = true)
+        rig.tools.at = { if (it == InstallStep.RESTARTING) rig.unplug() }
+        rig.install()
+        assertEquals(InstallProblem.LOST.text, rig.work?.error)
+        rig.tools.at = {}
+        rig.tools.finishesAs = "FM-1_10004900"
+        rig.plug()
+        assertEquals("0.49", rig.state.fm1?.version)
+        assertEquals(UpdateStep.DONE, rig.work?.step)
+        assertNull(rig.work?.error)
+        assertEquals("nothing is left to remember", setOf(ReleaseFeed.KEPT_FILE), rig.store.files.keys.filterNot { it[0].isDigit() }.toSet())
+
+        // somebody else's, which this app knows nothing of
+        val other = UpdaterRig("ota-FM-1_900")
+        other.tools.finishesAs = "FM-1_10004800"
+        other.start()
+        assertEquals("SPOOL-8" to "0.48", other.state.fm1?.let { it.name to it.version })
+        assertEquals(UpdateSign.NEWER, other.state.sign)
+        assertFalse(other.state.mustSayEdition)
+    }
+
+    @Test
+    fun andWhenThatComesAfterTheTapItSaysSoAndDoesntGoOnWithAnother() {
+        val rig = UpdaterRig("ota-FM-1_900").apply { tools.waitsFor = STANDARD_ENDS }.start()
+        rig.tools.finishesAs = "FM-1_10004800"
+        rig.install()
+        assertEquals(InstallProblem.ANOTHER_FINISHED.unchanged, rig.work?.error)
+        assertNull(rig.work?.leaves)
+        assertEquals("The install didn't begin", rig.work?.stoppedAt())
+        assertEquals(emptyList<String>(), rig.tools.installs)
+        assertEquals("0.48", rig.state.fm1?.version)
+        rig.install()
+        assertEquals("the next tap is for this one", UpdateStep.DONE, rig.work?.step)
+        assertEquals(listOf("FM-1_10004900"), rig.tools.installs)
+        assertEquals("and saves what is there now", 1, rig.backup.saves)
+
+        // the installer may be the one that finds it
+        val late = UpdaterRig("ota-FM-1_900").apply { tools.waitsFor = STANDARD_ENDS }.start()
+        late.tools.at = {
+            if (it == InstallStep.RESTARTING) {
+                late.tools.runs = "FM-1_10004800"
+                throw InstallException(InstallProblem.ANOTHER_FINISHED)
+            }
+        }
+        late.install()
+        assertEquals(InstallProblem.ANOTHER_FINISHED.unchanged, late.work?.error)
+        assertNull(late.work?.leaves)
+        assertEquals("and not that it didn't come back", "The install didn't begin", late.work?.stoppedAt())
+    }
+
+    /** It waits for nothing either, but stays: the installer sends it away, or writes its firmware with it. */
+    @Test
+    fun theHelperOfAFullBackupIsNoInstallThatFinished() {
+        val rig = UpdaterRig("ota-FM-1_900").apply { tools.isHelper = true }.start()
+        assertEquals(true, rig.state.fm1?.isUpdating)
+        rig.install(SD_CARD)
+        assertEquals(UpdateStep.DONE, rig.work?.step)
+        assertEquals(listOf("FM-1_16004900"), rig.tools.installs)
+    }
+
+    /** One that waits for the rest of an SD install was plugged in while this one restarted. */
+    @Test
+    fun anotherFm1InItsPlaceGetsNothingUntilTheRightOneIsBack() {
+        for (isAnUpdating in listOf(true, false)) {
+            val rig = spool8()
+            rig.tools.at = {
+                if (it == InstallStep.RESTARTING_TO_UPDATE) {
+                    rig.tools.runs = if (isAnUpdating) "ota-FM-1_900" else "FM-1_16004800"
+                    rig.tools.waitsFor = CARD_ENDS
+                    throw InstallException(InstallProblem.ANOTHER_FM1, isInUpdateMode = true)
+                }
+            }
+            rig.install()
+            rig.tools.at = {}
+            repeat(3) {
+                assertEquals(InstallProblem.ANOTHER_FM1.text, rig.work?.error)
+                assertEquals(Updater.WAITS, rig.work?.leaves)
+                assertEquals("nothing more was sent", 1, rig.tools.installs.size)
+                rig.install()
+            }
+            rig.unplug()
+            rig.tools.runs = "ota-FM-1_900"
+            rig.tools.waitsFor = STANDARD_ENDS
+            rig.plug()
+            rig.install()
+            assertEquals("${rig.work?.error}", UpdateStep.DONE, rig.work?.step)
+            assertEquals(listOf("FM-1_10004900", "FM-1_10004900"), rig.tools.installs)
+        }
+
+        // the person wants this one after all
+        val rig = spool8()
+        rig.tools.at = { if (it == InstallStep.RESTARTING_TO_UPDATE) throw InstallException(InstallProblem.ANOTHER_FM1, isInUpdateMode = true) }
+        rig.install()
+        rig.tools.at = {}
+        rig.tools.waitsFor = CARD_ENDS
+        rig.tap { dismiss() }.tap { check() }.install(SD_CARD)
+        assertEquals("${rig.work?.error}", UpdateStep.DONE, rig.work?.step)
+        assertEquals("FM-1_16004900", rig.tools.installs.last())
     }
 
     @Test
