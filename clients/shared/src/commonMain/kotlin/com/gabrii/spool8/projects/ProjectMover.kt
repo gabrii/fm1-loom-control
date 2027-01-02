@@ -224,7 +224,7 @@ class ProjectMover(
                 _state.value.whyNotMoved(setOf(slot))?.let { why -> throw ProjectException(why, ProjectProblem.NOT_ALLOWED) }
                 fm1.use(link.writes) {
                     val file = read ?: link.projects.read(this, slot) { progress -> show(progress * READ) }.also { file -> read = file }
-                    val kept = keepToMove(file, name, runs)
+                    val kept = keepForSure(file, name, runs)
                     isRemoving = true
                     show(READ)
                     link.projects.clear(this, slot, kept.project.checksum)
@@ -325,7 +325,7 @@ class ProjectMover(
             tell("\"${entry.what.name}\" is on the FM-1 as project ${slot + 1} already.")
             return
         }
-        val isHere = place.project?.let { library.entries.value.copyOf(it) } != null
+        val isHere = place.project?.let { hasCopyOf(it) } == true
         var copy: ByteArray? = null
         val missing = fm1.use(link.reads) {
             if (place.project != null && !isHere) {
@@ -339,7 +339,7 @@ class ProjectMover(
             files.missingSamples(this, edition, file)
         }
         val kept = copy?.let {
-            keepProject(it, "Project ${slot + 1}", runs, savedBefore = "\"${entry.what.name}\" went in its place")
+            keepForSure(it, "Project ${slot + 1}", runs, savedBefore = "\"${entry.what.name}\" went in its place")
         }
         if (kept != null) learn(slot, kept.project)
         val replaces = kept?.project ?: place.project

@@ -99,19 +99,26 @@ abstract class LibraryPage(
     }
 
     /**
-     * As [keepProject], for a project that is to go [from] the FM-1 then: its copy is read from the library again, and has the very
-     * same project as [file]. One that was here already counts only if it has.
+     * As [keepProject], for a project that is to go [from] the FM-1 then, or to be replaced there: its copy is read from the library
+     * again, and has the very same project as [file]. One that was here already counts only if it has.
      */
-    protected suspend fun keepToMove(file: ByteArray, name: String, from: Fm1Firmware?): KeptProject {
-        var kept = keepProject(file, name, from)
+    protected suspend fun keepForSure(file: ByteArray, name: String, from: Fm1Firmware?, savedBefore: String? = null): KeptProject {
+        var kept = keepProject(file, name, from, savedBefore)
         while (!hasProjectOf(file, kept.entry)) {
             if (kept.isNew) {
                 runCatching { library.remove(kept.entry.id) }.onFailure { if (it is CancellationException) throw it }
                 throw ProjectException("The copy here didn't come out right. Try again.")
             }
-            kept = add(file, files.contentsOf(file), kept.project, name, from, savedBefore = null)
+            kept = add(file, files.contentsOf(file), kept.project, name, from, savedBefore)
         }
         return kept
+    }
+
+    /** [project] is here, in a file that isn't damaged. */
+    protected suspend fun hasCopyOf(project: ProjectSummary): Boolean = try {
+        library.entries.value.copyOf(project)?.let { library.read(it.id) } != null
+    } catch (_: LibraryException) {
+        false
     }
 
     private suspend fun hasProjectOf(file: ByteArray, entry: LibraryEntry): Boolean = try {

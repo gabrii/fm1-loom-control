@@ -300,7 +300,7 @@ private fun Arrows(ways: Ways, isNarrow: Boolean, palette: SpoolUiPalette, onCop
     BoxWithConstraints(Modifier.fillMaxHeight().width(if (isNarrow) 56.dp else 88.dp), contentAlignment = Alignment.Center) {
         // (with large text on a low screen there is room for the symbols alone, which say it too)
         val label = with(LocalDensity.current) { LABEL.toDp() }
-        val isLow = maxHeight < (GLYPH + label + 14.dp).coerceAtLeast(48.dp) * 3 + 20.dp
+        val isLow = maxHeight < (GLYPH + label + 14.dp).coerceAtLeast(48.dp) * 3 + 26.dp
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Way("Copy", WayGlyph.COPY, toLeft = false, ways.canCopy, isMain = !ways.canPut, isLow, palette, ways.copySays, onCopy)
             Way("Move", WayGlyph.MOVE, toLeft = false, ways.canMove, isMain = false, isLow, palette, ways.moveSays, onMove)

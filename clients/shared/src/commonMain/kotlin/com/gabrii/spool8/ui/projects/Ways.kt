@@ -54,14 +54,18 @@ internal class Ways(private val state: ProjectsState, picks: Picks, private val 
                 entry != null && there == null -> "Copy puts it in place $number, which is empty."
                 entry != null -> {
                     val isSaved = state.here.copyOf(there!!) != null
-                    "Replace puts it in the place of project $number, which is saved here${if (isSaved) "" else " first"}.${notMoved()}"
+                    "Replace puts it in the place of project $number, which is saved here${if (isSaved) "" else " first"}."
                 }
                 places.any { it.project == null } && places.size > 1 -> "One of them is empty: pick only projects to copy or move them."
                 place != null && there == null -> "Place $number is empty.${if (state.here.isEmpty()) "" else " Pick a project to put there."}"
                 places.isNotEmpty() -> {
                     val copy = if (places.size == 1) "Copy it here" else "Copy the ${places.size} projects here"
                     when {
-                        whyNotMoved != null -> "$copy.${notMoved()}"
+                        // (the FM-1 doesn't tell by itself that another one was opened)
+                        whyNotMoved != null -> {
+                            val it = if (places.size == 1) "it" else "them"
+                            "You can copy $it, but not move $it. $whyNotMoved${if (state.cannotMove == null) " Then press Look again." else ""}"
+                        }
                         places.size == 1 -> "$copy, or move it: that empties its place on the FM-1."
                         else -> "$copy, or move them: that empties their places on the FM-1."
                     }
@@ -71,7 +75,4 @@ internal class Ways(private val state: ProjectsState, picks: Picks, private val 
                 else -> "A project that you download from here can be added again with \"Add a file\"."
             }
         }
-
-    /** (the FM-1 doesn't tell by itself that another one was opened) */
-    private fun notMoved(): String = whyNotMoved?.let { " $it${if (state.cannotMove == null) " Then press Look again." else ""}" }.orEmpty()
 }

@@ -578,6 +578,25 @@ class ProjectMoverTest {
     }
 
     @Test
+    fun whatIsReplacedHasACopyThatCanBeRead() = run(project(0, 11)) {
+        val entry = keep(project(0, 77))
+        keep(project(0, 11), "Old one")
+        store.files.entries.single { it.value.contentEquals(fileOf(project(0, 11))) }.setValue("damaged".encodeToByteArray())
+        open()
+        files.badCopy = "11"
+        model.putOnFm1(entry.id, 0)
+        settle()
+        assertContains(state.error!!, "The copy here didn't come out right.")
+        assertNull(state.question)
+        files.badCopy = null
+        model.putOnFm1(entry.id, 0)
+        settle()
+        assertNotNull(state.question)
+        val saved = here.single { it.what.checksum == 11L && it.what.name != "Old one" }
+        assertEquals(fileOf(project(0, 11)).toList(), library.read(saved.id).toList())
+    }
+
+    @Test
     fun onePutThereBetweenTheCopyAndTheRemovalStays() = run(null, project(1, 22)) {
         open()
         fm1.beforeClear = { fm1.slots[1] = project(1, 23) }

@@ -51,7 +51,7 @@ class PageWordsTest {
         assertEquals("Copy projects 2 and 4 to this phone", ways(3, 1).copySays)
         assertEquals("Copy the 2 projects here, or move them: that empties their places on the FM-1.", ways(3, 1).hint)
         assertEquals(listOf(true, false, false), ways(0, 1).can())
-        assertEquals("Copy it here. Project 1 is open. Open another one on the FM-1 first. Then press Look again.", ways(0).hint)
+        assertEquals("You can copy it, but not move it. Project 1 is open. Open another one on the FM-1 first. Then press Look again.", ways(0).hint)
         assertEquals(listOf(false, false, false), ways(1, 2).can())
         assertEquals("One of them is empty: pick only projects to copy or move them.", ways(1, 2).hint)
 
@@ -66,7 +66,7 @@ class PageWordsTest {
 
         val older = state.copy(cannotMove = "It's too old.")
         assertEquals(listOf(true, false, false), ways(1, of = older).can())
-        assertEquals("Copy it here. It's too old.", ways(1, of = older).hint)
+        assertEquals("You can copy it, but not move it. It's too old.", ways(1, of = older).hint)
         assertEquals(listOf(false, false, false), ways(1, here = "a", of = state.copy(isLooking = true)).can())
     }
 
