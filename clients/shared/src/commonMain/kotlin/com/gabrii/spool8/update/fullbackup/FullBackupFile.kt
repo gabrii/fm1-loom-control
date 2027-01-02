@@ -2,6 +2,7 @@ package com.gabrii.spool8.update.fullbackup
 
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.link.u32
@@ -36,6 +37,8 @@ class FullBackupFile(
         version = contents.version,
         edition = contents.edition,
         contents = listOfNotNull("1 MB", contents.bootloader),
+        bootloader = contents.bootloader,
+        unitId = unitId?.let(::UnitId),
     )
 
     /** What M-Flasher would call it: "fm1-20270102-113200-SPOOL-8-0.48.bin". [savedAt] is the "20270102-113200" of it. */

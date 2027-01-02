@@ -5,8 +5,10 @@ import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.library.EntryKind
+import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.mirror.MirrorEdition
 import kotlin.test.Test
+import kotlinx.serialization.json.Json
 
 /** What a full backup says it holds. */
 class FullBackupFileTest {
@@ -73,6 +75,9 @@ class FullBackupFileTest {
         assertEquals("SPOOL-8", entry.firmware)
         assertEquals("0.48", entry.version)
         assertEquals(MirrorEdition.STANDARD, entry.edition)
+        assertEquals("m-bootloader 2.4", entry.bootloader)
+        assertEquals("0102030405060708", entry.unitId?.hex)
+        assertEquals(entry, Json.decodeFromString<NewEntry>(Json.encodeToString(entry)))
         assertEquals("fm1-20270102-113200-SPOOL-8-0.48.bin", file.fileName("20270102-113200"))
         assertEquals("fm1-20270102-113200.bin", FullBackupFile(ByteArray(FLASH_SIZE)).fileName("20270102-113200"))
         assertFalse("its number is in no text that may go to a log", "0102030405060708" in "$file $entry ${file.contents}")
