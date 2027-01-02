@@ -4,107 +4,33 @@ import com.gabrii.spool8.SessionRig
 import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
-import com.gabrii.spool8.backup.PlainBank
-import com.gabrii.spool8.backup.PlainCard
-import com.gabrii.spool8.backup.UsbBackup
-import com.gabrii.spool8.engine.LoopTask
-import com.gabrii.spool8.hub.FakeExchange
-import com.gabrii.spool8.hub.Fm1Work
-import com.gabrii.spool8.hub.Loom8Files
 import com.gabrii.spool8.hub.SPOOL8
-import com.gabrii.spool8.library.FileLibrary
-import com.gabrii.spool8.library.LibraryEntry
-import com.gabrii.spool8.library.MemoryStore
-import com.gabrii.spool8.library.TakenFile
-import com.gabrii.spool8.link.LoopDispatcher
-import com.gabrii.spool8.link.sha256Hex
-import com.gabrii.spool8.protocol.BleMidiDecoder
-import com.gabrii.spool8.protocol.BleMidiEncoder
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertNotNull
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/**
- * [fm1] at the other end of Bluetooth: each message in packets of [mtu] - 3 bytes, a few of them at each turn of the link, every
- * [turnMs], and between its answers all else that it says: its meters and its screen.
- */
-private class FarFm1(private val rig: SessionRig, val fm1: ProjFm1, private val mtu: Int, private val turnMs: Long) {
-    private val toFm1 = ArrayDeque<ByteArray>()
-    private val toApp = ArrayDeque<ByteArray>()
-    private val heard = BleMidiDecoder()
-    private val said = BleMidiDecoder()
-
-    /** One message waits while it's busy, and no more (base's chip/usb.c). */
+/** [fm1], and between its answers all else that it says: its meters and its screen. */
+private class ChattyFm1(private val fm1: ProjFm1) : FarEnd {
+    /** One message waits while it's busy, and no more (base's device/ble_sysex.h). */
     private var waits: ByteArray? = null
-    private var isUp = false
-    private val turn = LoopTask(::onTurn)
-    private val work = LoopTask(::answer)
-    private var chatterAt = 0L
+    private var quietFor = 0L
 
-    /** Those so far, both ways. */
-    var packets = 0
-        private set
-    var longest = 0
-        private set
-    var isLost: (n: Int) -> Boolean = { false }
-
-    /** At this packet the link goes, and comes back after [awayMs], if the app reaches for it then. Null: it stays away. */
-    var cutAt = Int.MAX_VALUE
-    var awayMs: Long? = null
-
-    fun link() {
-        listOf(toFm1, toApp).forEach { it.clear() }
-        heard.reset()
-        said.reset()
+    override fun onLink(isUp: Boolean) {
         waits = null
-        rig.ble.onSent = { if (isUp) toFm1 += BleMidiEncoder.encode(it, rig.loop.nowMs(), mtu - 3) }
-        isUp = true
-        rig.linkBle()
-        rig.loop.postDelayed(turn, turnMs)
     }
 
-    private fun onTurn() {
-        repeat(4) { toFm1.pass { heard.decode(it, ::take) } }
-        repeat(2) { toApp.pass { said.decode(it, rig.ble::says) } }
-        if (!isUp) return
-        if (rig.loop.nowMs() >= chatterAt && toApp.size < 8) {
-            chatterAt = rig.loop.nowMs() + 67
-            say(lcp(0x42, 40))
-            say(lcp(0x57, 89))
-        }
-        rig.loop.postDelayed(turn, turnMs)
+    override fun take(message: ByteArray) {
+        if (ProjFrame.isOne(message) && waits == null) waits = message
     }
 
-    private fun ArrayDeque<ByteArray>.pass(arrives: (ByteArray) -> Unit) {
-        val packet = (if (isUp) removeFirstOrNull() else null) ?: return
-        longest = maxOf(longest, packet.size)
-        if (++packets == cutAt) return cut()
-        if (!isLost(packets)) arrives(packet)
-    }
-
-    private fun cut() {
-        isUp = false
-        rig.loop.cancel(work)
-        rig.ble.lose()
-        awayMs?.let { rig.loop.postDelayed(LoopTask { if (rig.ble.reconnects) rig.loop.post(::link) }, it) }
-    }
-
-    private fun take(message: ByteArray) {
-        if (!ProjFrame.isOne(message) || waits != null) return
-        waits = message
-        rig.loop.postDelayed(work, 8)
-    }
-
-    private fun answer() {
-        val answer = fm1.take(waits ?: return)
+    override fun says(ms: Long, waiting: Int): List<ByteArray> {
+        val answer = waits?.let(fm1::take)
         waits = null
-        answer?.let(::say)
-    }
-
-    private fun say(message: ByteArray) {
-        toApp += BleMidiEncoder.encode(message, rig.loop.nowMs(), mtu - 3)
+        quietFor += ms
+        if (quietFor < 67 || waiting >= 8) return listOfNotNull(answer)
+        quietFor = 0
+        return listOfNotNull(answer, lcp(0x42, 40), lcp(0x57, 89))
     }
 
     private fun lcp(type: Int, n: Int) =
@@ -116,57 +42,22 @@ class OverBluetoothTest {
     private class Rig(mtu: Int, turnMs: Long) {
         private val rig = SessionRig().start()
         val fm1 = ProjFm1(isSd = false) { rig.loop.nowMs() }
-        val far = FarFm1(rig, fm1, mtu, turnMs)
-        private val scope = CoroutineScope(LoopDispatcher(rig.loop))
-        private val exchange = FakeExchange()
-        private val bank = PlainBank()
-        private val card = PlainCard()
-        private val library = FileLibrary(MemoryStore(), { rig.loop.nowMs() }, { sha256Hex(it) })
-        private val link = LinkProjects(bank::names)
-        private val usb = UsbProjects(bank, card)
-        val page = ProjectMover(
-            scope, Fm1Work(rig.session.fm1, MutableStateFlow(SPOOL8), scope), library, exchange, Loom8Files(UsbBackup(bank, card), bank, card),
-            { ProjectsLink.on(it, link, usb) }, { rig.loop.nowMs() },
-        )
-        val state get() = page.state.value
-        private val now get() = rig.loop.nowMs()
+        val far = FarLink(rig, ChattyFm1(fm1), mtu, turnMs)
+        private val its = FarPage(rig, far, MutableStateFlow(SPOOL8))
+        val page = its.page
+        val state get() = its.state
 
-        /** Until what is being written is, or isn't. */
-        fun finish() {
-            while (state.work != null) rig.loop.run(20)
-        }
-
-        /** Until the page has nothing more to do, and how long that took. */
-        fun settle(): Long {
-            val from = now
-            var still = 0
-            while (still < 3) {
-                rig.loop.run(20)
-                still = if (state.work != null || state.isLooking) 0 else still + 1
-                check(now - from < 600_000) { "It never ends" }
-            }
-            return now - from - 60
-        }
+        fun finish() = its.finish()
+        fun settle() = its.settle()
 
         fun open() {
             fm1.save(0, ProjParts.tiny)
             fm1.save(2, ProjParts.simA)
-            far.link()
-            page.setShown(true)
-            settle()
+            its.open()
         }
 
         /** As far as the question whether simB may replace what is in the third place. */
-        fun ask(): LibraryEntry {
-            exchange.toTake = TakenFile("New.loom8", oneProjectFile(0, ProjParts.simB, isSd = false))
-            page.take()
-            settle()
-            val entry = library.entries.value.single { it.what.name == "New" }
-            page.putOnFm1(entry.id, 2)
-            settle()
-            assertNotNull(state.question)
-            return entry
-        }
+        fun ask() = its.ask(its.take("New", ProjParts.simB), 2)
 
         val isOld get() = bodyOf(fm1.slots[2]) == bodyOf(ProjParts.simA)
         val isNew get() = bodyOf(fm1.slots[2]) == bodyOf(ProjParts.simB)
