@@ -112,7 +112,18 @@ class UsbMidiBridge(
         }
     }
 
-    fun refreshDevices() {
+    fun refreshDevices() = refresh { true }
+
+    /**
+     * Looks for the FM-1 that restarted, of which there may have been no notice. With more than one there none is opened: the
+     * other would get what was meant for it.
+     */
+    fun findRestarted() = refresh { countFm1s() == 1 }
+
+    /** How many FM-1s there are to open. */
+    fun countFm1s(): Int = knownDevices.values.filter { it.id != apcDeviceInfo?.id && isOurFm1(it) }.sumOf { it.count }
+
+    private fun refresh(mayOpenFm1: () -> Boolean) {
         knownDevices.clear()
         for (info in system.devices()) {
             knownDevices[info.id] = info
@@ -135,7 +146,7 @@ class UsbMidiBridge(
         }
 
         // Auto-attach FM-1 over USB if present, enabled, and not already open
-        if (autoConnectFm1 && usbFm1Info == null) {
+        if (autoConnectFm1 && usbFm1Info == null && mayOpenFm1()) {
             val candidate = knownDevices.values.firstOrNull { info ->
                 info.id != apcDeviceInfo?.id && isOurFm1(info)
             }

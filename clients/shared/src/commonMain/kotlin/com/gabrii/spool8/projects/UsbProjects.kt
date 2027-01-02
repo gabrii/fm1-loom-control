@@ -54,9 +54,8 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
         val exchange = BackupExchange(line, WORDS)
         val edition = exchange.edition()
         val saved = exchange.save(onProgress)
-        val project = saved.project(slot) ?: throw ProjectException(
-            "Project ${slot + 1} is empty${if (saved.isMissingParts) " or out of reach" else ""}, so there is nothing to save.",
-        )
+        if (!saved.isProjectKnown(slot)) throw ProjectException(ProjCode.CARD.say(slot), ProjectProblem.CARD)
+        val project = saved.project(slot) ?: throw ProjectException("Project ${slot + 1} is empty, so there is nothing to save.")
         val sections = if (edition == MirrorEdition.STANDARD) {
             val needs = project.needs(bankFor(line, listOf(project)))
             listOf(Loom8File.Section(Loom8File.ONE_PROJECT, ProjectSection.of(slot, needs)))
@@ -83,7 +82,7 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
         onProgress: (Float) -> Unit,
     ): WrittenProject = inItsWords {
         requireSlot(slot)
-        val from = projectIn(file)
+        val from = oneProjectIn(file)
         val exchange = BackupExchange(line, WORDS)
         val edition = exchange.edition()
         if (!loseChanges) {
@@ -124,22 +123,9 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
         onProgress: (Float) -> Unit,
     ): String? = inItsWords {
         requireSlot(slot)
-        val from = projectIn(file)
+        val from = oneProjectIn(file)
         val exchange = BackupExchange(line, WORDS)
         put(line, exchange, exchange.edition(), slot, from, onAsked, onProgress)
-    }
-
-    private fun projectIn(file: ByteArray): Loom8File {
-        val from = try {
-            Loom8File.of(file)
-        } catch (e: BackupException) {
-            throw ProjectException(e.message.orEmpty(), ProjectProblem.NOT_A_PROJECT, e)
-        }
-        if (from.projects.size == 1) return from
-        throw ProjectException(
-            if (from.projects.isEmpty()) "There is no project in this file." else "There is more than one project in this file.",
-            ProjectProblem.NOT_A_PROJECT,
-        )
     }
 
     /**

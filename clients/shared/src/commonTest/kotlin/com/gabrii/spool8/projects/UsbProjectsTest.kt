@@ -108,8 +108,8 @@ class UsbProjectsTest {
     fun whatCannotBeReadIsSaid() {
         assertEquals("Project 2 is empty, so there is nothing to save.", failure(ProjectProblem.OTHER) { read(FakeFm1(standard.image), 1) })
         assertEquals(
-            "Project 1 is empty or out of reach, so there is nothing to save.",
-            failure(ProjectProblem.OTHER) { read(FakeFm1(Loom8File.of(vector("noCard")).image, FakeFm1.SD_CARD), 0) },
+            "Put the card back in the FM-1.",
+            failure(ProjectProblem.CARD) { read(FakeFm1(Loom8File.of(vector("noCard")).image, FakeFm1.SD_CARD), 0) },
         )
         assertEquals("This SPOOL-8 can only save and load projects 1 to 3 from here.", failure(ProjectProblem.OTHER) { read(FakeFm1(sd.image), 3) })
         card.breaksWith = CardException(CardProblem.NO_CARD, "There's no card in the FM-1.")
