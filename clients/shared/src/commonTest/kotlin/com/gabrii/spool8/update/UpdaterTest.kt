@@ -594,6 +594,79 @@ class UpdaterTest {
     }
 
     @Test
+    fun whatAnInstallSavedIsNeededUntilItIsDone() {
+        val rig = loom8(Whole())
+        val seen = mutableSetOf<UpdateStep>()
+        rig.tools.at = {
+            seen += rig.work!!.step
+            assertEquals("$it", rig.kept.associate { e -> e.id to InstallNeed.RUNS }, rig.state.needs)
+        }
+        rig.install()
+        assertEquals(UpdateStep.DONE, rig.work?.step)
+        assertEquals(setOf(UpdateStep.INSTALLING, UpdateStep.RESTARTING, UpdateStep.PUTTING_BACK), seen)
+        assertEquals("both of them", 2, rig.kept.size)
+        assertEquals(0, rig.state.needs.size)
+    }
+
+    @Test
+    fun whatACutOffInstallSavedIsNeededWhileTheFm1Waits() {
+        val rig = spool8()
+        rig.tools.at = { if (it == InstallStep.WRITING) rig.unplug() }
+        rig.install()
+        val saved = rig.kept.single().id
+        val waits = mapOf(saved to InstallNeed.WAITS)
+        assertEquals(Updater.WAITS, rig.work?.leaves)
+        assertEquals(waits, rig.state.needs)
+        rig.tap { dismiss() }
+        assertEquals("nobody is there to ask", waits, rig.state.needs)
+
+        // the app was closed: no work says it any more
+        assertEquals("with no FM-1 there", waits, UpdaterRig(store = rig.store).start(ActiveFm1Transport.NONE).state.needs)
+        val next = UpdaterRig("ota-FM-1_900", rig.store).start()
+        assertNull(next.work)
+        assertEquals(waits, next.state.needs)
+        next.tools.at = { if (it == InstallStep.RESTARTING_TO_UPDATE) next.unplug() }
+        next.install()
+        assertEquals("cut off once more", waits, next.state.needs)
+        next.tools.at = {}
+        next.plug()
+        next.install()
+        assertEquals(UpdateStep.DONE, next.work?.step)
+        assertEquals(0, next.state.needs.size)
+    }
+
+    @Test
+    fun whatIsGivenUpNeedsNoBackup() {
+        // before anything was written: cancelled, or failed
+        val cancelled = spool8()
+        cancelled.loop.post { cancelled.updater.install(STANDARD) }
+        while (cancelled.work?.let { it.step == UpdateStep.INSTALLING && it.canCancel } != true) cancelled.loop.run(50)
+        assertEquals(listOf(InstallNeed.RUNS), cancelled.state.needs.values.toList())
+        cancelled.tap { cancel() }
+        assertEquals(1, cancelled.kept.size)
+        assertEquals(0, cancelled.state.needs.size)
+        val failed = spool8()
+        failed.tools.at = { if (it == InstallStep.CHECKING) failed.unplug() }
+        failed.install()
+        assertEquals(InstallProblem.LOST.unchanged, failed.work?.error)
+        assertEquals(1, failed.kept.size)
+        assertEquals(0, failed.state.needs.size)
+
+        // cut off, and then there is one that works: the person can say that it's over
+        val rig = spool8()
+        rig.tools.at = { if (it == InstallStep.WRITING) rig.unplug() }
+        rig.install()
+        val saved = rig.kept.single().id
+        rig.tools.runs = "FM-1_10004800"
+        rig.plug()
+        assertEquals("the install still says that it waits", mapOf(saved to InstallNeed.WAITS), rig.state.needs)
+        rig.tap { dismiss() }
+        assertEquals(mapOf(saved to InstallNeed.MAY_BE_OVER), rig.state.needs)
+        rig.unplug()
+        assertEquals(mapOf(saved to InstallNeed.WAITS), rig.state.needs)
+    }
+
+    @Test
     fun whatSomebodyElseBeganIsAskedForUnlessTheFm1Knows() {
         val rig = UpdaterRig("ota-FM-1_900").start()
         assertTrue(rig.state.mustSayEdition)

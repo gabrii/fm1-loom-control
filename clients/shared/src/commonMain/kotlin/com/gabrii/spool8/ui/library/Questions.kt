@@ -137,7 +137,9 @@ internal sealed interface EntryQuestion {
     val entry: LibraryEntry
 
     class Rename(override val entry: LibraryEntry) : EntryQuestion
-    class Delete(override val entry: LibraryEntry) : EntryQuestion
+
+    /** [warning]: what else the person should know of this one. */
+    class Delete(override val entry: LibraryEntry, val warning: String? = null) : EntryQuestion
 }
 
 @Composable
@@ -154,6 +156,7 @@ internal fun EntryQuestionOver(
             "Delete \"${entry.what.name}\"?", "Delete", palette, look = ButtonLook.DELETES, no = "Keep it",
             onYes = { onDone(); onRemove(entry.id) }, onNo = onDone,
         ) {
+            if (question.warning != null) Explained(question.warning, palette)
             Explained("It's gone for good then. A copy that you downloaded stays where it is.", palette)
         }
 
