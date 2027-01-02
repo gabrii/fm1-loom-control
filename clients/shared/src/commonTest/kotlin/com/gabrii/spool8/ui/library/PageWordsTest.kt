@@ -11,6 +11,7 @@ import com.gabrii.spool8.projects.ProjectsState
 import com.gabrii.spool8.projects.listed
 import com.gabrii.spool8.ui.projects.Ways
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 class PageWordsTest {
@@ -63,6 +64,12 @@ class PageWordsTest {
         assertEquals(listOf(false, false, true) to false, copy.can() to copy.isReplace)
         assertEquals("Copy \"Live set\" to place 3 on the FM-1", copy.putSays)
         assertEquals("Copy puts it in place 3, which is empty.", copy.hint)
+
+        val empty = state.copy(onFm1 = List(3) { ProjectSlot(it, null) })
+        assertEquals("Pick a project to copy it to the other side.", ways().hint)
+        assertEquals("Pick a project here and a place on the FM-1 to copy it there.", ways(of = empty).hint)
+        assertEquals("Pick a project to download, rename or delete it.", ways(of = state.copy(onFm1 = null)).hint)
+        assertContains(ways(of = empty.copy(here = emptyList())).hint, "\"Add a file\"")
 
         val older = state.copy(cannotMove = "It's too old.")
         assertEquals(listOf(true, false, false), ways(1, of = older).can())

@@ -289,7 +289,7 @@ class ProjectMover(
             else -> "Project ${slot + 1} stays on the FM-1."
         },
         after.inWords()?.let { (who, isOne) -> "$who ${if (isOne) "wasn't" else "weren't"} touched." },
-        done.inWords()?.let { (who, isOne) -> "$who ${if (isOne) "is" else "are"} moved." },
+        done.inWords()?.let { (who, isOne) -> "$who ${if (isOne) "was" else "were"} moved." },
     ).joinToString("") { " $it" }
 
     private fun List<Int>.inWords(): Pair<String, Boolean>? = when (size) {

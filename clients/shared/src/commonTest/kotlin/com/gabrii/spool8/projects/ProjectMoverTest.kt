@@ -666,7 +666,7 @@ class ProjectMoverTest {
         for (slot in 1..3) model.moveHere(slot)
         settle()
         assertEquals(listOf("read 1", "clear 1", "read 2", "clear 2"), order)
-        assertEquals("It's PLAYING. Project 3 is saved here, and still on the FM-1 too. Project 4 wasn't touched. Project 2 is moved.", state.error)
+        assertEquals("It's PLAYING. Project 3 is saved here, and still on the FM-1 too. Project 4 wasn't touched. Project 2 was moved.", state.error)
         assertEquals(listOf(null, null, 33L, 44L), state.onFm1?.map { it.project?.checksum })
         fm1.beforeClear = {}
         model.tryAgain()

@@ -70,7 +70,8 @@ internal class Ways(private val state: ProjectsState, picks: Picks, private val 
                         else -> "$copy, or move them: that empties their places on the FM-1."
                     }
                 }
-                state.onFm1 != null -> "Pick a project to copy it to the other side."
+                state.onFm1.orEmpty().any { it.project != null } -> "Pick a project to copy it to the other side."
+                state.onFm1 != null && state.here.isNotEmpty() -> "Pick a project here and a place on the FM-1 to copy it there."
                 state.here.isNotEmpty() -> "Pick a project to download, rename or delete it."
                 else -> "A project that you download from here can be added again with \"Add a file\"."
             }
