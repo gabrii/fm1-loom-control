@@ -94,6 +94,10 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
     var picked by remember { mutableStateOf(Picks()) }
     val picks = picked.among(state.onFm1, state.here)
     var asks by remember { mutableStateOf<EntryQuestion?>(null) }
+    fun pick(now: Picks) {
+        picked = now
+        model.dismiss() // (what can be done with it is shown where something was said)
+    }
 
     AtOwnSize {
         BoxWithConstraints(modifier.fillMaxSize().watchesKeyboard()) {
@@ -103,7 +107,7 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(if (isNarrow) 6.dp else 12.dp)) {
-                    OnFm1(state, picks, isNarrow, palette, onPick = { picked = picks.tapPlace(it) }, model::look, Modifier.weight(1f))
+                    OnFm1(state, picks, isNarrow, palette, onPick = { pick(picks.tapPlace(it)) }, model::look, Modifier.weight(1f))
                     Arrows(
                         state, picks, isNarrow, palette,
                         onSave = { slots ->
@@ -115,7 +119,7 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
                             picked = Picks()
                         },
                     )
-                    Here(state, picks, isNarrow, palette, onPick = { picked = picks.tapHere(it) }, model::take, Modifier.weight(1f))
+                    Here(state, picks, isNarrow, palette, onPick = { pick(picks.tapHere(it)) }, model::take, Modifier.weight(1f))
                 }
                 Foot(state, picks, isNarrow, palette, model, onAsk = { asks = it })
             }
@@ -286,7 +290,11 @@ private fun Arrows(
     ) {
         Arrow(
             "Save here", isToFm1 = false, isMain = canSave && !canPut, canSave, isNarrow, palette,
-            says = if (filled.isEmpty()) "Save here" else "Save project ${listed(filled.sorted().map { "${it + 1}" })} here",
+            says = when (filled.size) {
+                0 -> "Save here"
+                1 -> "Save project ${filled.single() + 1} here"
+                else -> "Save projects ${listed(filled.sorted().map { "${it + 1}" }, most = 16)} here"
+            },
         ) { onSave(filled) }
         Arrow(
             "Put on FM-1", isToFm1 = true, isMain = canPut, canPut, isNarrow, palette,
@@ -393,6 +401,7 @@ private fun hint(state: ProjectsState, picks: Picks, entry: LibraryEntry?): Stri
         entry != null && state.onFm1 == null -> "To put it on the FM-1, connect one."
         entry != null && place == null -> "Now pick its place on the FM-1."
         entry != null && there == null -> "It goes to place ${place!! + 1}, which is empty."
+        entry != null && state.here.copyOf(there!!) != null -> "It replaces project ${place!! + 1}, which is saved here."
         entry != null -> "It replaces project ${place!! + 1}, which is saved here first."
         picks.places.size > 1 && state.onFm1.orEmpty().any { it.slot in picks.places && it.project == null } -> "One of them is empty: pick only projects to save them here."
         picks.places.size > 1 -> "${picks.places.size} projects to save here."
