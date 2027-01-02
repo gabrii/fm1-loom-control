@@ -270,7 +270,7 @@ class UpdaterTest {
         )
         assertEquals(listOf("FM-1_10004900"), rig.tools.installs)
         val entry = rig.kept.single()
-        assertEquals(entry, rig.work?.backup)
+        assertEquals(listOf(entry), rig.work?.backups)
         assertEquals(EntryKind.BACKUP, entry.what.kind)
         assertEquals("SPOOL-8 0.48", entry.what.name)
         assertEquals("SPOOL-8 0.49", entry.what.savedBefore)
@@ -307,18 +307,14 @@ class UpdaterTest {
     fun theWholeFm1IsSavedWhereThatWorks() {
         val rig = UpdaterRig("FM-1_015")
         rig.whole = Whole()
-        rig.start().install()
+        rig.start()
+        assertEquals("said before it begins", listOf("It restarts for this."), rig.state.aboutFullBackup)
+        rig.install()
         assertEquals(UpdateStep.DONE, rig.work?.step)
         val entry = rig.kept.single().what
         assertEquals(EntryKind.FULL_BACKUP, entry.kind)
         assertEquals("M-VAVE's firmware V15", entry.name)
         assertEquals("SPOOL-8 0.49", entry.savedBefore)
-
-        val loom = UpdaterRig("FM-1_10004800")
-        loom.whole = Whole(NoCopyException("This FM-1's firmware doesn't let an app copy its memory."))
-        loom.start().install()
-        assertEquals("else what its own firmware gives", EntryKind.BACKUP, loom.kept.single().what.kind)
-        assertEquals(UpdateStep.DONE, loom.work?.step)
 
         val stock = UpdaterRig("FM-1_015")
         stock.whole = Whole(NoCopyException("It didn't restart."))
@@ -326,15 +322,81 @@ class UpdaterTest {
         assertEquals("It didn't restart.", stock.work?.question?.why)
 
         val away = UpdaterRig("FM-1_015")
-        away.whole = Whole(NoCopyException("It isn't back. Switch it off and on.", isAway = true))
+        away.whole = Whole(NoCopyException("It stopped. It isn't back."), leavesItAway = true)
         away.start().install()
-        assertEquals("It isn't back. Switch it off and on.", away.work?.error)
+        assertEquals("It stopped. It isn't back.", away.work?.error)
         assertEquals(emptyList<String>(), away.tools.installs)
 
         val own = UpdaterRig()
         own.whole = Whole()
-        own.start(spool8 = true).install()
+        own.start(spool8 = true)
+        assertEquals(emptyList<String>(), own.state.aboutFullBackup)
+        own.install()
         assertEquals("an update is saved quickly", EntryKind.BACKUP, own.kept.single().what.kind)
+    }
+
+    private fun loom8(whole: Whole) = UpdaterRig("FM-1_10004800").apply {
+        this.whole = whole
+        start()
+    }
+
+    @Test
+    fun whatLoom8KeepsIsSavedAndThenAllOfTheFm1() {
+        val rig = loom8(Whole())
+        rig.fm1.uses.clear()
+        rig.install()
+        assertEquals(UpdateStep.DONE, rig.work?.step)
+        assertEquals(listOf(EntryKind.BACKUP, EntryKind.FULL_BACKUP), rig.work?.backups?.map { it.what.kind })
+        assertEquals(rig.kept.toSet(), rig.work?.backups?.toSet())
+        assertEquals(setOf("SPOOL-8 0.49"), rig.kept.map { it.what.savedBefore }.toSet())
+        assertNull(rig.work?.notSaved)
+        assertEquals("nobody gets in between the two", 2, rig.fm1.uses.count { it == LineUse.ALONE })
+    }
+
+    @Test
+    fun oneOfTheTwoIsEnoughAndItSaysWhichOneThereIs() {
+        val own = loom8(Whole(NoCopyException("This FM-1's firmware doesn't let an app copy its memory.")))
+        own.install()
+        assertEquals(UpdateStep.DONE, own.work?.step)
+        assertEquals(EntryKind.BACKUP, own.work?.backups?.single()?.what?.kind)
+        assertEquals("There is no full backup: LOOM-8 can only come back from its own installer.", own.work?.notSaved)
+
+        val whole = loom8(Whole())
+        whole.backup.onSave = { throw BackupException("The FM-1 stopped answering.") }
+        whole.install()
+        assertEquals(UpdateStep.DONE, whole.work?.step)
+        assertEquals(EntryKind.FULL_BACKUP, whole.work?.backups?.single()?.what?.kind)
+        assertEquals(Updater.ONLY_WHOLE, whole.work?.notSaved)
+
+        val none = loom8(Whole(NoCopyException("It didn't restart.")))
+        none.backup.onSave = { throw BackupException("The FM-1 stopped answering.") }
+        none.install()
+        assertEquals("It didn't restart.", none.work?.question?.why)
+        assertNull(none.work?.notSaved)
+        assertEquals(emptyList<String>(), none.tools.installs)
+    }
+
+    @Test
+    fun anFm1ThatTheFullBackupLeavesInTheMiddleIsToldAlsoAfterACancel() {
+        val done = loom8(Whole(leavesItAway = true))
+        done.install()
+        assertEquals("the copy is there, and the FM-1 isn't", Whole.AWAY, done.work?.error)
+        assertEquals(2, done.work?.backups?.size)
+        assertEquals(emptyList<String>(), done.tools.installs)
+
+        val cancelled = loom8(Whole(leavesItAway = true))
+        cancelled.loop.post { cancelled.updater.install(STANDARD) }
+        while (cancelled.work?.detail != Whole.COPYING) cancelled.loop.run(50)
+        cancelled.tap { cancel() }
+        assertEquals(Whole.AWAY, cancelled.work?.error)
+        assertNull(cancelled.work?.leaves)
+        assertEquals("what was saved by then stays", EntryKind.BACKUP, cancelled.work?.backups?.single()?.what?.kind)
+
+        val back = loom8(Whole())
+        back.loop.post { back.updater.install(STANDARD) }
+        while (back.work?.detail != Whole.COPYING) back.loop.run(50)
+        back.tap { cancel() }
+        assertNull("as it was: nothing to tell", back.work)
     }
 
     @Test
@@ -342,39 +404,50 @@ class UpdaterTest {
         val rig = UpdaterRig("FM-1_015")
         rig.whole = Whole()
         rig.start()
-        rig.tap { saveCopy() }
+        fun save() = rig.updater.saveCopy(rig.kept.single().id)
+        rig.tap { saveCopy("none") }
         assertTrue("there is none yet", rig.exchange.given.isEmpty())
         rig.exchange.onGive = { rig.loop.sleep(5_000).let { true } }
         rig.tools.at = {
             if (it == InstallStep.CHECKING) {
-                assertTrue(rig.work!!.isOnlyCopy && rig.work!!.copySaid == null)
-                rig.updater.saveCopy()
-                rig.updater.saveCopy()
+                assertTrue(rig.work!!.isOnlyCopy && rig.work!!.copies.isEmpty())
+                save()
+                save()
             }
         }
         rig.install()
         assertEquals(UpdateStep.DONE, rig.work?.step)
-        assertEquals(Updater.COPY_SAVED, rig.work?.copySaid)
+        assertEquals(mapOf(rig.kept.single().id to Updater.COPY_SAVED), rig.work?.copies)
         assertEquals(setOf("M-VAVE's firmware V15.bin"), rig.exchange.given.keys)
 
         rig.exchange.onGive = { false }
-        rig.tap { saveCopy() }
-        assertNull("the person closed it", rig.work?.copySaid)
+        rig.tap { save() }
+        assertTrue("the person closed it", rig.work!!.copies.isEmpty())
         rig.exchange.onGive = { error("no") }
-        rig.tap { saveCopy() }
-        assertEquals(Updater.NO_COPY, rig.work?.copySaid)
+        rig.tap { save() }
+        assertEquals(listOf(Updater.NO_COPY), rig.work?.copies?.values?.toList())
         assertEquals("the install is no less done", UpdateStep.DONE, rig.work?.step)
 
         val own = spool8().install()
         assertFalse("an update loses nothing", own.work!!.isOnlyCopy)
     }
 
-    private class Whole(val why: NoCopyException? = null) : WholeCopy {
+    private class Whole(val why: NoCopyException? = null, val leavesItAway: Boolean = false) : WholeCopy {
+        override var away: String? = null
         override fun canCopy(fm1: Fm1Firmware) = true
-        override suspend fun copy(line: Fm1Line, onProgress: (String, Float, Boolean) -> Unit): Copied {
-            onProgress("Copying the FM-1's memory", 0.5f, true)
+        override fun noticesFor(fm1: Fm1Firmware) = listOf("It restarts for this.")
+        override suspend fun copy(line: Fm1Line, onProgress: (String, Float, Boolean) -> Unit): Copied = try {
+            onProgress(COPYING, 0.5f, true)
             line.pause(1_000)
-            throw why ?: return Copied(ByteArray(100)) { NewEntry(EntryKind.FULL_BACKUP, it, "M-VAVE's firmware", "V15") }
+            if (why != null) throw why
+            Copied(ByteArray(100)) { NewEntry(EntryKind.FULL_BACKUP, it, "M-VAVE's firmware", "V15") }
+        } finally {
+            if (leavesItAway) away = AWAY
+        }
+
+        companion object {
+            const val AWAY = "It isn't back."
+            const val COPYING = "Copying the FM-1's memory"
         }
     }
 

@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.gabrii.spool8.MainActivity
 import com.gabrii.spool8.R
+import com.gabrii.spool8.SpoolApplication
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.HandlerLoop
 import com.gabrii.spool8.engine.BleConnectionState
@@ -36,6 +37,9 @@ import com.gabrii.spool8.engine.SharedPreferencesStore
 import com.gabrii.spool8.midi.AndroidMidiSystem
 import com.gabrii.spool8.midi.BleMidiClient
 import com.gabrii.spool8.session.SpoolSession
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Foreground Service keeping the APC Key 25 MK2 (USB MIDI) <-> FM-1 (USB MIDI or BLE MIDI)
@@ -58,6 +62,12 @@ class SpoolService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var isForegroundStarted = false
+    private var isStarted = false
+
+    /** Only [keepForWork] started it. */
+    private var isKeptForWork = false
+    private val scope = MainScope()
+    private val parts get() = (application as SpoolApplication).parts
     private val bridgeStopped: Boolean get() = session.isBridgeStopped()
     @Volatile
     private var lastNotificationText = ""
@@ -99,9 +109,13 @@ class SpoolService : Service() {
             host = host,
         )
         session.start()
+        parts.onSession(session)
+        scope.launch { parts.isWorking.collect { if (it) keepForWork() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        isKeptForWork = intent?.action == ACTION_KEEP && (isKeptForWork || !isStarted)
+        isStarted = true
         when (intent?.action) {
             ACTION_STOP_BRIDGE -> {
                 stopBridgeAndService()
@@ -115,10 +129,28 @@ class SpoolService : Service() {
         if (!bridgeStopped) {
             ensureForegroundStarted()
         }
-        return START_STICKY
+        return if (isKeptForWork) START_NOT_STICKY else START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
+
+    /** True: told of the next time too. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (isKeptForWork && !parts.isWorking.value) stopSelf()
+        return true
+    }
+
+    /**
+     * Without Bluetooth nobody has started this, and it ends when the screen is left or another app's is on top, the share sheet's
+     * say: not in the middle of an install. What came of that is there until the screen was seen again.
+     */
+    private fun keepForWork() {
+        try {
+            startService(startServiceIntent(this).setAction(ACTION_KEEP))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Unable to go on without the screen", e)
+        }
+    }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(notificationPostRunnable)
@@ -128,6 +160,8 @@ class SpoolService : Service() {
             latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
+        scope.cancel()
+        parts.onSession(null)
         releaseWakeLock()
         engineThread.quitSafely()
         isForegroundStarted = false
@@ -168,6 +202,7 @@ class SpoolService : Service() {
         } catch (_: Exception) {
         }
         isForegroundStarted = false
+        isStarted = false
         stopSelf()
     }
 
@@ -294,6 +329,7 @@ class SpoolService : Service() {
         private const val CHANNEL_ID = "spool8_midi_bridge"
         private const val NOTIFICATION_ID = 8001
         const val ACTION_START_BRIDGE = "com.gabrii.spool8.ACTION_START_BRIDGE"
+        private const val ACTION_KEEP = "com.gabrii.spool8.ACTION_KEEP"
         const val ACTION_STOP_BRIDGE = "com.gabrii.spool8.ACTION_STOP_BRIDGE"
 
         fun startServiceIntent(context: Context): Intent =

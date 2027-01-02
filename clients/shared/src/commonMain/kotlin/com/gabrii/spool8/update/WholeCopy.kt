@@ -7,6 +7,15 @@ import com.gabrii.spool8.link.Fm1Line
 interface WholeCopy {
     fun canCopy(fm1: Fm1Firmware): Boolean
 
+    /** What the person should know before [copy] begins. */
+    fun noticesFor(fm1: Fm1Firmware): List<String>
+
+    /**
+     * After a [copy] that left the FM-1 outside of its firmware, done, failed or cancelled: what to tell the person. Nothing else can
+     * be done with the FM-1 then. Else null.
+     */
+    val away: String?
+
     /** [line] is for this work alone: the FM-1 may restart. Throws [NoCopyException]. */
     suspend fun copy(line: Fm1Line, onProgress: (detail: String, progress: Float, canCancel: Boolean) -> Unit): Copied
 }
@@ -14,5 +23,5 @@ interface WholeCopy {
 /** [entry] gives it a name in the library. */
 class Copied(val bytes: ByteArray, val entry: (name: String) -> NewEntry)
 
-/** [message] is for the person. With [isAway] the FM-1 isn't back in its firmware: nothing else can be done with it yet. */
-class NoCopyException(override val message: String, val isAway: Boolean = false) : Exception(message)
+/** [message] is for the person. */
+class NoCopyException(override val message: String) : Exception(message)

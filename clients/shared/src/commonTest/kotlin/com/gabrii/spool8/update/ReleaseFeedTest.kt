@@ -34,6 +34,10 @@ class ReleaseFeedTest {
         assertEquals(listOf("0.49", "0.48-2", "0.48"), news.list!!.releases.map { it.version })
         assertEquals("Chords of eight notes, “à la carte”.", news.list.releases[0].notes.single())
         assertEquals("0.48/spool-8-sd-0.48-pages.wasm", news.list.releases[2].filesOf(MirrorEdition.SD_CARD).core.path)
+        val (newest, _, old) = news.list.releases
+        assertEquals(listOf("bank.bin"), newest.standard.sounds.map { it.name })
+        assertEquals(listOf("orch hit.wav", "9hh.csp"), newest.card.sounds.map { it.name })
+        assertTrue("one from before they were in the list", old.standard.sounds.isEmpty() && old.card.sounds.isEmpty())
     }
 
     @Test
@@ -248,6 +252,20 @@ class ReleaseFeedTest {
             assertEquals(listOf(0.2f, 0.5f, 0.7f, 1f), told)
         }
         assertTrue(site.asked.take(2).none { "-sd-" in it } && site.asked.drop(2).all { "-sd-" in it })
+    }
+
+    @Test
+    fun aSoundThatReleasesShareComesFromTheirFolder() = test {
+        site.put(SignedList.TEXT, SignedList.SIGNATURE)
+        val hit = feed(listOf(SignedList.KEY)).ask().list!!.releases[0].card.sounds[0].file
+        assertEquals("sounds/orch-hit-00000000000062ac.wav", hit.path)
+        site.files[AT + hit.path] = FILE
+        val shared = hit.copy(size = FILE.size.toLong(), sha256 = sha256Hex(FILE))
+        assertEquals(FILE.toList(), feed().fetch(shared).toList())
+        for (path in listOf("../sounds/hit.wav", "sounds/orch hit.wav", "sounds//hit.wav")) {
+            assertFailsWith<FetchException>(path) { feed().fetch(shared.copy(path = path)) }
+        }
+        assertEquals("nor asked for", AT + hit.path, site.asked.last())
     }
 
     @Test
