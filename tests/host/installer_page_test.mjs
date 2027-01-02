@@ -153,6 +153,15 @@ async function another() {
   const err = await code(install(fm1.midi, long, "FM-1_16004500", true, () => {}, (o) => modes.push(o)));
   check(err === "unfinished" && fm1.id === "ota-FM-1_900" && !modes.length, `SPOOL-8 SD where the other edition's install waits: stopped, and it still waits (${err})`);
   check(/^  unfinished: \(\) => "/m.test(readFileSync(path.join(ROOT, "tools/installer_page/index.html"), "utf8")), "and the page says what to do");
+  // (what the page remembered was wrong then: forgotten, so that the other edition can be chosen)
+  const page = readFileSync(path.join(ROOT, "tools/installer_page/index.html"), "utf8"), part = (re) => page.match(re)[0], els = {};
+  const { run, now } = new Function("$", "document", "WHY", "console", `let busy = false, left = "sd", fm1 = { build: "sd", resume: true };
+    const LEFT = "", keep = () => {}, others = () => {};
+    ${part(/^const setLeft = .*$/m)}\n${part(/^function working\(on\) \{[^]*?^\}/m)}\n${part(/^async function run\(step, work\) \{[^]*?^\}/m)}
+    return { run, now: () => [left, fm1.build, $("builds").disabled] };`)((id) => (els[id] ??= {}), { documentElement: { classList: { toggle() {} } } }, { unfinished: () => "", stopped: () => "" }, { error() {} });
+  const step = { alert() {}, done() {}, status() {}, progress() {} }, after = async (code) => { await run(step, async () => { throw { code }; }); return now(); };
+  check(same(await after("stopped"), ["sd", "sd", true]) && same(await after("unfinished"), [null, null, false]),
+    "the edition it remembered is forgotten then, and only then: the other one can be chosen");
 }
 // ---- the resource region after it: a NAME-res.bin (its head: magic, length, CRC, ..., the head's own CRC)
 async function region() {
