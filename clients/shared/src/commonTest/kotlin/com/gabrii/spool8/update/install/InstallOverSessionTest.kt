@@ -19,28 +19,27 @@ import kotlinx.coroutines.launch
 class InstallOverSessionTest {
     private val rig = SessionRig().start()
     private val fm1 = FakeFm1(rig.loop, runs = "FM-1_10004700")
-    private var plugged: MidiDeviceDesc? = null
+    private val plugged = mutableMapOf<FakeFm1, MidiDeviceDesc>()
     private var id = 10
 
-    private fun plug() {
+    private fun plug(fm1: FakeFm1) {
         id++
         val device = if (fm1.loader == null) FakeUsb.FM1.copy(id = id) else FakeUsb.FM1.copy(id = id, name = "Felucca Update", productId = 2)
-        plugged = device
+        plugged[fm1] = device
         rig.usb.plug(device)
     }
 
-    init {
-        rig.usb.onSent = { device, message -> if (device == plugged) fm1.hear(message) }
-        fm1.onSaid = { message -> plugged?.let { rig.usb.says(it, 0, message) } }
+    private fun connect(fm1: FakeFm1) {
+        fm1.onSaid = { message -> plugged[fm1]?.let { rig.usb.says(it, 0, message) } }
         fm1.onLinkChanged = {
-            if (fm1.transport == ActiveFm1Transport.USB) {
-                plug()
-            } else {
-                plugged?.let(rig.usb::unplug)
-                plugged = null
-            }
+            if (fm1.transport == ActiveFm1Transport.USB) plug(fm1) else plugged.remove(fm1)?.let(rig.usb::unplug)
         }
-        plug()
+        plug(fm1)
+    }
+
+    init {
+        rig.usb.onSent = { device, message -> plugged.entries.firstOrNull { it.value == device }?.key?.hear(message) }
+        connect(fm1)
     }
 
     @Test
@@ -67,5 +66,40 @@ class InstallOverSessionTest {
         rig.wire.log.clear()
         rig.loop.run(5_000)
         assertTrue("the session looks for its own FM-1 again", rig.wire.log.any { (_, m) -> m.size > 5 && m[5].toInt() == LcpConstants.CMD_HELLO })
+    }
+
+    /** One that waits for the rest of another install is plugged in while the first is away, for longer than is usual. */
+    @Test
+    fun anotherFm1ThatAnswersInsteadIsLeftAsItIs() {
+        val longer = TestPackage("FM-1_16004800", flash = TestPackage.flashOf("FM-1_16004800", sectors = 11))
+        for (isFast in listOf(true, false)) for (awayMs in listOf(2_000L, 4_000L, 8_000L)) {
+            plugged.keys.toList().forEach { it.unplug() }
+            val first = FakeFm1(rig.loop, runs = "FM-1_10004700").apply { this.awayMs = awayMs }
+            val other = FakeFm1(rig.loop, runs = "FM-1_10004700").apply {
+                loader = "ota-FM-1_900"
+                isLoaderFast = isFast
+            }
+            connect(first)
+            rig.loop.run(3_000)
+            var isRestarting = false
+            var ended: Result<Installed>? = null
+            CoroutineScope(LoopDispatcher(rig.loop)).launch {
+                ended = runCatching {
+                    rig.session.fm1.use(LineUse.ALONE) {
+                        Installer(FirmwarePackage.of(longer.file), canSendLong = true) {
+                            if (it.step == InstallStep.RESTARTING_TO_UPDATE) isRestarting = true
+                        }.run(this)
+                    }
+                }
+            }
+            while (!isRestarting || first.transport == ActiveFm1Transport.USB) rig.loop.run(5)
+            connect(other)
+            rig.loop.run(300_000)
+            assertEquals("fast $isFast, $awayMs ms away", emptyList<Int>(), other.written)
+            val problem = (ended!!.exceptionOrNull() as InstallException).problem
+            assertTrue("$problem", problem == InstallProblem.ANOTHER_FM1 || problem == InstallProblem.MORE_THAN_ONE)
+            assertEquals("ota-FM-1_900", other.loader)
+            assertEquals("ota-FM-1_900", first.loader)
+        }
     }
 }
