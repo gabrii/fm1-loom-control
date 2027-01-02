@@ -52,9 +52,9 @@ Subcommands:
         - songs, extra, cover (by their names alone): the older sets, which panel covers. cover's packs: pack --only cover
         - overload: a dense song past the limits, and the same built up a part every two bars: guard,
           min_cap, lite, steals, and the load and the voices over time ("trace")
-        - Escalate on the same flash with `--no-flash --resume --tier deep` to
-          keep already-recorded stress songs without re-flashing or re-restoring
-          pack_stress.loom8.
+        - Escalate with `--pkg PKG --resume --tier deep` to keep already-recorded
+          stress songs without re-restoring pack_stress.loom8. Not with --no-flash:
+          the restorer's firmware would stay on after the next pack and be measured.
         - Safely backs up user projects/presets before touching slots and
           restores them on completion or error (unless --no-backup).
         - Plays those songs while recording 24 MHz
