@@ -161,7 +161,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x40` | `HELLO_REPLY` | `req, ver, fw_maj, fw_min, caps_lo, caps_hi, ntrk(8), nscene(32), kit_note0, proj_gen, proj_slot, rev` (`kit_note0` = active/primary kit's `kit_note0()`, default `36`) |
 | `0x41` | `ACK` | `req, cmd, status, rev` (`status`: `0` OK, `1` RANGE, `2` UNSUP, `3` STATE, `4` EMPTY, `5` FORMAT, `6` KIND, `7` PART) |
 | `0x42` | `STATE_BOUNDARY` | `kind(0=BEGIN,1=END), req, proj_gen, proj_slot, rev` |
-| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..42)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit, `41` Effects/`P_NOFX`, `42` Chords) |
+| `0x43` | `TRACK_SELECTED` | `rev, ui_trk(0..13), inst_trk(0..7), dsound(0..10), r2_page(0..43)` (stable wire page IDs: `0..3` Arrange/Song/Steps/Feel, `4..37` Engine..Lanes, `38` Euclid, `39` Record Settings hold, `40` Held Step Edit, `41` Effects/`P_NOFX`, `42` Chords, `43` Grid) |
 | `0x44` | `TRACK_INFO` | `rev, trk, ch(0..15), midi_out, eng, kit_slot(0..3|0x7F), r7, g7, b7, pkind, pid_lo, pid_hi, name_str[, kit0]` (optional trailing `kit0` = `kit_note0` `0..127` on drum kits, `0x7F` otherwise) |
 | `0x45` | `PARAM_DESC` | `rev, trk, pid, pflags, lo_lo, lo_hi, hi_lo, hi_hi, val_lo, val_hi, name_str, txt_str` (`pflags`: bit0 `AVAIL`, bit1 `REL_ONLY`, bit2 `BIPOLAR`, bit3 `LIVE`, bit4 `PAGES`: its values are the pages `SELECT` turns, bit5 `LIST`, bit6 `GLOBAL`; `val=0x3FFF`: none of its values, e.g. a kit changed by hand) |
 | `0x46` | `PARAM_STATE` | `rev, trk, pid, pflags, val_lo, val_hi, live_lo, live_hi, txt_str` (`live=0x3FFF` when no lock/modulation active) |
@@ -197,7 +197,7 @@ With the fixes to the FM-1's own screens that came with it, it takes 3.3 KB of t
 
 ### Logical Parameter IDs (`pid`, `0..7`, Aligned 1:1 with FM-1 Top Encoders & Screen Knobs)
 
-Row 1 (`0..3`) always maps to the FM-1's top 4 rotary encoders (`Master`, `Select`, `Presets`, `Algorithm`). Row 2 (`4..7`) **always** mirrors whichever 4 knobs are currently shown on the FM-1 screen (via `page_knobs()` / `knob_do()` — including `Arrange`, `Song`, `Mix`, `Sends`, `Steps`, `Feel`, `Euclid`, `Lanes`, held-step `Step Edit`, and held-REC `Record Settings`), with `PF_GLOBAL` (`1 << 6`) flagging project-wide knobs (`Tempo`, `Groove`) so they render in the theme's aux lime accent.
+Row 1 (`0..3`) always maps to the FM-1's top 4 rotary encoders (`Master`, `Select`, `Presets`, `Algorithm`). Row 2 (`4..7`) **always** mirrors whichever 4 knobs are currently shown on the FM-1 screen (via `page_knobs()` / `knob_do()` — including `Arrange`, `Song`, `Mix`, `Sends`, `Steps`, `Feel`, `Euclid`, `Grid`, `Lanes`, held-step `Step Edit`, and held-REC `Record Settings`), with `PF_GLOBAL` (`1 << 6`) flagging project-wide knobs (`Tempo`, `Groove`) so they render in the theme's aux lime accent.
 
 | PID | Row / Function | Behavior & Value |
 | --- | --- | --- |
