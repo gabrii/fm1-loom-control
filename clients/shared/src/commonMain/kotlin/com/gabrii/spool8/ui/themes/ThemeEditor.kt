@@ -91,6 +91,12 @@ import kotlin.math.roundToInt
 internal fun ThemeEditor(edit: ThemeEdit, state: ThemesState, model: ThemesModel, palette: SpoolUiPalette) {
     val draft = edit.draft
     var word by rememberSaveable { mutableIntStateOf(FmTheme.BG) }
+    var page by rememberSaveable { mutableIntStateOf(STEPS) }
+    val pick = { its: Int ->
+        word = its
+        // (the other two pages are track 2's)
+        if (its in FmTheme.INK until FmTheme.SHARES && its != FmTheme.INK + 1) page = MIX
+    }
     var asksToLeave by remember { mutableStateOf(false) }
     val name = rememberTextFieldState(draft.name)
     val latest by rememberUpdatedState(draft)
@@ -129,15 +135,15 @@ internal fun ThemeEditor(edit: ThemeEdit, state: ThemesState, model: ThemesModel
                         Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Preview(draft, model, min((half - 90.dp) / PICTURE_RATIO, high * 0.62f), palette)
+                        Preview(draft, model, page, { page = it }, min((half - 90.dp) / PICTURE_RATIO, high * 0.62f), palette)
                         says()
-                        Hints(draft, palette) { word = it }
+                        Hints(draft, palette, pick)
                     }
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         head(Modifier.fillMaxWidth())
                         Scrolled(palette, Modifier.weight(1f)) {
                             Picking(draft, word, palette, model::draft)
-                            Colors(draft, word, columns = 2, palette) { word = it }
+                            Colors(draft, word, columns = 2, palette, pick)
                         }
                     }
                 }
@@ -146,24 +152,24 @@ internal fun ThemeEditor(edit: ThemeEdit, state: ThemesState, model: ThemesModel
                     head(Modifier.fillMaxWidth())
                     Row(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
                         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Preview(draft, model, min((half - 90.dp) / PICTURE_RATIO, high - 290.dp), palette)
+                            Preview(draft, model, page, { page = it }, min((half - 90.dp) / PICTURE_RATIO, high - 290.dp), palette)
                             Picking(draft, word, palette, model::draft)
                         }
                         Scrolled(palette, Modifier.weight(1f).fillMaxHeight()) {
                             says()
-                            Hints(draft, palette) { word = it }
-                            Colors(draft, word, columns = if (half >= 400.dp) 3 else 2, palette) { word = it }
+                            Hints(draft, palette, pick)
+                            Colors(draft, word, columns = if (half >= 400.dp) 3 else 2, palette, pick)
                         }
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     head(Modifier.fillMaxWidth())
-                    Preview(draft, model, min((width - 90.dp) / PICTURE_RATIO, high * 0.24f), palette)
+                    Preview(draft, model, page, { page = it }, min((width - 90.dp) / PICTURE_RATIO, high * 0.24f), palette)
                     Scrolled(palette, Modifier.weight(1f)) {
                         says()
-                        Hints(draft, palette) { word = it }
-                        Colors(draft, word, columns = 2, palette) { word = it }
+                        Hints(draft, palette, pick)
+                        Colors(draft, word, columns = 2, palette, pick)
                     }
                     Picking(draft, word, palette, model::draft)
                 }
@@ -191,13 +197,13 @@ private val NAME = InputTransformation {
 
 /** One of the FM-1's pages in the theme, with a made-up song on it. */
 @Composable
-private fun Preview(draft: FmTheme, model: ThemesModel, height: Dp, palette: SpoolUiPalette) {
-    var page by rememberSaveable { mutableIntStateOf(0) }
+private fun Preview(draft: FmTheme, model: ThemesModel, page: Int, onPage: (Int) -> Unit, height: Dp, palette: SpoolUiPalette) {
     var picture by remember { mutableStateOf<MirrorPicture?>(null) }
     val latest by rememberUpdatedState(draft)
+    val latestPage by rememberUpdatedState(page)
     LaunchedEffect(model) {
         // (as it's dragged, the newest one only: a snapshot's flow skips what it has no time for)
-        snapshotFlow { page to latest }.collect { (page, theme) -> picture = model.sample(page, theme) }
+        snapshotFlow { latestPage to latest }.collect { (its, theme) -> picture = model.sample(its, theme) }
     }
     val now = picture
     if (now == null) {
@@ -221,7 +227,7 @@ private fun Preview(draft: FmTheme, model: ThemesModel, height: Dp, palette: Spo
                         .clip(BUTTON_SHAPE)
                         .background(if (i == page) palette.text else palette.panel)
                         .focusRing(source, palette, if (i == page) palette.bg else palette.text, BUTTON_SHAPE)
-                        .selectable(i == page, source, ripple(), role = Role.Tab) { page = i },
+                        .selectable(i == page, source, ripple(), role = Role.Tab) { onPage(i) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(its, color = if (i == page) palette.bg else palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -233,6 +239,8 @@ private fun Preview(draft: FmTheme, model: ThemesModel, height: Dp, palette: Spo
 
 /** In the order of the core's sample pages. */
 private val PAGES = listOf("Steps", "Mix", "Sound")
+private const val STEPS = 0
+private const val MIX = 1
 private const val PICTURE_RATIO = MirrorPicture.SIDE.toFloat() / (MirrorPicture.PAGE_BOTTOM - MirrorPicture.PAGE_TOP)
 
 /** Every color with its name, to pick one of them. After them the tracks' tints. */

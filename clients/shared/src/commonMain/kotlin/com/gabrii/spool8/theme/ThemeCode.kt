@@ -27,17 +27,28 @@ object ThemeCode {
         return "$MARK$VERSION-" + Base64.UrlSafe.encode(bytes + checkOf(bytes))
     }
 
-    /** [text] as it was pasted: spaces and new lines around the code, and where a mail broke it, don't matter. */
+    /** [text] as it was pasted: a whole message with the code in it, or the code broken over lines by a mail. */
     fun read(text: String): Read {
         val line = text.filterNot { it.isWhitespace() }
-        val parts = SHAPE.matchEntire(line) ?: return Read.NotATheme
-        val (version, code) = parts.destructured
-        if (version != VERSION) return Read.Newer
-        if (code.length != LETTERS) return Read.Damaged
+        val mark = SHAPE.find(line) ?: return Read.NotATheme
+        if (mark.groupValues[1] != VERSION) return Read.Newer
+        val from = mark.range.last + 1
+        if (line.length < from + LETTERS) return Read.Damaged
+        // (a letter right after it: one too many, unless a space was between them)
+        if (isLetter(text.after(from + LETTERS))) return Read.Damaged
+        val code = line.substring(from, from + LETTERS)
         val all = runCatching { Base64.UrlSafe.decode(code) }.getOrNull() ?: return Read.Damaged
         val bytes = all.copyOf(BYTES)
         if (!checkOf(bytes).contentEquals(all.copyOfRange(BYTES, all.size))) return Read.Damaged
         return FmTheme.of(List(FmTheme.WORDS) { bytes.u16(2 * it) })?.let { Read.Theme(it) } ?: Read.Damaged
+    }
+
+    private fun isLetter(c: Char?) = c != null && (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '-' || c == '_')
+
+    /** What follows the first [n] that are no spaces. */
+    private fun String.after(n: Int): Char? {
+        var left = n
+        return firstOrNull { c -> left == 0 || false.also { if (!c.isWhitespace()) left-- } }
     }
 
     private fun checkOf(bytes: ByteArray): ByteArray = crc32(bytes).let { c -> ByteArray(3) { (c shr (8 * it)).toByte() } }
@@ -46,5 +57,5 @@ object ThemeCode {
     private const val VERSION = "1"
     private const val BYTES = FmTheme.WORDS * 2
     private const val LETTERS = (BYTES + 3) / 3 * 4
-    private val SHAPE = Regex("$MARK(\\d+)-(.*)")
+    private val SHAPE = Regex("$MARK(\\d+)-")
 }

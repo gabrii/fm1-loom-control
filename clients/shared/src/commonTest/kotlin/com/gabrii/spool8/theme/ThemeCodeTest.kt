@@ -44,6 +44,14 @@ class ThemeCodeTest {
     }
 
     @Test
+    fun itIsFoundInAWholeMessage() {
+        for (text in listOf("here's mine: $code", "$code enjoy!", "Try this\n\n$code\n\nfrom my phone", "\"$code\".", "($code)", "mine:$code, and ${ThemeCode.write(Themes.BW.theme)}")) {
+            assertEquals(Read.Theme(theme), ThemeCode.read(text), text)
+        }
+        assertEquals<Read>(Read.Damaged, ThemeCode.read("here's mine: ${code.dropLast(4)} enjoy!"))
+    }
+
+    @Test
     fun otherTextIsNone() {
         for (text in listOf("", " ", "hello", "spool8-theme", "spool8-theme1", "spool8-theme-AAAA", code.drop(1), "https://example.com/", "LOOMTHEME1 #000000")) {
             assertEquals<Read>(Read.NotATheme, ThemeCode.read(text), text)
