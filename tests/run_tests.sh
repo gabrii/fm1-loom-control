@@ -149,6 +149,8 @@ run usb-channels "$PY" tests/usbtracks_check.py "$B/scenarios/usbtracks"
 run custom-slice-picture "$PY" tests/customslice_check.py "$B/scenarios/customslice"
 # pages drawn again when what they show changes (redraw.xy's screenshots): each the same as drawn afresh
 run redraw-pictures "$PY" tests/redraw_check.py "$B/scenarios/redraw"
+# Grid with steps of five to eight notes and with the chord pads (gridwide.xy's screenshots)
+run grid-wide "$PY" tests/gridwide_check.py "$B/scenarios/gridwide"
 # the Slices page: the slice a key selects is the one heard, held keys always end; its picture, and Engine's, as the
 # stored points say
 run slices-keys "$PY" tests/slices_keys.py $B/host/loom_host "$B/scenarios/slices_keys"

@@ -1227,8 +1227,10 @@ static int grid_low_note(int trk)
     int n = is_aux(trk) ? KEY_BASE : ui.grid_low[trk];   /* (tracks without Grid: nothing kept) */
     if (n)
         return n;
-    for (int i = step_shown(0); !n && i < step_shown(16) && i < tp_len(tp) && !pat_none(trk); i++)
-        n = pst(tp, i)->note[0];
+    for (int i = step_shown(0); !n && i < step_shown(16) && i < tp_len(tp) && !pat_none(trk); i++) {
+        uint8_t nt[SNOTES];
+        n = step_notes(pst(tp, i), nt) ? nt[0] : 0;
+    }
     n = n ? n : KEY_BASE;
     return clampi(n - (n + 12 - KEY_BASE % 12) % 12, GRID_LOW_MIN, GRID_LOW_MAX);
 }
@@ -10364,6 +10366,7 @@ typedef struct {                                     /* what the picture shows, 
     int trk, drum, first, len, play, loop, free;     /* (first: the bar's first step; play: the playhead's, -1 none) */
     int rec, low, key0;                              /* the step recorded next (-1 none); the lowest row's note, the keys' */
     uint32_t lit, down, held;                        /* the rows lit and the keys down (grid_lit); the steps held */
+    uint32_t on[GRID_COLS];                          /* the rows with a note of each step (grid_bit; a kit: none) */
     uint16_t till[GRID_PITCHES];                     /* how long a note from before the bar sounds on, in 1/100 steps */
     uint16_t lock[NDRUM + 1];                        /* the sounds' cells with a lock; the last: the columns */
     char nm[NAME_LEN + 2], t[48];                    /* (steps_head) */
@@ -10421,9 +10424,13 @@ static int grid_dur(const grid_t *g, const step_t *st)
 static void grid_lit(grid_t *g)
 {
     if (g->free) {
-        for (int k = 0; k < NKEYS; k++)
+        for (int k = 0; k < NKEYS; k++) {
+            uint32_t *to = plat_ms() - ui.key_t[k] < 240u ? &g->lit : &g->down;
             if ((ui.keys >> k & 1u) && ui.kmode[k] == KM_PLAY)
-                *(plat_ms() - ui.key_t[k] < 240u ? &g->lit : &g->down) |= grid_bit(g, ui.knote[k]);
+                *to |= grid_bit(g, ui.knote[k]);
+            for (int n = (ui.keys >> k & 1u) && ui.kmode[k] == KM_PAD ? ui.nrem : 0; n--; )
+                *to |= grid_bit(g, ui.rem[n]);       /* (a chord pad: its notes are those a step takes) */
+        }
     } else if (!recording()) {
         const uint8_t *notes;
         int player = proj.trk[g->trk].par[TP_PLAYER] % NPL;
@@ -10487,9 +10494,8 @@ static __attribute__((noinline)) void grid_note(const grid_t *g, int r, int32_t 
         const int s = g->first + i;
         const step_t *st = pst(g->tp, s);
         int w = (until * 13 + 99) / 100, was = until, d = -1, more;
-        for (int k = 0; k < SN && st->note[k]; k++)
-            if (st->note[k] == note)
-                d = grid_dur(g, st);
+        if (g->on[i] >> (r + 1) & 1u)
+            d = grid_dur(g, st);
         if (d > until)
             until = d;
         const int32_t x = grid_x(g, i);
@@ -10515,10 +10521,7 @@ static __attribute__((noinline)) void grid_columns(const grid_t *g, int32_t y)  
         const step_t *st = pst(g->tp, s);
         const uint32_t c = g->rec == s ? CK_REC : !g->drum && g->play == s ? CK_NOW : g->held >> i & 1u ? CK_SEL : CK_BG;
         const int mod = g->drum && in && (st->cond | st->comp | st->comp2);
-        uint32_t rows = 0;
-        for (int n = 0; !g->drum && in && n < SN && st->note[n]; n++)
-            rows |= grid_bit(g, st->note[n]);
-        grid_more(x + 1, y, rows, CK_TEXT);
+        grid_more(x + 1, y, g->on[i], CK_TEXT);
         if (mod)
             ui_r(x + 4 - 3 * dot, GRID_Y - 4, 4, HRC(4, 2, CK_TEXT));
         if (dot)
@@ -10531,16 +10534,19 @@ static __attribute__((noinline)) void grid_columns(const grid_t *g, int32_t y)  
     }
     grid_more(4, y, g->lit | g->down, CK_NOW_T);
 }
-/* the pattern's steps into the picture's hash, and till: a note of another bar, or of the round before, sounds on into
- * this one */
+/* the pattern's steps into the picture's hash, the bar's notes into on, and till: a note of another bar, or of the round
+ * before, sounds on into this one */
 static uint32_t grid_steps(grid_t *g, uint32_t h)
 {
     for (int s = 0; s < g->len; s++) {
         const step_t *st = pst(g->tp, s);
         const int on = grid_dur(g, st) - (g->first - s + (s < g->first ? 0 : g->len)) * 100;
+        uint8_t nt[SNOTES];
         h = hash_bytes(h, (const uint8_t *)st, sizeof *st);
-        for (int n = 0; on > 0 && n < SN && st->note[n]; n++) {
-            const unsigned r = (unsigned)(st->note[n] - g->low);
+        for (int n = g->drum ? 0 : step_notes(st, nt); n--; ) {
+            const unsigned r = (unsigned)(nt[n] - g->low);
+            if (s >= g->first && s < g->first + GRID_COLS)
+                g->on[s - g->first] |= grid_bit(g, nt[n]);
             if (r < GRID_PITCHES && on > g->till[r])
                 g->till[r] = (uint16_t)on;
         }
