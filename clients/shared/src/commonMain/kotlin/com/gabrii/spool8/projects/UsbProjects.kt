@@ -32,6 +32,8 @@ import kotlinx.coroutines.CancellationException
  *   whichever slot is written. It doesn't restart. Nothing else gets an answer meanwhile, so the line has to be for this alone.
  * - Firmware from before 2026-12-12 doesn't take a write: it refuses what leaves parts out, and nothing changes.
  * - Which project is open, and whether it has changes, isn't told. So a write always asks for `loseChanges`.
+ * - Nothing is removed by it, though a restore could: nobody could say that it's the open one, and what the person saves on the
+ *   FM-1 while it asks them would be gone without a copy.
  */
 class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : Fm1Projects {
     /** Without the slots that the FM-1 couldn't reach, its card being out. */
@@ -113,6 +115,9 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
         onProgress(1f)
         WrittenProject(checksum, note)
     }
+
+    override suspend fun clear(line: Fm1Line, slot: Int, expected: Long): Unit =
+        throw ProjectException(NOTHING_REMOVED, ProjectProblem.NOT_ALLOWED)
 
     /** As [write], in the place of whatever is there. Gives back its note. */
     internal suspend fun replace(
@@ -214,18 +219,21 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
         }
     }
 
-    private companion object {
-        val WORDS = BackupExchange.Words(saveAgain = "try again", restoreAgain = "try again")
+    companion object {
+        /** Why [clear] does nothing. */
+        const val NOTHING_REMOVED = "To move projects, update $NAME on the FM-1: press FIRMWARE at the top."
+
+        private val WORDS = BackupExchange.Words(saveAgain = "try again", restoreAgain = "try again")
 
         /** How much of a write is the look at what is there, and the one after it. */
-        const val BEFORE = 0.2f
+        private const val BEFORE = 0.2f
 
-        fun listed(samples: List<MissingSample>): String {
+        private fun listed(samples: List<MissingSample>): String {
             val names = samples.map { it.sample.name }
             return if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " and " + names.last()
         }
 
-        fun problemOf(e: Exception): ProjectProblem = when (e) {
+        private fun problemOf(e: Exception): ProjectProblem = when (e) {
             is LineLostException -> ProjectProblem.LINK
             is CardException -> ProjectProblem.CARD
             is ExchangeException -> e.problem
@@ -233,7 +241,7 @@ class UsbProjects(private val bank: SampleBank, private val card: CardFiles) : F
             else -> ProjectProblem.OTHER
         }
 
-        suspend fun <T> inItsWords(work: suspend () -> T): T = try {
+        private suspend fun <T> inItsWords(work: suspend () -> T): T = try {
             work()
         } catch (e: BackupException) {
             throw ProjectException(e.message.orEmpty(), problemOf(e), e)

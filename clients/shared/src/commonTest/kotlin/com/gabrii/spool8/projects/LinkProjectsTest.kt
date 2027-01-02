@@ -395,6 +395,7 @@ class LinkProjectsTest {
             onAsked: () -> Unit,
             onProgress: (Float) -> Unit,
         ) = error("not asked")
+        override suspend fun clear(line: Fm1Line, slot: Int, expected: Long) = error("not asked")
     }
 
     @Test
@@ -483,7 +484,10 @@ class LinkProjectsTest {
         atOnce { projects.clear(line, 1, old) }
         assertNull(atOnce { projects.list(line) }[1].project)
         assertEquals(projectMark(big(7)), projects.put(line, fileOf(big(7)), 1, expected = 0).checksum)
-        assertFailsWith<ProjectException>("never the open one") { atOnce { projects.clear(line, 0, projectMark(big(7))) } }
+        fm1.asked.clear()
+        val open = refusal { atOnce { projects.clear(line, 0, projectMark(big(7))) } }
+        assertEquals(ProjectProblem.NOT_ALLOWED to "Project 1 is open. Open another one on the FM-1 first.", open)
+        assertEquals("nothing is begun", listOf(ProjOp.HELLO, ProjOp.STAT), fm1.asked)
     }
 
     @Test
