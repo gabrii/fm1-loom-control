@@ -46,7 +46,7 @@ goes there.
 - **USB**: an iPhone or iPad with USB-C, with the APC Key 25 MK2 and the FM-1 on a powered USB-C hub.
 - **Bluetooth**: the FM-1 only; the app asks for the permission in the Devices menu.
 - iOS puts an app to sleep soon after it leaves the screen. So the app then lets go of the FM-1 and the APC (held keys, lights), and
-  links again when it is back.
+  links again when it is back. Stay in the app until an install or a copy is done.
 
 ## Test without the devices
 
