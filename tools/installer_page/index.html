@@ -286,7 +286,7 @@
         {{WARP_2}}
         <div>
           <h3><span class="tag" aria-hidden="true">2</span><span>Back it up</span></h3>
-          <p>Your projects, presets and samples in LOOM-8 or SPOOL-8 go to a file on this computer. The <a href="backup/">backup page</a> puts them back. It can't save what M-VAVE's own firmware or any other keeps. For that, use <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener">M-Flasher for the web<span class="sr"> (opens in a new tab)</span></a>, still a beta.</p>
+          <p>Your projects, presets and samples in LOOM-8 or SPOOL-8 go to a file on this computer. The <a href="backup/">backup page</a> puts them back. It can't save what M-VAVE's own firmware keeps. For that, use <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener">M-Flasher for the web<span class="sr"> (opens in a new tab)</span></a> (beta).</p>
           <p class="pair"><button type="button" id="save" disabled>Back up</button></p>
           <progress max="100" value="0" aria-label="Backup" hidden></progress>
           <p class="status" role="status"></p>
@@ -623,7 +623,7 @@ const save = () => run(TWO, async () => {
 async function agreed() {
   const v = versionText(fm1.version), base = versionText(META.base);
   if (!fm1.build)
-    return ui.ask("Replace this FM-1's firmware?", `<p>What you saved with the firmware it has now may be lost, and this page can't back it up. To keep it, back up the FM-1's whole memory first, with <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener">M-Flasher for the web<span class="sr"> (opens in a new tab)</span></a> (a beta).</p>`, [["go", "Install"], ["cancel", "Cancel"]]);
+    return ui.ask("Replace this FM-1's firmware?", `<p>What you saved with the firmware it has now may be lost, and this page can't back it up. To keep it, back up the FM-1's whole memory first, with <a href="https://jvitkauskas.github.io/m-apps/flasher/web/" target="_blank" rel="noopener">M-Flasher for the web<span class="sr"> (opens in a new tab)</span></a> (beta).</p>`, [["go", "Install"], ["cancel", "Cancel"]]);
   if (fm1.version && compare(fm1.version, META.base) > 0 &&
       (await ui.ask(`Replace ${v} with an older version?`, `<p>SPOOL-8 is built on LOOM-8 ${base}, and projects saved in ${v} may not open afterwards. It's safer to wait for an update here.</p>`,
         [["go", "Install anyway"], ["cancel", "Cancel"]])) !== "go") return "cancel";
