@@ -142,6 +142,9 @@ class ReadAheadTest {
         val line = AheadLine(times10()).apply { held = { it * 7L % 50 } }
         line.read(20)
         assertTrue("${line.outAt}", line.outAt.zipWithNext { a, b -> b - a }.min() >= 40)
+        val fast = AheadLine(times10()) { listOf(60) }
+        fast.read(20)
+        assertTrue("${fast.outAt}", fast.outAt.zipWithNext { a, b -> b - a }.min() >= 40)
         val slow = AheadLine(times10()) { listOf(200) }
         slow.read(20)
         assertTrue("${slow.outAt}", slow.outAt.zipWithNext { a, b -> b - a }.min() >= 80)
@@ -172,5 +175,19 @@ class ReadAheadTest {
             assertEquals("way $k", steps.sorted(), steps.toList())
             assertEquals("way $k", k < 3, line.asksAhead)
         }
+    }
+
+    /** Whichever gets lost: it is asked for again, with the one that was on its way behind it, and nothing that is there already. */
+    @Test
+    fun whatIsThereIsNotAskedForAgain() {
+        fun asked(lost: Int): Int {
+            val fm1 = ProjFm1(isSd = false).apply { save(0, ProjParts.simA) }
+            val line = AheadLine(fm1::take) { if (it == lost) emptyList() else listOf(100) }
+            val backup = atOnce { LinkBackup.read(line) {} }
+            assertEquals("lost $lost", bodyOf(ProjParts.simA).take(7), bodyOf(Loom8File.of(backup.toFile()).projects.single().parts))
+            return line.outAt.size
+        }
+        val all = asked(lost = -1)
+        for (lost in 0 until all) assertTrue("lost $lost: ${asked(lost)} of $all", asked(lost) <= all + 2)
     }
 }
