@@ -6,6 +6,7 @@ import com.gabrii.spool8.hub.FULL
 import com.gabrii.spool8.hub.FakeAccess
 import com.gabrii.spool8.hub.FakeExchange
 import com.gabrii.spool8.hub.FakeFiles
+import com.gabrii.spool8.hub.Fm1Now
 import com.gabrii.spool8.hub.Fm1Work
 import com.gabrii.spool8.hub.NO_FM1
 import com.gabrii.spool8.hub.SPOOL8
@@ -21,6 +22,7 @@ import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.inTurns
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.sha256Hex
+import com.gabrii.spool8.mirror.MirrorEdition
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -161,8 +163,15 @@ class BackupKeeperTest {
         access.plugIn(SPOOL8, ActiveFm1Transport.BLUETOOTH)
         settle()
         assertNull(state.cannotSave)
+        assertEquals(
+            "Over Bluetooth, a backup with your samples takes about two minutes. To put a backup back, connect the USB cable.",
+            state.overBluetooth(),
+        )
+        val meanwhile = ArrayList<String>()
+        backup.onStep = { meanwhile += state.meanwhile(state.work!!) }
         model.save()
         settle()
+        assertEquals("Over Bluetooth, a backup with your samples takes about two minutes. Keep the FM-1 near and switched on.", meanwhile.first())
         val entry = state.entries.single()
         assertEquals("\"${entry.what.name}\" is saved here. It came without a cable.", state.note)
         model.restore(entry.id)
@@ -170,6 +179,22 @@ class BackupKeeperTest {
         assertContains(state.whyNotRestored(entry)!!, "one by one")
         assertNull(state.question)
         assertEquals(emptyList(), backup.restored)
+    }
+
+    /** What the page says of the way there is, and only then. */
+    @Test
+    fun whatIsDifferentOverBluetooth() = run {
+        val far = Fm1Now(ActiveFm1Transport.BLUETOOTH, SPOOL8)
+        val work = BackupWork(isRestore = false, progress = 0f, isFar = true)
+        assertNull(state.overBluetooth())
+        assertEquals("Keep the cable in.", state.meanwhile(BackupWork(isRestore = false, progress = 0f)))
+        // (the SD edition's samples stay on its card)
+        val sd = BackupsState(fm1 = far.copy(firmware = SPOOL8.copy(edition = MirrorEdition.SD_CARD)))
+        assertEquals("To put a backup back, connect the USB cable.", sd.overBluetooth())
+        assertEquals("Keep the FM-1 near and switched on.", sd.meanwhile(work))
+        assertContains(BackupsState(fm1 = Fm1Now()).meanwhile(work), "The backup goes on when it's back")
+        // a full one says that it is the cable's
+        assertEquals(FULL_NEEDS_CABLE, BackupsState(fm1 = far).whyNotRestored(take("All.bin", FULL)))
     }
 
     @Test

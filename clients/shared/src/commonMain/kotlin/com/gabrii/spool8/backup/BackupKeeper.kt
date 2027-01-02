@@ -112,7 +112,7 @@ class BackupKeeper(
 
     override fun save() {
         if (_state.value.cannotSave != null || asked != null) return
-        start(BackupWork(isRestore = false, progress = 0f)) {
+        start(BackupWork(isRestore = false, progress = 0f, isFar = fm1.now.value.transport == ActiveFm1Transport.BLUETOOTH)) {
             val runs = fm1.now.value.firmware
             val saved = fm1.use(LineUse.ALONE) {
                 if (transport == ActiveFm1Transport.BLUETOOTH) {

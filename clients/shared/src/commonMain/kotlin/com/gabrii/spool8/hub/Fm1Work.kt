@@ -71,4 +71,3 @@ internal fun Fm1Now.whyNot(what: String): String? {
 
 internal const val NO_FM1 = "No FM-1 is connected. Connect it on the Devices tab."
 internal const val BUSY_ELSEWHERE = "The FM-1 is busy with something else. Wait until that's done."
-internal fun needsCable(what: String) = "$what need the USB cable. Connect the FM-1 with it."
