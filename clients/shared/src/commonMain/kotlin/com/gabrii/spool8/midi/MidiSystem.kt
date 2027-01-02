@@ -45,6 +45,8 @@ data class MidiDeviceDesc(
     val productId: Int? = null,
     val isUsb: Boolean = true,
     val ports: List<MidiPortDesc> = emptyList(),
+    /** More than one where the platform only tells of ports, and these are as many devices': a browser. */
+    val count: Int = 1,
 ) {
     val displayName: String
         get() = name?.takeIf { it.isNotBlank() } ?: product?.takeIf { it.isNotBlank() } ?: "MIDI Device #$id"

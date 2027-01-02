@@ -30,23 +30,43 @@ class FirmwarePackage private constructor(
     /** "0.48". Null for a development build, and for what [edition] is null for. */
     val version: String? = LoomIdentity.of(identity)?.version
 
+    /**
+     * Goes up with every release of SPOOL-8 (app/app.h's SPOOL_BUILD), as the FM-1 says it too. Null before 0.48, and for any
+     * other firmware.
+     */
+    val build: Int? by lazy {
+        val app = part(FLASH)?.takeIf { it.size > APP }?.let { appBytes(image, 0, it.size - APP, flashAt = it.at) }
+        val at = app?.placeOf(BUILD) ?: return@lazy null
+        app.drop(at + BUILD.size).takeWhile { it in DIGITS }.toByteArray().decodeToString().toIntOrNull()
+    }
+
     /** It brings felucca-bsp's update loader: only that one is asked for a fast install. */
-    internal val hasOurLoader: Boolean = image.holds(LOADER_MARK)
+    internal val hasOurLoader: Boolean = image.placeOf(LOADER_MARK) != null
+
+    /**
+     * Where the app's part of the flash ends for this firmware and its update loader: 0x97000 for the standard edition, 0xAD000
+     * for the card's. An older LOOM-8 and M-VAVE's own have others.
+     */
+    val appEnd: Int = part(FLASH)?.size ?: 0
+    internal val appSectors: Int get() = (appEnd - APP) / SECTOR
 
     /**
      * The bytes that the running firmware reads (the header, the loader's head twice, its body), and then the loader (the
      * header, all of the firmware, and the app's part again as it's written).
      */
     internal val bytesToStage: Int = 0x800 + (part(LOADER)?.size ?: 0)
-    internal val bytesToWrite: Int = 0x420 + (part(FLASH)?.let { 2 * it.size - 0x4000 } ?: image.size)
+    internal val bytesToWrite: Int = 0x420 + (part(FLASH)?.let { 2 * it.size - APP } ?: image.size)
 
     /**
      * Throws [InstallException] unless it's SPOOL-8 [version] for [edition], the release's "0.48" or "0.48-2" (the same
-     * firmware with newer apps), and [resources] are the ones it was built with.
+     * firmware with newer apps), of the release's [build], and [resources] are the ones it was built with.
      */
-    fun requireToBe(edition: MirrorEdition, version: String, resources: FirmwareResources? = null) {
+    fun requireToBe(edition: MirrorEdition, version: String, resources: FirmwareResources? = null, build: Int? = null) {
         if (identity != LoomIdentity.of(edition, version)) {
             throw InstallException(InstallProblem.WRONG_PACKAGE, "$identity isn't SPOOL-8 $version for $edition")
+        }
+        if (build != null && build != this.build) {
+            throw InstallException(InstallProblem.WRONG_PACKAGE, "$identity is build ${this.build}, not $build")
         }
         requireToMatch(resources)
     }
@@ -81,6 +101,8 @@ class FirmwarePackage private constructor(
         private val SUMMED = setOf(FLASH, 2, LOADER, 255)
 
         private val LOADER_MARK = "FELUCCA-LOADER-1".encodeToByteArray()
+        private val BUILD = "SPOOL-8 build ".encodeToByteArray()
+        private val DIGITS = '0'.code.toByte()..'9'.code.toByte()
         private val IS_MVAVES = Regex("FM-1_0\\d\\d")
 
         /** M-VAVE's files as downloaded, V15 and V16: a file that says it's one of these must be that very one. */
@@ -129,19 +151,42 @@ class FirmwarePackage private constructor(
         }
 
         private fun damaged(what: String): Nothing = throw InstallException(InstallProblem.DAMAGED_PACKAGE, what)
-
-        /** JieLi's cipher, with the key that every package's header and list have. */
-        private fun deciphered(image: ByteArray, at: Int, size: Int): ByteArray {
-            val out = image.copyOfRange(at, at + size)
-            var key = 0xFFFF
-            for (i in out.indices) {
-                out[i] = (out[i].toInt() xor key).toByte()
-                key = ((key shl 1) xor (if (key and 0x8000 != 0) CRC16_POLYNOMIAL else 0)) and 0xFFFF
-            }
-            return out
-        }
     }
 }
+
+/** JieLi's cipher, the same both ways, with the key that every package's header and list have. */
+internal fun deciphered(bytes: ByteArray, at: Int = 0, size: Int = bytes.size, key: Int = 0xFFFF): ByteArray {
+    val out = bytes.copyOfRange(at, at + size)
+    var k = key
+    for (i in out.indices) {
+        out[i] = (out[i].toInt() xor k).toByte()
+        k = ((k shl 1) xor (if (k and 0x8000 != 0) CRC16_POLYNOMIAL else 0)) and 0xFFFF
+    }
+    return out
+}
+
+/** What every FM-1's chip has its firmware enciphered with. */
+internal const val FM1_KEY = 0x980F
+
+/**
+ * [size] bytes of the app's part of a flash from [at], in the clear, or null when that isn't all there: each 32 bytes of it are
+ * enciphered with the chip's key and their place. The flash begins at [flashAt] in [bytes].
+ */
+internal fun appBytes(bytes: ByteArray, at: Long, size: Int, chipKey: Int = FM1_KEY, flashAt: Int = 0): ByteArray? {
+    val app = flashAt + APP
+    if (size < 0 || app + at + size > bytes.size) return null
+    val out = ByteArray(size)
+    val first = at.toInt()
+    for (line in first / LINE * LINE until first + size step LINE) {
+        val whole = minOf(LINE, bytes.size - app - line)
+        val plain = deciphered(bytes, app + line, whole, chipKey xor (line ushr 2 and 0xFFFF))
+        val from = maxOf(line, first)
+        plain.copyInto(out, from - first, from - line, minOf(line + whole, first + size) - line)
+    }
+    return out
+}
+
+private const val LINE = 32
 
 /** The resource region's file (-res.bin: jacquard's wavetables, the 909's cymbals, the large letters), read and checked. */
 class FirmwareResources private constructor(internal val file: ByteArray) {
@@ -176,5 +221,5 @@ internal fun crc16(bytes: ByteArray, from: Int = 0, to: Int = bytes.size): Int {
     return c
 }
 
-private fun ByteArray.holds(mark: ByteArray): Boolean =
-    (0..size - mark.size).any { at -> this[at] == mark[0] && mark.indices.all { this[at + it] == mark[it] } }
+private fun ByteArray.placeOf(mark: ByteArray): Int? =
+    (0..size - mark.size).firstOrNull { at -> this[at] == mark[0] && mark.indices.all { this[at + it] == mark[it] } }

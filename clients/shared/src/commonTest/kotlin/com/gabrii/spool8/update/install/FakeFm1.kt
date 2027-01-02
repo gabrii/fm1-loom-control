@@ -2,6 +2,7 @@ package com.gabrii.spool8.update.install
 
 import com.gabrii.spool8.FakeLoop
 import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.lcpFrame
 import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
@@ -13,14 +14,15 @@ import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.link.unpack7
+import com.gabrii.spool8.protocol.LcpConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * An FM-1 on a cable, its time the loop's. It takes an update as felucca-bsp's chip/ota.c and loader/ldr_core.c do, and as the
- * fakes of base/tests: three tries of 5 s for a read, nothing kept of an update that stops before its loader is there, and the
- * loader again at every start until it has written everything.
+ * An FM-1 on a cable, its time the loop's. It takes an update as felucca-bsp's chip/ota.c and loader/ldr_core.c do: three tries
+ * of 5 s for a read, and four times that for the last question; what they refuse; nothing kept of an update that stops before its
+ * loader is there, and the loader again at every start until it has written everything, up to its own end and no further.
  */
 internal class FakeFm1(private val loop: FakeLoop, runs: String, private val model: String = "FM-1") {
     var flash: ByteArray = TestPackage.flashOf(runs)
@@ -35,12 +37,25 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     var resources: ByteArray? = null
     var ownResources: Long? = null
 
+    /** Where its update loader stops writing: where the firmware it came with ends. */
+    var loadersEnd: Int = flash.size
+
+    /** What SPOOL-8 answers over its own link when it's asked what it runs. Null for LOOM-8, which is silent there. */
+    var ownWords: (() -> ByteArray)? = null
+
+    /** Said before each of its answers: messages of its own link, which aren't an install's. */
+    var chatter: ByteArray? = null
+
     // What it can do, and how it goes wrong
     var loadersName = "ota-FM-1_900"
     var isLoaderFast = true
     var readerName: String? = null
     var takesAnUpdate = true
     var comesBack = true
+    var awayMs = 1_500L
+
+    /** Its loader is another maker's: it writes what it's given, and doesn't look at the app's first bytes. */
+    var isLoaderForeign = false
 
     /** It answers the question for its whole identity from so long after it started. Null: never, as M-VAVE's. */
     var tellsAllAfter: Long? = 0
@@ -57,6 +72,9 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     var transport = ActiveFm1Transport.USB
         private set
+
+    /** With others beside it on their cables. */
+    var fm1s = 1
     private var app: SessionLine? = null
     private val scope = CoroutineScope(LoopDispatcher(loop))
     private var life: Job? = null
@@ -70,7 +88,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     /** What an app opens to it. */
     fun line(over: ActiveFm1Transport = ActiveFm1Transport.USB): SessionLine {
         transport = if (transport == ActiveFm1Transport.NONE) transport else over
-        return SessionLine(loop, LineUse.ALONE, { transport }, ::hear).also { app = it }
+        return SessionLine(loop, LineUse.ALONE, { transport }, ::hear, count = { fm1s }).also { app = it }
     }
 
     fun unplug() {
@@ -100,6 +118,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     private fun say(message: ByteArray) {
         toApp.add(message)
+        chatter?.let { app?.hear(it) }
         cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) app?.hear(it) ?: onSaid(it) }
     }
 
@@ -115,6 +134,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
                     message.contentEquals(READER_HELLO) -> readerName?.takeIf { loader == null }?.let {
                         own.send(READER_HELLO.copyOf(6) + "$it\u0000https://words.json".encodeToByteArray() + 0xF7.toByte())
                     }
+                    message.size == 8 && message.copyOf(6).contentEquals(WHICH_VERSION) -> ownWords?.takeIf { loader == null }?.let { own.send(it()) }
                     else -> Fm1Frame.of(message)?.let { take(it) }
                 }
             }
@@ -161,9 +181,9 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
             if (!stage()) return
             loader = loadersName
         } else {
-            val isDone = if (isFast) writeFast() else writeClassic()
+            val isNowFast = isFast
             isFast = false
-            if (!isDone) return
+            if (!(if (isNowFast) writeFast() else writeClassic())) return
             loader = null
         }
         restart()
@@ -171,7 +191,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     private suspend fun restart() {
         go(ActiveFm1Transport.NONE)
-        own.pause(1_500)
+        own.pause(awayMs)
         if (!comesBack) own.pause(3_600_000)
         own.forget()
         startedAt = loop.nowMs()
@@ -186,12 +206,41 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
             read(0x7FFF0000, 512)
             return false
         }
-        val (at, size) = parts.getValue(100)
-        read(at, 512) ?: return false
+        val (at, size) = parts[100] ?: return false
+        val head = read(at, 512) ?: return false
+        val isWell = crc16(head, 2, 32) == head.u16(0) && head.u32(4) == 0x20L && head.u8(12) == 0x41 &&
+            head.u32(8) + 32 == size.toLong() && size <= 0x5000 - 0x200 + 32 && crc16(head, 34, 64) == head.u16(32) &&
+            head.u32(40) == 0x01C0A800L
+        if (!isWell) return false
+        val isOurs = head.decodeToString(0x48, 0x58) == "FELUCCA-LOADER-1" && head.u32(36) <= 0x14000
+        val flashPart = parts[0]
+        if (flashPart != null && !isOurs && !hasBootloader(flashPart.first)) return false
         read(at, 512) ?: return false
         var body = ByteArray(0)
         while (body.size < size - 32) body += read(at + 32 + body.size, minOf(512, size - 32 - body.size)) ?: return false
-        return read(0xE0000000, 8)?.text() == "success"
+        if (crc16(body) != head.u16(2)) return false
+        repeat(4) {
+            if (read(0xE0000000, 8)?.text() == "success") {
+                loadersEnd = flashPart?.second ?: loadersEnd
+                return true
+            }
+        }
+        return false
+    }
+
+    /** chip/ota.c's ota_boot_valid. */
+    private suspend fun hasBootloader(flashAt: Long): Boolean {
+        val heads = read(flashAt, 64) ?: return false
+        val top = TestPackage.ciphered(heads.copyOf(32))
+        val line = TestPackage.ciphered(heads.copyOfRange(32, 64))
+        val size = line.u32(8).toInt()
+        if (crc16(top, 2) != top.u16(0) || crc16(line, 2) != line.u16(0) || line.u32(4) != 0xA0L || size !in 0x60..0x3F60) return false
+        var file = ByteArray(0)
+        while (file.size < size) file += read(flashAt + 0xA0 + file.size, minOf(512, size - file.size)) ?: return false
+        val head = TestPackage.ciphered(file.copyOf(16))
+        val program = TestPackage.ciphered(file.copyOfRange(16, size))
+        return crc16(head, 0, 14) == head.u16(14) && head.u16(0) == 1 && head.u32(4) == 0x01C02000L &&
+            crc16(program) == head.u16(12) && crc16(head + program) == line.u16(2)
     }
 
     /** What an Open firmware compares what it was armed with to. */
@@ -200,40 +249,65 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     private suspend fun partsOf(): Map<Int, Pair<Long, Int>>? {
         val head = (read(0, 512) ?: return null) + (read(512, 512) ?: return null)
         val header = TestPackage.ciphered(head.copyOf(0x40))
-        if (crc16(header, 2) != header.u16(0)) return null
+        val n = header.u16(8)
+        if (crc16(header, 2) != header.u16(0) || n !in 1..11 || crc16(head, 0x40, 0x40 + n * 0x50) != header.u16(2)) return null
         packageSize = header.u32(4)
-        return (0 until header.u16(8)).associate { i ->
+        return (0 until n).associate { i ->
             val e = TestPackage.ciphered(head.copyOfRange(0x40 + i * 0x50, 0x90 + i * 0x50))
+            if (e.u16(0) == 0) flashSum = e.u16(4)
             e.u16(0) to (e.u32(8) to e.u32(12).toInt())
         }
     }
 
+    private var flashSum = 0
+
+    /** loader/ldr_core.c's ldr_head: where flash.bin is in the package, and how long, when it's one for this loader. */
+    private suspend fun flashPart(): Pair<Long, Int>? {
+        val (at, size) = partsOf()?.get(0) ?: return null
+        if (isLoaderForeign) return at to size
+        if (size < loadersEnd || size > 0x100000) return null
+        val head = read(at + APP, 32) ?: return null
+        return (at to size).takeIf { crc16(head, 2) == head.u16(0) }
+    }
+
     private suspend fun writeClassic(): Boolean {
-        val (at, size) = (partsOf() ?: return false).getValue(0)
-        for (i in 0 until size step 512) read(at + i, 512) ?: return false
-        for (i in APP until size step SECTOR) {
+        val (at, size) = flashPart() ?: return false
+        var all = ByteArray(0)
+        for (i in 0 until size step 512) all += read(at + i, 512) ?: return false
+        if (crc16(all) != flashSum) return false
+        for (i in APP until (if (isLoaderForeign) size else loadersEnd) step SECTOR) {
             var sector = ByteArray(0)
             while (sector.size < SECTOR) sector += read(at + i + sector.size, 512) ?: return false
             put(i, sector)
         }
-        return read(0xF0000000, 8)?.text() == "success"
+        return asksTheLast()
     }
 
     private suspend fun writeFast(): Boolean {
-        val (at, size) = (partsOf() ?: return false).getValue(0)
+        val (at, size) = flashPart() ?: return false
         val n = size / SECTOR
         val table = read(0xD0000000 + at, n * 6) ?: return false
+        // (the sectors' sums make the whole one's: 4 KiB of zeros move it on by one bit)
+        val sum = (0 until n).fold(0) { c, i -> ((if (c and 0x8000 != 0) (c shl 1) xor 0x1021 else c shl 1) and 0xFFFF) xor table.u16(i * 6) }
+        if (sum != flashSum) return false
         fun isThere(i: Int, sector: ByteArray) = crc16(sector) == table.u16(i * 6) && crc32(sector) == table.u32(i * 6 + 2)
-        for (i in 0 until n) {
-            val from = i * SECTOR
-            if (from >= APP && !(flash.size >= from + SECTOR && isThere(i, flash.copyOfRange(from, from + SECTOR)))) {
-                val sector = read(at + from, SECTOR) ?: return false
+        for (from in APP until (if (isLoaderForeign) size else loadersEnd) step SECTOR) {
+            val i = from / SECTOR
+            if (!(flash.size >= from + SECTOR && isThere(i, flash.copyOfRange(from, from + SECTOR)))) {
+                var sector = read(at + from, SECTOR) ?: return false
+                repeat(2) { if (!isThere(i, sector)) sector = read(at + from, SECTOR) ?: return false }
                 if (!isThere(i, sector)) return false
                 put(from, sector)
             }
-            own.send(Fm1Frame(0x32, le16(i + 1) + le16(n)).toSysEx())
+            if (!isLoaderForeign) own.send(Fm1Frame(0x32, le16(i + 1 - APP / SECTOR) + le16((loadersEnd - APP) / SECTOR)).toSysEx())
         }
-        return read(0xF0000000, 8)?.text() == "success"
+        return asksTheLast()
+    }
+
+    /** (It has written everything: nothing stops it any more, an answer or none.) */
+    private suspend fun asksTheLast(): Boolean {
+        for (i in 0 until 4) if (read(0xF0000000, 8) != null) break
+        return true
     }
 
     private fun put(at: Int, sector: ByteArray) {
@@ -266,12 +340,19 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     }
 
     companion object {
-        private const val APP = 0x4000
         private const val OPENS_WORD: Byte = 0x5A
         private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val HS = bytes("F0003245000000407FF7")
         val HS_WHOLE = bytes("F00032450800004000 7E01F7".replace(" ", ""))
         private val READER_HELLO = bytes("F07D53520101F7")
+        private val WHICH_VERSION = bytes("F07D4C500121")
+
+        /** SPOOL-8's own words for what it runs, and what one from before them says to the question. */
+        fun versionMessage(version: String, build: Int, isCard: Boolean = false): ByteArray {
+            val texts = listOf("SPOOL-8", version).flatMap { text -> listOf(text.length) + text.map { it.code } }
+            return lcpFrame(LcpConstants.MSG_VERSION, 1, build and 0x7F, build shr 7, 1, if (isCard) 1 else 0, *texts.toIntArray())
+        }
+        val VERSION_REFUSED = lcpFrame(LcpConstants.MSG_ACK, 1, LcpConstants.CMD_VERSION, 2)
 
         /** As chip/ota.c says it, the flash's number after the name. */
         fun identityMessage(name: String): ByteArray =

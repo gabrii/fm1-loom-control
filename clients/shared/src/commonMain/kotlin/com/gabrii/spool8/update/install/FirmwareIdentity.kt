@@ -17,6 +17,9 @@ internal class FirmwareIdentity private constructor(val text: String, val model:
      */
     val isMvavesLoader: Boolean get() = MVAVES_LOADER.matches(text) || OPEN_LOADER.matches(text)
 
+    /** What device the firmware is for, or the loader: "FM-1". */
+    val device: String get() = if (isOpen) "FM-1" else model.drop(if (isLoader) "ota-".length else 0)
+
     val isMvaves: Boolean get() = isOpen || isMvavesLoader || MVAVES.matches(text)
 
     /** The name and three digits, which is all that the plain question gets: the rest is asked for with [HS_FULL]. */

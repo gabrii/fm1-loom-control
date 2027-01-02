@@ -174,4 +174,26 @@ class UsbMidiBridgeTest {
         assertFalse(bridge.isUsbFm1Connected())
         assertNull(heard.fm1)
     }
+
+    @Test
+    fun withMoreThanOneFm1NoneIsTakenForTheOneThatRestarted() {
+        plugs.plug(1, "SPOOL-8 FM-1")
+        plugs.plug(2, "LOOM-8 FM-1")
+        plugs.plug(3, "APC Key 25 mk2")
+        plugs.plug(4, "Launchpad X")
+        assertEquals(2, bridge.countFm1s())
+        plugs.unplug(1)
+        plugs.plug(5, "SPOOL-8 FM-1")
+        assertEquals("the one that came", "SPOOL-8 FM-1", heard.fm1)
+        plugs.unplug(5)
+        plugs.isBusy = true
+        plugs.plug(6, "Felucca Update")
+        plugs.isBusy = false
+        bridge.findRestarted()
+        assertNull(heard.fm1)
+        plugs.unplug(2)
+        bridge.findRestarted()
+        assertEquals("Felucca Update", heard.fm1)
+        assertEquals(1, bridge.countFm1s())
+    }
 }
