@@ -117,6 +117,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | 7 | `CAP_MENU` | The open `SEL` list is mirrored (`MENU` / `MENU_ROW`), only sent when asked for in `HELLO` |
 | 5 | `CAP_SHIFT_PRM` | *(Retired legacy bit — Row 1 is always FM-1 Top 4 encoders)* |
 | 8 | `CAP_MIRROR` | The values that the screen is drawn from can be watched (`WATCH` / `CHUNK`), see [the screen mirror](#the-screen-mirror) |
+| 9 | `CAP_VERSION` | `VERSION` is answered. Only the reply to a `HELLO` that has this bit has it, so an older app gets the reply it always got |
 
 ### Controller → Firmware Commands (`0x01..0x3F`)
 
@@ -151,6 +152,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x1E` | `PATTERN_LEN` | `req, trk, len_lo, len_hi` | Undoable length in steps (up to 256, `WEAVE` 64) of `trk`'s current pattern. |
 | `0x1F` | `MENU_ROW` | `req, gen, row, delta[, opt[, val_lo, val_hi]]` | Act on `row` of the open `SEL` list `gen` (`ERR_STATE` when another list is open by now): `delta` `0` = `SEL` on it, else turn its value by the signed 7-bit `delta`. With `delta` `0`, `opt` `0x7F` asks what its value can be (`MENU_OPTS`), any other `opt` turns it to that one of its names (type bit 5), and `opt` `0` with `val` to that place of its amount (type bit 6); `ERR_RANGE` otherwise. `row` `0x40 + pid` asks the same about a knob, with or without a list open (any `gen`), `0x48` about the track's engine and `0x49` about its preset or kit, on any page (`ERR_RANGE` for an aux or a MIDI track); all are set with `PARAM_SET`. |
 | `0x20` | `WATCH` | `req, slot[, up to 3 x (count, chunk_lo, chunk_hi)]` | The mirror's 96 slots from `slot` on watch these chunks, each `count` in a row (a chunk past the last: that slot watches nothing). Each is sent now and whenever it changes (`CHUNK`). With `slot` alone, answered with `MIRROR_INFO`: `0` ends the mirror, `1` starts it with nothing watched, `2` to `9` only ask for its clock and sums |
+| `0x21` | `VERSION` | `req` | What the FM-1 runs, answered with `VERSION` (`0x59`) on the port that asked, in a session or not. A SPOOL-8 from before it answers `ACK` with `ERR_UNSUP`; LOOM-8 says nothing. |
 
 ### Firmware → Controller Replies & Notifications (`0x40..0x7F`)
 
@@ -179,6 +181,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x56` | `MENU_OPTS` | `gen, row, n, cur, from, count, name_str...` (the `n` names the value of `row` can have, `cur` the one it has, `0x7F` for none; `count` of them from number `from` in each message. A page's is `#` and its wire ID; all empty: count them from the value shown). `n=0`: an amount, with `count=2`: its least and its most as text (empty when unknown), then `hi_lo, hi_hi, val_lo, val_hi` |
 | `0x57` | `CHUNK` | one or more × (`chunk_lo, chunk_hi, g, groups...`): the 28 bytes of a chunk, in groups of seven. `g`: bits 0–2 = how many groups follow (`0..4`, the rest are zeros), bit `3 + k` = group `k` ends with a byte of top bits. A group: a mask of its bytes that aren't zero (the first in bit 0), those bytes' low 7 bits, then their top bits, placed as in the mask |
 | `0x58` | `MIRROR_INFO` | `id_lo, id_hi, slots, ms[0..4], sums[0..11], ask` (`id`: what the app's drawing has to share with the firmware, `MIR_ID` in `app/mirror.h`; `slots`: `0` = the mirror is off: ended, or the FM-1 dropped the link meanwhile; `ms`: the FM-1's clock, 32 bits in 5 × 7, low first, and bit 4 of the last = the SD Card edition; `sums`: one for each 8 slots, 7 bits of it, of each slot's chunk number (`0x1FFF` = none) plus the 19-bit hash of what was last sent of it (`0x7FFFF` = nothing yet), the two shifted right by the asking `WATCH`'s `slot & 7`: where the app's own sum differs, a message was lost; `ask`: that `slot`) |
+| `0x59` | `VERSION` | `req, build_lo, build_hi, interface, edition, name_str, version_str` (`build`: goes up with every release whose firmware is new, `SPOOL_BUILD`; `interface`: what an app has to know to go on with this firmware, `SPOOL_INTERFACE`; `edition`: `0` standard, `1` SD Card; `SPOOL-8` and `0.48-1`, or `DEV`. Later firmwares may add to the end: skip it) |
 
 ### The Screen Mirror
 

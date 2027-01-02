@@ -11,3 +11,6 @@ if command -v clang >/dev/null; then run mirror "$PY" tests/mirror/run.py; fi
 # the releases that the app finds on the site, and the key that signs their list
 run release-list "$PY" tests/host/release_list_test.py
 if command -v node >/dev/null; then run installer-page node tests/host/installer_page_test.mjs; fi
+# the companion app's backups: what its tests hold is what the website's code and the firmware's backup.c make (after a change
+# that should show there: tests/host/app_backup.sh --write)
+if command -v node >/dev/null; then run app-backup env PYTHON="$PY" sh tests/host/app_backup.sh; fi

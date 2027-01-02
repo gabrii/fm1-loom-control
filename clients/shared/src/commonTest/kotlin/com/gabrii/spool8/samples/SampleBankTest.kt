@@ -180,11 +180,12 @@ class SampleBankTest {
     }
 
     @Test
-    fun aBankFromBefore19SaysTheSizeOfToday() {
+    fun aBankIsSentWithTheSizeOfTheFm1sOwn() {
         val old = image.copyOf().also { le32(0x36000).copyInto(it, 16) }
-        val fm1 = FakeBank()
-        write(lineTo(fm1), old)
-        assertHolds(image, fm1)
+        for (sent in listOf(image, old)) {
+            FakeBank().also { write(lineTo(it), sent) }.let { assertHolds(image, it) }
+            FakeBank(kb = 216).also { write(lineTo(it), sent) }.let { assertHolds(old, it) }
+        }
     }
 
     @Test
