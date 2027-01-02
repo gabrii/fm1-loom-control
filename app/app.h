@@ -235,6 +235,7 @@ void app_splash(void);
 void app_redraw(void);
 #define APP_CPU_396                     /* Setup's CPU: 396 MHz from the next start (project.c, the slot opened at power-on) */
 int app_cpu_396(void);
+#define APP_BLE_SYSEX_LEFT(pkt) ((pkt) >> 24 == 0x4Cu)   /* LCP's over Bluetooth (F0 7D 4C 50): controller.c ctl_midi_pkt */
 #define APP_SYSEX                       /* the user sample bank, presets and projects over SysEx (samples.c: F0 7D 46 4C) */
 int app_sysex(const uint8_t *p, uint32_t n);
 #define APP_WEB                         /* the browser build's own exports (web.c: the WAV export page's render) */

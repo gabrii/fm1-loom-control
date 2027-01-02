@@ -235,6 +235,8 @@ FM1B_HOST_NOR=1 ./build.sh --card --host >/dev/null
 "$PY" tests/host/projects_test.py app/build/host/loom-card_host_nor build/card/projects > build/card/projects.txt 2>&1 \
     || { grep -v "^  ok" build/card/projects.txt; exit 1; }
 grep -c "^  ok" build/card/projects.txt | sed "s/^/projects: /; s/$/ checks ok/"
+"$PY" tests/host/projects_fork_test.py app/build/host/loom-card_host_nor build/card/projects-fork > build/card/projects_fork.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects_fork.txt; exit 1; }
 # the card samples page in Chrome against this simulator (skipped without Playwright)
 if command -v node >/dev/null; then
     node tests/host/card_samples_page.mjs app/build/host/loom-card_host "$PY" > build/card/page.txt 2>&1 || { cat build/card/page.txt; exit 1; }

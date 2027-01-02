@@ -4,6 +4,8 @@
 run controller "$PY" tests/host/controller_test.py
 run controller-ble sh -c "$CC -O2 -Wall -Wextra -Ibase/include -Ibase/bt/ble -Ibase/device -o $OUT/controller_ble_test \
     tests/host/controller_ble_test.c && $OUT/controller_ble_test"
+# what the fork has more than LOOM-8 in a project sent over SysEx, and LCP on the same link meanwhile
+run projects-fork "$PY" tests/host/projects_fork_test.py $B/host/loom_host_nor $OUT/projects-fork
 run app-core sh -c "$CC -O2 -Wall -Wextra -Iclients/mirror/core -Ibase/include -o $OUT/app_core_test tests/host/app_core_test.c \
     app/dsp/bass303.c && $OUT/app_core_test"
 # the companion app's screen mirror against the FM-1's screen (its core is built with clang: clients/mirror/build.py)
