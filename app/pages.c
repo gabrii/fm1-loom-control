@@ -1807,6 +1807,9 @@ static __attribute__((noinline)) void draw_header(void)
             if (LARGE && f == &LFONT_XS && text_w(f, ui.msg[1]) > room) {   /* (two lines of 12 px in the 27) */
                 char l1[48];
                 uint32_t n = 0, cut = 0;
+                const int low = HDR_H < 27;          /* (Grid, a kit: a header of 24 px, the lines closer, 10 px) */
+                if (low)
+                    f = ui_font(FT_XXS);
                 for (; ui.msg[1][n] && n < sizeof l1 - 1u; n++) {
                     l1[n] = ui.msg[1][n];
                     l1[n + 1] = 0;
@@ -1815,9 +1818,9 @@ static __attribute__((noinline)) void draw_header(void)
                 }
                 if (cut) {
                     l1[cut] = 0;
-                    cv_text(x + 8, 0, f, l1, K_DIM);
+                    cv_text(x + 8, low, f, l1, K_DIM);
                     hdr_cut(f, ui.msg[1] + cut + 1, room);
-                    text_fit(x + 8, 12, f, ui.msg[1] + cut + 1, room, K_DIM);
+                    text_fit(x + 8, 12 - low, f, ui.msg[1] + cut + 1, room, K_DIM);
                 } else {
                     hdr_cut(f, ui.msg[1], room);
                     text_fit(x + 8, cap_y(0, HDR_H, f), f, ui.msg[1], room, K_DIM);
@@ -3687,10 +3690,13 @@ static __attribute__((noinline)) void draw_tag(void)
         return;
     pages_now(&n, &d);
     int big = LARGE, st = band == &BANDS[2], tall = TAG_H > 14;   /* (st: Steps or Feel in large type) */
+    const int low = !tall && (ui.held || ui.lockpg || rec_settings());
+    const felucca_font_t *pf = low ? &LFONT_XS : &FONT_XS;   /* (Grid, a kit in large type: 13 px, too low for a g of that
+                                                      * size in a step's page or sound, "record settings") */
     char nm[NAME_LEN + 2], hd[48];
     int nb = 0, pb = -1;
     page_tag(t);
-    h = hash_s(hash_tag(ui.page | (uint32_t)n << 8 | (uint32_t)big << 7 | (uint32_t)(d + 1) << 16), t);
+    h = hash_s(hash_tag(ui.page | (uint32_t)low << 6 | (uint32_t)big << 7 | (uint32_t)n << 8 | (uint32_t)(d + 1) << 16), t);
     if (big && ui.page == P_ARRANGE) {               /* (the scenes there: which, cued, their use) */
         h = hash_u(h, (uint32_t)cur_scene() | (uint32_t)seq.cue << 8 | (uint32_t)(seq_cue_left(&seq) + 1) << 16 |
                           (uint32_t)(ui.scene_pg & 1) << 30);
@@ -3765,7 +3771,7 @@ static __attribute__((noinline)) void draw_tag(void)
         cv_blit(0, TAG_Y);
         return;
     }
-    while ((w = segs_w(&FONT_XS, v)) > r && *v) {
+    while ((w = segs_w(pf, v)) > r && *v) {
         char *c = v;
         while (*c && *c != '>')
             c++;
@@ -3779,7 +3785,7 @@ static __attribute__((noinline)) void draw_tag(void)
         const char *c = v;                           /* ("LFO (More)": a bracket stands a row above the letters) */
         while (*c && *c != '(')
             c++;
-        segs(x, tall ? 1 : *c ? -1 : -2, &FONT_XS, v, K_TEXT);
+        segs(x, tall ? 1 : *c ? -1 : -2, pf, v, K_TEXT);
     }
     if (x >= 32)
         ui_hline(0, tall ? 12 : 6, x - 8);

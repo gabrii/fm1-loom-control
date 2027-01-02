@@ -115,3 +115,24 @@ large 1
 wait 100
 shot notes_large.png
 large 0
+# a kit in large type has a low header and a low line under the steps: the record settings, a message of two lines, a
+# held step's pages (the audit: nothing cut)
+track 1
+large 1
+wait 1800
+press REC
+wait 400
+shot kit_large_rec.png
+release REC
+tap REC
+wait 100
+shot kit_large_step_rec.png
+tap REC
+wait 1800
+key w0 down
+wait 200
+tap EDIT
+wait 1800
+shot kit_large_held.png
+key w0 up
+large 0
