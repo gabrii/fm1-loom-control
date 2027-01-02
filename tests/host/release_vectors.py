@@ -20,19 +20,27 @@ def file(path, size):
     return {"path": path, "size": size, "sha256": f"{size:064x}"}
 
 
+def sound(name, path, size):
+    return {"name": name, "file": file(f"sounds/{path}", size)}
+
+
 def edition(version, name):
     return {"firmware": file(f"{version}/{name}-{version}.fwsc", 723732), "resources": file(f"{version}/{name}-{version}-res.bin", 88412),
             "core": file(f"{version}/{name}-{version}-pages.wasm", 253802), "later": {"a": 1}}
 
 
-def release(version, build, interface):
+def release(version, build, interface, **sounds):
+    """(without sounds, as one from before they were in the list)"""
+    of = lambda ed, name: {**edition(version, name), **({"sounds": sounds[ed]} if sounds else {})}
     return {"version": version, "build": build, "interface": interface, "date": "2027-01-31", "notes": ["Chords of eight notes, “à la carte”."],
-            "standard": edition(version, "spool-8"), "card": edition(version, "spool-8-sd"), "more": [1, 2]}
+            "standard": of("standard", "spool-8"), "card": of("card", "spool-8-sd"), "more": [1, 2]}
 
 
 def main():
     keys = [rk.openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout") for _ in range(2)]
-    text = json.dumps({"format": 1, "serial": 7, "releases": [release("0.49", 50, 2), release("0.48-2", 49, 1), release("0.48", 48, 1)], "extra": "x"}, ensure_ascii=False)
+    newest = release("0.49", 50, 2, standard=[sound("bank.bin", "bank-467b1ebb6704b93d.bin", 202438)],
+                     card=[sound("orch hit.wav", "orch-hit-00000000000062ac.wav", 25260), sound("9hh.csp", "9hh-0000000000004a4c.csp", 19020)])
+    text = json.dumps({"format": 1, "serial": 7, "releases": [newest, release("0.48-2", 49, 1), release("0.48", 48, 1)], "extra": "x"}, ensure_ascii=False)
     sign = lambda k: rk.openssl("dgst", "-sha256", "-sign", give=text.encode(), key=k)
     first, second, short = sign(keys[0]), sign(keys[1]), sign(keys[0])
     while short[3] >= 32:                                 # (one of 256 has a number that is a byte shorter)

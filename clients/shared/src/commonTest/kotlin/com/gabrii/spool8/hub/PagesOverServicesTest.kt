@@ -76,7 +76,8 @@ class PagesOverServicesTest {
 
     private object NoFullRestore : Fm1FullRestore {
         override suspend fun look(line: Fm1Line, entry: LibraryEntry, file: ByteArray): FullRestoreLook = error("Not asked")
-        override suspend fun restore(line: Fm1Line, file: ByteArray, onProgress: (Float) -> Unit) = error("Not asked")
+        override suspend fun restore(line: Fm1Line, entry: LibraryEntry, file: ByteArray, onProgress: (Float) -> Unit) =
+            error("Not asked")
     }
 
     private fun onStandard(

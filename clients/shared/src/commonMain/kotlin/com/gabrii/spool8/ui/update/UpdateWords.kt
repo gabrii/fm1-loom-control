@@ -1,5 +1,7 @@
 package com.gabrii.spool8.ui.update
 
+import com.gabrii.spool8.library.EntryKind
+import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
@@ -60,13 +62,22 @@ internal fun UpdateWork.titleOf(step: UpdateStep): String = when (step) {
 }
 
 /** Past the place for it there is none: the person said so, or an FM-1 whose install was cut off gives nothing. */
-internal val UpdateWork.isWithoutBackup: Boolean get() = step > UpdateStep.SAVING && backup == null
+internal val UpdateWork.isWithoutBackup: Boolean get() = step > UpdateStep.SAVING && backups.isEmpty()
 
 internal fun UpdateWork.stoppedAt(): String = when (step) {
     UpdateStep.DOWNLOADING -> "The install didn't begin"
-    UpdateStep.SAVING -> "There is no backup yet"
+    UpdateStep.SAVING -> if (backups.isEmpty()) "There is no backup yet" else "The backup stopped"
     UpdateStep.INSTALLING -> "The install stopped"
     UpdateStep.RESTARTING, UpdateStep.PUTTING_BACK, UpdateStep.DONE -> "The FM-1 didn't come back"
+}
+
+/** What is in a backup that an install made first, and what it's for. */
+internal fun LibraryEntry.saves(): String = when (what.kind) {
+    EntryKind.FULL_BACKUP -> "All of the FM-1's memory. It brings ${what.name} back."
+    else -> listOfNotNull(
+        what.contents.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = "."),
+        "SPOOL-8 can take this back.",
+    ).joinToString(" ")
 }
 
 internal val UpdateSign.words: String

@@ -20,8 +20,8 @@ interface UpdateModel {
     /** To [UpdateWork.question]. No ends the work, with the FM-1 as it was. */
     fun answer(yes: Boolean)
 
-    /** Gives the backup that was just made out of the app, while all else goes on. */
-    fun saveCopy()
+    /** Gives the one of [UpdateWork.backups] with this [id] out of the app, while all else goes on. */
+    fun saveCopy(id: String)
 
     /** Ends the work, where that leaves the FM-1 as it was ([UpdateWork.canCancel]). */
     fun cancel()
@@ -57,6 +57,11 @@ data class UpdateState(
     val mustSayEdition: Boolean = false,
     /** What the install does with what is saved on the FM-1. None on Bluetooth: the cable may be in another one. */
     val notices: Map<MirrorEdition, String> = emptyMap(),
+    /**
+     * What the person should read before [UpdateModel.install]: a first one begins with a full backup, which the FM-1 restarts for.
+     * None when it doesn't.
+     */
+    val aboutFullBackup: List<String> = emptyList(),
     /** Why this FM-1 can't be given SPOOL-8 as it is now, and what to do. Null when it can, or on Bluetooth until it's wanted. */
     val whyNot: String? = null,
     /** The site couldn't be asked, and why. */
@@ -93,10 +98,12 @@ data class UpdateWork(
     val error: String? = null,
     /** With [error]: how that leaves the FM-1. */
     val leaves: String? = null,
-    /** What was saved first. */
-    val backup: LibraryEntry? = null,
-    /** What came of [UpdateModel.saveCopy]. */
-    val copySaid: String? = null,
+    /** What was saved first: what its firmware gives, all of its memory, or both. */
+    val backups: List<LibraryEntry> = emptyList(),
+    /** Only one of the two could be: what that means. */
+    val notSaved: String? = null,
+    /** What came of [UpdateModel.saveCopy], by the backup's id. */
+    val copies: Map<String, String> = emptyMap(),
     /** With [UpdateStep.DONE]: what else there is to do or to know. */
     val notes: List<String> = emptyList(),
     /** With [UpdateStep.DONE]: a part isn't there, and another install adds it. */
@@ -105,7 +112,7 @@ data class UpdateWork(
     val isRunning: Boolean get() = error == null && step != UpdateStep.DONE
 
     /** After a first install nothing else may have what was on the FM-1, and the app's own files go with the app. */
-    val isOnlyCopy: Boolean get() = backup != null && backup.what.firmware != "SPOOL-8"
+    val isOnlyCopy: Boolean get() = backups.any { it.what.firmware != "SPOOL-8" }
 }
 
 /** Nothing on the FM-1 could be saved: whether to install all the same. */

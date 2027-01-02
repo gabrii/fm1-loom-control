@@ -40,6 +40,8 @@ data class SpoolConfig(
     val displayTheme: String? = null,
     /** The APC's pads and buttons on a large screen, to play on. */
     val showPads: Boolean = true,
+    /** The FM-1's screen in the upper knobs' place. */
+    val showFm1Screen: Boolean = true,
     val fm1TransportPreference: Fm1TransportPreference = Fm1TransportPreference.AUTO,
     val lastBleAddress: String? = null,
     val lastBleName: String? = null,
@@ -71,6 +73,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         swapApcPorts = prefs.getBoolean(KEY_SWAP_APC_PORTS, false),
         displayTheme = loadDisplayTheme(),
         showPads = prefs.getBoolean(KEY_SHOW_PADS, true),
+        showFm1Screen = prefs.getBoolean(KEY_SHOW_FM1_SCREEN, true),
         fm1TransportPreference = Fm1TransportPreference.fromWireName(
             prefs.getString(KEY_FM1_TRANSPORT_PREF, null),
         ),
@@ -98,6 +101,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
                 KEY_SWAP_APC_PORTS to config.swapApcPorts,
                 KEY_DISPLAY_THEME to (config.displayTheme ?: FOLLOW_FM1),
                 KEY_SHOW_PADS to config.showPads,
+                KEY_SHOW_FM1_SCREEN to config.showFm1Screen,
                 KEY_FM1_TRANSPORT_PREF to config.fm1TransportPreference.wireName,
                 KEY_LAST_BLE_ADDRESS to config.lastBleAddress,
                 KEY_LAST_BLE_NAME to config.lastBleName,
@@ -122,6 +126,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         private const val KEY_OLD_THEME = "theme_override"
         private const val FOLLOW_FM1 = "fm1"
         private const val KEY_SHOW_PADS = "show_pads"
+        private const val KEY_SHOW_FM1_SCREEN = "show_fm1_screen"
         private const val KEY_FM1_TRANSPORT_PREF = "fm1_transport_pref"
         private const val KEY_LAST_BLE_ADDRESS = "last_ble_address"
         private const val KEY_LAST_BLE_NAME = "last_ble_name"

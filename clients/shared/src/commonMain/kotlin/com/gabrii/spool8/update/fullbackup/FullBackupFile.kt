@@ -49,6 +49,10 @@ class FullBackupFile(
     }
 }
 
+/** What the library says of [file], called [name], or null when it isn't the whole flash of an FM-1: nothing in it starts one. */
+fun fullBackupOf(name: String, file: ByteArray): NewEntry? =
+    if (file.size != FLASH_SIZE) null else FullBackupFile(file).takeIf { it.contents.bootloader != null }?.entry(name)
+
 /** What a flash has in it, as far as its bytes say. */
 data class FlashContents(
     /** As it calls itself, "SLOOP", or as an installer knows it, "FM-1_918". Null for none, or one that says nothing. */

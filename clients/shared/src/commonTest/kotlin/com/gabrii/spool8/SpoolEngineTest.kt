@@ -1560,6 +1560,10 @@ class SpoolEngineTest {
         assertEquals("Engine", LcpConstants.pageNameFor(4, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
         assertEquals("Routing", LcpConstants.pageNameFor(5, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
         assertEquals("Follow", LcpConstants.pageNameFor(7, uiTrack1 = LcpConstants.AUX_BRAIN + 1))
+
+        // 4. A page of a later firmware has its number, and no section it may not be in
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 42, 1, 1, 0, 57), 1220L)
+        assertEquals("|Page 57", engine.buildUiState().run { "$headerSectionText|$headerPageText" })
     }
 
     @Test

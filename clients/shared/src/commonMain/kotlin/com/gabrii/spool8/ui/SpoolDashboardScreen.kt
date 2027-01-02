@@ -737,7 +737,7 @@ internal fun TrackAndSectionBadges(state: SpoolDashboardState, palette: SpoolUiP
             ),
             contentAlignment = Alignment.Center,
         ) {
-            ButtonBadge(state.headerSectionText, palette)
+            ButtonBadge(state.headerSectionText.ifEmpty { "–" }, palette)
         }
     }
 }

@@ -220,9 +220,28 @@ internal fun Said(
     }
 }
 
-/** [text] and how far it is, with what must not be done meanwhile under it. */
+/** What must not be done, or an FM-1 wouldn't start any more: nobody is to miss it. [isNow]: it counts from this moment. */
 @Composable
-internal fun Working(text: String, progress: Float, meanwhile: String, palette: SpoolUiPalette, modifier: Modifier = Modifier) {
+internal fun Warning(title: String, text: String, palette: SpoolUiPalette, isNow: Boolean = false) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(ROW_SHAPE)
+            .background(palette.warn)
+            .padding(horizontal = if (isNow) 18.dp else 12.dp, vertical = if (isNow) 16.dp else 10.dp)
+            .semantics(mergeDescendants = true) { liveRegion = if (isNow) LiveRegionMode.Assertive else LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(if (isNow) 8.dp else 4.dp),
+    ) {
+        // (in very large text it's large as it is)
+        val (large, small) = if (isNow && LocalDensity.current.fontScale < 1.6f) 25 to 18 else 17 to 15
+        Text(title, color = Color.Black, fontSize = large.sp, lineHeight = (large * 1.2f).sp, fontWeight = FontWeight.Black)
+        Text(text, color = Color.Black, fontSize = small.sp, lineHeight = (small * 1.3f).sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** [text] and how far it is, with what must not be done [meanwhile] under it. */
+@Composable
+internal fun Working(text: String, progress: Float, meanwhile: String?, palette: SpoolUiPalette, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
             Text(
@@ -244,7 +263,7 @@ internal fun Working(text: String, progress: Float, meanwhile: String, palette: 
             drawRoundRect(palette.panel2, cornerRadius = round)
             drawRoundRect(palette.ok, size = Size((size.width * progress.coerceIn(0f, 1f)).coerceAtLeast(size.height), size.height), cornerRadius = round)
         }
-        RowText(meanwhile, palette, maxLines = 3)
+        if (meanwhile != null) RowText(meanwhile, palette, maxLines = 3)
     }
 }
 

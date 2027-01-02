@@ -25,14 +25,19 @@ interface BackupsModel {
     fun restore(id: String)
     fun answer(yes: Boolean)
 
+    /** The person says that there is nothing left to do for an FM-1 that waited for [id]: it works ([UnfinishedRestore.isOver]). */
+    fun forget(id: String)
+
     fun rename(id: String, name: String)
+
+    /** Not while something needs it ([whyNotRemoved]). */
     fun remove(id: String)
 
     /** Out of the app as a file, and a file into it. */
     fun give(id: String)
     fun take()
 
-    /** Closes what [BackupsState.error] and [BackupsState.note] say, and an [BackupsState.unfinished] that [UnfinishedRestore.isOver]. */
+    /** Closes what [BackupsState.error] and [BackupsState.note] say. */
     fun dismiss()
 }
 
@@ -49,10 +54,12 @@ data class BackupsState(
     val note: String? = null,
     /** What the backups would go back to. */
     val fm1: Fm1Now = Fm1Now(),
+    /** The app has what puts a full backup back. */
+    val canRestoreFully: Boolean = true,
     /** It has no m-bootloader, or that can't be told. Known once a full backup was to go on it. */
     val needsBootloader: Boolean = false,
-    /** A full backup that was cut off, also before the app was last closed: the FM-1 waits for the rest. */
-    val unfinished: UnfinishedRestore? = null,
+    /** Full backups that were cut off, also before the app was last closed: one for each FM-1 that waits for the rest. */
+    val unfinished: List<UnfinishedRestore> = emptyList(),
 )
 
 data class UnfinishedRestore(
@@ -72,15 +79,26 @@ data class BackupWork(
     val isLooking: Boolean = false,
     /** What goes back. */
     val entry: LibraryEntry? = null,
-)
+) {
+    /** Cut off now, the FM-1 wouldn't start: nothing may lead away from the app. */
+    val mustNotStop: Boolean get() = isRestore && !isLooking && entry?.what?.kind == EntryKind.FULL_BACKUP
+}
 
 /** Why [entry] can't be put back now, and what to do about it: null when it can. */
 fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
     entry.what.kind != EntryKind.FULL_BACKUP -> fm1.whyNot(BACKUPS, needsCable = true) ?: entry.what.whyNotOn(fm1)
+    !canRestoreFully -> NO_FULL_RESTORE
     needsBootloader -> NEEDS_BOOTLOADER
-    fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
     fm1.isBusyElsewhere -> BUSY_ELSEWHERE
+    fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
     fm1.transport == ActiveFm1Transport.BLUETOOTH -> needsCable(BACKUPS)
+    else -> null
+}
+
+/** Why the entry [id] can't be deleted now: null when it can. */
+fun BackupsState.whyNotRemoved(id: String): String? = when {
+    unfinished.any { it.entry.id == id } -> "The FM-1 still needs this backup. Finish putting it back first."
+    work?.entry?.id == id || question?.id == id -> "This backup is being put back now. Delete it when that is done."
     else -> null
 }
 
@@ -96,6 +114,8 @@ private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
 }
 
 internal const val BACKUPS = "Backups"
+internal const val NO_FULL_RESTORE =
+    "This app can't put a full backup back yet. Download it: M-Flasher can, in a browser on a computer."
 internal const val NEEDS_BOOTLOADER =
     "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
 internal const val FROM_ANOTHER = "This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again."

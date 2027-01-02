@@ -3,6 +3,7 @@ package com.gabrii.spool8.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -43,6 +46,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
+import com.gabrii.spool8.backup.BackupsState
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.BleConnectionState
 import com.gabrii.spool8.engine.ConnectionState
@@ -54,13 +58,16 @@ import com.gabrii.spool8.engine.SpoolConfig
 import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
 import com.gabrii.spool8.hub.SpoolHub
+import com.gabrii.spool8.mirror.MirrorFacts
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.ui.backups.BackupsScreen
+import com.gabrii.spool8.ui.backups.mustStay
 import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.projects.ProjectsScreen
 import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import kotlinx.coroutines.delay
 
 /** The app's privacy policy (tools/installer_page/privacy.html), which the stores want in the app too. */
 private const val PRIVACY_POLICY = "https://gabrii.com/spool/privacy/"
@@ -71,6 +78,10 @@ enum class ControlCenterTab(val label: String) {
     BACKUPS("Backups"),
     SETTINGS("Settings"),
 }
+
+/** What the FM-1's button opens: the backups, while an FM-1 that has only a part of its own waits for the rest. */
+internal fun firstTab(backups: BackupsState?): ControlCenterTab =
+    if (backups?.unfinished.isNullOrEmpty()) ControlCenterTab.DEVICES else ControlCenterTab.BACKUPS
 
 /**
  * Focused FM-1-themed landscape Control Center with separate Devices, Projects, Backups & Settings tabs:
@@ -110,6 +121,7 @@ fun ConnectionSettingsOverlay(
     onOpenUpdate: () -> Unit = {},
     /** An install or a copy has the FM-1 to itself: what would cut it off is off meanwhile. */
     isFm1Busy: Boolean = false,
+    mirrorFacts: (suspend () -> MirrorFacts)? = null,
 ) {
     val palette = remember(dashboard.theme) { spoolPaletteFor(dashboard.theme) }
     val accent = remember(dashboard.theme) { dashboard.theme.ink[1].toComposeColor() }
@@ -117,6 +129,7 @@ fun ConnectionSettingsOverlay(
     val edges = LocalScreenEdges.current
     val shape = edges.panelShape(12.dp)
     val isLarge = LocalWindowForm.current.isLarge // (then a MenuPanel is around it)
+    val mustStay = hub?.backups?.mustStay() == true
 
     Box(
         modifier = modifier
@@ -125,7 +138,7 @@ fun ConnectionSettingsOverlay(
                 if (isLarge) {
                     Modifier
                 } else {
-                    Modifier.background(Color.Black.copy(alpha = 0.74f)).clickable(onClick = onDismiss).screenPadding(edges)
+                    Modifier.background(Color.Black.copy(alpha = 0.74f)).clickable(enabled = !mustStay, onClick = onDismiss).screenPadding(edges)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -136,106 +149,108 @@ fun ConnectionSettingsOverlay(
                 .clip(shape)
                 .background(palette.bg)
                 .border(1.dp, palette.line, shape)
-                .clickable(enabled = false, onClick = {})
+                .pointerInput(Unit) { detectTapGestures {} }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            // Top bar: status + segmented tabs + actions
-            TopBar(
-                modifier = Modifier.fillMaxWidth().absolutePadding(
-                    left = max(0.dp, edges.leftOfPanel(edges.panelTop + 14.dp) - 14.dp),
-                    right = max(0.dp, edges.rightOfPanel(edges.panelTop + 10.dp, 5.dp) - 14.dp),
-                ),
-                tabs = { room ->
-                    val tabs = if (hub != null) ControlCenterTab.entries else listOf(ControlCenterTab.DEVICES, ControlCenterTab.SETTINGS)
-                    Tabs(tabs.map { it.label }, tabs.indexOf(activeTab), room, palette) { i -> activeTab = tabs[i]; onSelectTab(tabs[i]) }
-                },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            if (!mustStay) {
+                // Top bar: status + segmented tabs + actions
+                TopBar(
+                    modifier = Modifier.fillMaxWidth().absolutePadding(
+                        left = max(0.dp, edges.leftOfPanel(edges.panelTop + 14.dp) - 14.dp),
+                        right = max(0.dp, edges.rightOfPanel(edges.panelTop + 10.dp, 5.dp) - 14.dp),
+                    ),
+                    tabs = { room ->
+                        val tabs = if (hub != null) ControlCenterTab.entries else listOf(ControlCenterTab.DEVICES, ControlCenterTab.SETTINGS)
+                        Tabs(tabs.map { it.label }, tabs.indexOf(activeTab), room, palette) { i -> activeTab = tabs[i]; onSelectTab(tabs[i]) }
+                    },
                 ) {
-                    val dotColor = if (connection.bridgeStopped) {
-                        palette.faint
-                    } else {
-                        dashboard.linkDotRgb.toComposeColor()
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = "SPOOL-8",
-                        color = palette.text,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp,
-                    )
-                    val badgeText = when {
-                        connection.bridgeStopped -> "STOPPED"
-                        isFm1Busy -> "FM-1 BUSY"
-                        dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.USB ->
-                            "${dashboard.fwVersion.ifEmpty { "FM-1" }} · USB"
-                        dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH ->
-                            "${dashboard.fwVersion.ifEmpty { "FM-1" }} · BLE"
-                        connection.activeFm1Transport == ActiveFm1Transport.USB -> "USB SYNCING"
-                        connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH -> "BLE SYNCING"
-                        else -> "OFFLINE"
-                    }
-                    val badgeColor = when {
-                        connection.bridgeStopped || isFm1Busy -> palette.warn
-                        dashboard.linkStatus == LinkStatus.LINKED -> palette.ok
-                        else -> palette.dim
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(palette.panel)
-                            .border(1.dp, palette.line, RoundedCornerShape(5.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val dotColor = if (connection.bridgeStopped) {
+                            palette.faint
+                        } else {
+                            dashboard.linkDotRgb.toComposeColor()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
                         Text(
-                            text = badgeText,
-                            color = badgeColor,
-                            fontSize = 11.sp,
+                            text = "SPOOL-8",
+                            color = palette.text,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.4.sp,
                         )
+                        val badgeText = when {
+                            connection.bridgeStopped -> "STOPPED"
+                            isFm1Busy -> "FM-1 BUSY"
+                            dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.USB ->
+                                "${dashboard.fwVersion.ifEmpty { "FM-1" }} · USB"
+                            dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH ->
+                                "${dashboard.fwVersion.ifEmpty { "FM-1" }} · BLE"
+                            connection.activeFm1Transport == ActiveFm1Transport.USB -> "USB SYNCING"
+                            connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH -> "BLE SYNCING"
+                            else -> "OFFLINE"
+                        }
+                        val badgeColor = when {
+                            connection.bridgeStopped || isFm1Busy -> palette.warn
+                            dashboard.linkStatus == LinkStatus.LINKED -> palette.ok
+                            else -> palette.dim
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(palette.panel)
+                                .border(1.dp, palette.line, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = badgeText,
+                                color = badgeColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.4.sp,
+                            )
+                        }
                     }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (hub != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hub != null) {
+                            ActionChip(
+                                label = "FIRMWARE",
+                                bg = palette.panel,
+                                fg = palette.text,
+                                border = palette.line,
+                                onClick = onOpenUpdate,
+                            )
+                        }
                         ActionChip(
-                            label = "FIRMWARE",
+                            label = "? GUIDE",
                             bg = palette.panel,
                             fg = palette.text,
                             border = palette.line,
-                            onClick = onOpenUpdate,
+                            onClick = onOpenGuide,
+                        )
+                        ActionChip(
+                            label = "CLOSE",
+                            bg = palette.panel2,
+                            fg = palette.text,
+                            onClick = onDismiss,
                         )
                     }
-                    ActionChip(
-                        label = "? GUIDE",
-                        bg = palette.panel,
-                        fg = palette.text,
-                        border = palette.line,
-                        onClick = onOpenGuide,
-                    )
-                    ActionChip(
-                        label = "CLOSE",
-                        bg = palette.panel2,
-                        fg = palette.text,
-                        onClick = onDismiss,
-                    )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = palette.line, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = palette.line, thickness = 1.dp)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            when (activeTab) {
+            when (if (mustStay) ControlCenterTab.BACKUPS else activeTab) {
                 ControlCenterTab.DEVICES -> DevicesTabContent(
                     dashboard = dashboard,
                     connection = connection,
@@ -271,6 +286,7 @@ fun ConnectionSettingsOverlay(
                     config = config,
                     palette = palette,
                     onUpdateConfig = onUpdateConfig,
+                    mirrorFacts = mirrorFacts,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1223,6 +1239,7 @@ private fun SettingsTabContent(
     config: SpoolConfig,
     palette: SpoolUiPalette,
     onUpdateConfig: ((SpoolConfig) -> SpoolConfig) -> Unit,
+    mirrorFacts: (suspend () -> MirrorFacts)?,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -1317,6 +1334,14 @@ private fun SettingsTabContent(
                         }
                     },
                 )
+                ConfigCycleRow(
+                    label = "FM-1's Screen",
+                    value = if (config.showFm1Screen) "ON" else "OFF",
+                    palette = palette,
+                    onClick = {
+                        onUpdateConfig { it.copy(showFm1Screen = !it.showFm1Screen) }
+                    },
+                )
                 if (LocalWindowForm.current.isLarge) {
                     ConfigCycleRow(
                         label = "Pads & Buttons on Screen",
@@ -1376,6 +1401,8 @@ private fun SettingsTabContent(
                 )
             }
 
+            if (mirrorFacts != null) MirrorFactsLine(mirrorFacts, palette)
+
             Row(modifier = Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "SPOOL-8 v0.19.0  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
@@ -1395,6 +1422,20 @@ private fun SettingsTabContent(
             }
         }
     }
+}
+
+/** How the FM-1's screen draws on this device, for somebody who has a slow one to read out. */
+@Composable
+private fun MirrorFactsLine(ask: suspend () -> MirrorFacts, palette: SpoolUiPalette) {
+    var facts by remember { mutableStateOf<MirrorFacts?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            facts = ask()
+            delay(1000L)
+        }
+    }
+    val line = facts?.line ?: return
+    Text(text = line, color = palette.faint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
 @Composable

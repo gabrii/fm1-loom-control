@@ -254,10 +254,10 @@ object LcpConstants {
         uiTrack1 in 1..8 && eng == 12 && wirePage == 7 -> "Exciter"
         uiTrack1 in 1..8 && eng == 13 && wirePage == 7 -> "Voices"
         uiTrack1 in 1..8 && eng == 13 && wirePage == 9 -> "Morph"
-        else -> PAGE_NAMES[wirePage] ?: "Amp Env"
+        else -> PAGE_NAMES[wirePage] ?: "Page $wirePage" // (of a firmware from after this app)
     }
 
-    /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`). */
+    /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`), or "" for a page this app doesn't know. */
     fun sectionFor(wirePage: Int, uiTrack1: Int = 1): String = when {
         wirePage == 21 && uiTrack1 == AUX_PUNCH + 1 -> "EDIT"
         wirePage == 0 || wirePage == 1 -> "HOME"
@@ -269,7 +269,7 @@ object LcpConstants {
         wirePage in 24..27 || wirePage == 42 -> "ARP"
         wirePage == 19 || wirePage == 20 || wirePage in 28..36 -> "GLO"
         wirePage == 39 -> "REC"
-        else -> "ENV"
+        else -> ""
     }
 
     const val PAGE_STEP_EDIT = 40

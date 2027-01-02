@@ -21,7 +21,8 @@ extern const int16_t SYNC_MS[16];
 #define APP_NAME "SPOOL-8"
 #define SPOOL_BUILD 48                  /* goes up with every release whose firmware is new: how the app knows the newer of two */
 #define SPOOL_INTERFACE 1               /* goes up when an app from before can't play with this firmware or draw its pages: the
-                                         * app's AppInterface.NEWEST (clients/shared, update/Release.kt) goes up with it */
+                                         * app's AppInterface.NEWEST (clients/shared, update/Release.kt) goes up with it.
+                                         * A new engine raises it: its name is in the app */
 #define SPOOL_STR_(x) #x
 #define SPOOL_STR(x) SPOOL_STR_(x)
 #define SPOOL_NUMBERS APP_NAME " build " SPOOL_STR(SPOOL_BUILD) " interface " SPOOL_STR(SPOOL_INTERFACE)

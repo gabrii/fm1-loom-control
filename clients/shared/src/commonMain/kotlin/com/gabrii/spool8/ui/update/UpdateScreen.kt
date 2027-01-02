@@ -97,7 +97,7 @@ internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss
 
 /** An upright phone draws everything smaller, to fit the dashboard's width ([LocalWindowForm]): what is read here has its own size. */
 @Composable
-private fun InItsOwnSize(content: @Composable () -> Unit) {
+internal fun InItsOwnSize(content: @Composable () -> Unit) {
     val scale = LocalWindowForm.current.scale
     if (LocalWindowForm.current.isLarge || scale == 1f) return content()
     val density = LocalDensity.current
@@ -121,6 +121,10 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
     }
     val canInstall = offer != null && state.whyNot == null
     val edition = picked
+    var isAsking by rememberSaveable { mutableStateOf(false) }
+    if (isAsking && canInstall && edition != null && state.aboutFullBackup.isNotEmpty()) {
+        return BackupFirst(state.aboutFullBackup, palette, onDismiss, onBack = { isAsking = false }) { model.install(edition) }
+    }
     Page(
         palette, onDismiss,
         left = {
@@ -162,7 +166,9 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
         },
         actions = if (canInstall) {
             listOfNotNull(
-                Action("Install", isMain = true, isEnabled = edition != null) { if (edition != null) model.install(edition) },
+                Action("Install", isMain = true, isEnabled = edition != null) {
+                    if (state.aboutFullBackup.isNotEmpty()) isAsking = true else if (edition != null) model.install(edition)
+                },
                 if (state.isPutOff || fm1?.isUpdating == true) null else Action("Later") {
                     model.later()
                     onDismiss()
@@ -173,6 +179,23 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
         },
     )
 }
+
+/** Before a first install. Read before it, and not on the way: nobody may be looking by then. */
+@Composable
+private fun BackupFirst(
+    about: List<String>,
+    palette: SpoolUiPalette,
+    onDismiss: () -> Unit,
+    onBack: () -> Unit,
+    onInstall: () -> Unit,
+) = Page(
+    palette, onDismiss,
+    left = {
+        Title("First, a full backup", palette, LiveRegionMode.Assertive)
+        about.forEach { Point(it, palette) }
+    },
+    actions = listOf(Action("Back up and install", isMain = true, onClick = onInstall), Action("Back", onClick = onBack)),
+)
 
 @Composable
 private fun Editions(state: UpdateState, picked: MirrorEdition?, palette: SpoolUiPalette, onPick: (MirrorEdition) -> Unit) {
@@ -349,24 +372,28 @@ private fun Done(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalette, 
     ),
 )
 
-/** Where what the FM-1 had is now, and a way out of the app for the only copy of it. */
+/** Where what the FM-1 had is now, and a way out of the app for the only copies of it. */
 @Composable
 private fun Backup(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalette) {
-    val entry = work.backup ?: return
-    val holds = entry.what.contents.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = ": ").orEmpty()
-    Body("What it had before is saved$holds. It's in the app, under Backups.", palette)
-    if (!work.isOnlyCopy) return
-    Text(
-        "Kept in this app only. Save a copy to keep it if the app is removed.",
-        color = palette.dim, fontSize = 14.sp, lineHeight = 19.sp,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActionButton(Action("Save a copy", onClick = model::saveCopy), palette, Modifier)
-        Text(
-            work.copySaid.orEmpty(), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp,
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-        )
+    if (work.backups.isEmpty()) return
+    if (!work.isOnlyCopy) {
+        val holds = work.backups.flatMap { it.what.contents }.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = ": ").orEmpty()
+        return Body("What it had before is saved$holds. It's in the app, under Backups.", palette)
     }
+    Body("What it had before is saved in the app, under Backups. Save a copy of it too: the app's own goes if the app is removed.", palette)
+    work.backups.forEach { entry ->
+        key(entry.id) {
+            Text(entry.saves(), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ActionButton(Action("Save a copy") { model.saveCopy(entry.id) }, palette, Modifier)
+                Text(
+                    work.copies[entry.id].orEmpty(), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp,
+                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+    }
+    work.notSaved?.let { Text(it, color = palette.dim, fontSize = 14.sp, lineHeight = 19.sp) }
 }
 
 // ---- and how it looks
@@ -437,10 +464,10 @@ private fun Page(
 }
 
 /** What can be done at the bottom of a page. One is [isMain], and stands out. */
-private class Action(val text: String, val isMain: Boolean = false, val isEnabled: Boolean = true, val onClick: () -> Unit)
+internal class Action(val text: String, val isMain: Boolean = false, val isEnabled: Boolean = true, val onClick: () -> Unit)
 
 @Composable
-private fun ActionButton(action: Action, palette: SpoolUiPalette, modifier: Modifier) {
+internal fun ActionButton(action: Action, palette: SpoolUiPalette, modifier: Modifier) {
     val isLit = action.isMain && action.isEnabled
     Box(
         modifier
