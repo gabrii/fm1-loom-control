@@ -265,12 +265,8 @@ static int ps_apply(int now)
     }
     if (lp_file_save(s, 0, 0, 0, 0))
         goto out;
-    if (!lp_taken(s)) {                              /* (the flash's copy: the settings first, so none is half there) */
-        lp_forget(s);
-        for (int k = 0; k < PROJ_NOBJ; k++)
-            if (loom_store_save(OBJ_SLOT(s, k), io_buf, 0))
-                goto out;
-    }
+    if (!lp_taken(s) && lp_drop(s))                  /* (the flash's copy) */
+        goto out;
     if (lp_due == s + 1)
         lp_due = 0;
     slot_known = 0;
