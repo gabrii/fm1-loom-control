@@ -62,7 +62,7 @@ internal class UpdaterRig(runs: String? = "FM-1_10004800", val store: MemoryStor
     val site = ReleaseSite()
     val says = MutableStateFlow(SessionSays())
     val fm1 = FakeAccess(loop, onTaken = ::link)
-    val tools = FakeTools(fm1, runs)
+    val tools = FakeTools(loop, fm1, runs)
     val backup = FakeBackup()
     val sounds = FakeSounds()
     val exchange = FakeExchange()
@@ -220,6 +220,9 @@ internal class FakeAccess(private val loop: FakeLoop, private val onTaken: () ->
         }
     }
 
+    /** The session does, with what the FM-1 runs now. */
+    fun links() = onTaken()
+
     private fun take(isIt: Boolean) {
         isTaken.value = isIt
         onTaken()
@@ -243,7 +246,7 @@ internal class FakeAccess(private val loop: FakeLoop, private val onTaken: () ->
 }
 
 /** The installer as [InstallTools] has it, and the FM-1 it works on: [runs] is its identity, null for one that says nothing. */
-internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : InstallTools() {
+internal class FakeTools(private val loop: FakeLoop, private val fm1: FakeAccess, var runs: String?) : InstallTools() {
     /** And not LOOM-8, which has the same identities. */
     var isSpool8 = false
 
@@ -252,6 +255,12 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
 
     /** What an FM-1 in its update mode says of the install it waits for: where that firmware ends. */
     var waitsFor: Int? = null
+
+    /** It waited only for its last question, and runs this once it's back. */
+    var finishesAs: String? = null
+
+    /** It's M-Flasher's helper, that a full backup left there. */
+    var isHelper = false
 
     /** That the last install was the one that was cut off, when the FM-1 doesn't say it. */
     var isChosen = false
@@ -288,6 +297,20 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
 
     override suspend fun waiting(line: Fm1Line): WaitingInstall? {
         check(fm1.isTaken.value && runs == "ota-FM-1_900")
+        finishesAs?.let {
+            finishesAs = null
+            runs = null
+            loop.postDelayed(
+                LoopTask {
+                    runs = it
+                    isSpool8 = true
+                    fm1.links()
+                },
+                5_000,
+            )
+            return null
+        }
+        if (isHelper) return null
         return WaitingInstall(waitsFor, null)
     }
 

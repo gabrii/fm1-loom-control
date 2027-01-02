@@ -49,6 +49,8 @@ data class BackupsState(
     val note: String? = null,
     /** What the backups would go back to. */
     val fm1: Fm1Now = Fm1Now(),
+    /** The app has what puts a full backup back. */
+    val canRestoreFully: Boolean = true,
     /** It has no m-bootloader, or that can't be told. Known once a full backup was to go on it. */
     val needsBootloader: Boolean = false,
     /** A full backup that was cut off, also before the app was last closed: the FM-1 waits for the rest. */
@@ -77,9 +79,10 @@ data class BackupWork(
 /** Why [entry] can't be put back now, and what to do about it: null when it can. */
 fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
     entry.what.kind != EntryKind.FULL_BACKUP -> fm1.whyNot(BACKUPS, needsCable = true) ?: entry.what.whyNotOn(fm1)
+    !canRestoreFully -> NO_FULL_RESTORE
     needsBootloader -> NEEDS_BOOTLOADER
-    fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
     fm1.isBusyElsewhere -> BUSY_ELSEWHERE
+    fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
     fm1.transport == ActiveFm1Transport.BLUETOOTH -> needsCable(BACKUPS)
     else -> null
 }
@@ -96,6 +99,8 @@ private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
 }
 
 internal const val BACKUPS = "Backups"
+internal const val NO_FULL_RESTORE =
+    "This app can't put a full backup back yet. Download it: M-Flasher can, in a browser on a computer."
 internal const val NEEDS_BOOTLOADER =
     "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
 internal const val FROM_ANOTHER = "This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again."

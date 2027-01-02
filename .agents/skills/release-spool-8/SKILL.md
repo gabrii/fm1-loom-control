@@ -29,12 +29,14 @@ Follow this runbook to publish a complete **SPOOL-8** release (firmware + Androi
 
 - **Build number** (`SPOOL_BUILD`): goes up by at least one with every release whose firmware is new, and is how the app knows which of two is
   newer. `tools/release_list.py` refuses one that didn't.
+- **Interface number** (`SPOOL_INTERFACE` in `app/app.h`, with `AppInterface.NEWEST` in the app): a new engine raises it, as
+  does any change that an app from before can't play with or draw.
 
 ## The Releases the App Finds
 
 The app installs and updates from <https://gabrii.com/spool/releases/>: `releases.json`, its signature `releases.sig`, and a folder a version
-with its six files, about 2.1 MB (both editions' package, resource region and pages for the app to draw). `tools/publish_installer.sh` keeps what is
-there, adds the release, signs and checks the list. What is published there never changes and never goes: an app finds an older FM-1's pages there.
+with its six files, about 2.1 MB (both editions' package, resource region and pages for the app to draw). Beside them is `sounds/`, LOOM-8's own
+sounds for a first install (1 MB), which the releases share: a file is added only when a sound changed. `tools/publish_installer.sh` keeps what is there, adds the release, signs and checks the list. What is published there never changes and never goes: an app finds an older FM-1's pages there.
 So a mistake in a release is put right with a new one, never with other files under the same version. The folder stays at that address for good: apps
 have it built in.
 

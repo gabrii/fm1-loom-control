@@ -59,8 +59,9 @@ private val Fm1Firmware.isLooms: Boolean
 internal fun Fm1Now.whyNot(what: String, needsCable: Boolean): String? {
     val runs = firmware
     return when {
-        transport == ActiveFm1Transport.NONE -> NO_FM1
+        // (an install restarts it: it isn't there for a moment then)
         isBusyElsewhere -> BUSY_ELSEWHERE
+        transport == ActiveFm1Transport.NONE -> NO_FM1
         runs == null -> "Waiting for the FM-1 to answer. If nothing comes, switch it off and on."
         runs.isUpdating -> "An install on this FM-1 was cut off. Finish it first: press FIRMWARE at the top."
         !runs.isLooms -> "This FM-1 runs ${runs.name}. $what need SPOOL-8: to install it, press FIRMWARE at the top."
