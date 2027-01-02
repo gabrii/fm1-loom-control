@@ -354,25 +354,28 @@ static int ctl_tx_room(uint32_t to, uint32_t bytes) { return ctl_tx_free(to) >= 
 
 static void ctl_emit(uint32_t to, uint8_t msg, const uint8_t *body, uint32_t n, int with_rev)
 {
+    uint8_t f[CTL_BQ * 3u];                          /* (not rp.b: a project's answer waits there, or the radio reads it) */
     uint32_t k = 6u;
-    rp.b[0] = 0xF0u; rp.b[1] = LCP_HDR0; rp.b[2] = LCP_HDR1; rp.b[3] = LCP_HDR2;
-    rp.b[4] = LCP_VER; rp.b[5] = msg;
+    if (n + 7u + (with_rev != 0) > sizeof f)
+        return;
+    f[0] = 0xF0u; f[1] = LCP_HDR0; f[2] = LCP_HDR1; f[3] = LCP_HDR2;
+    f[4] = LCP_VER; f[5] = msg;
     if (with_rev) {
         if (with_rev > 1)
             ctl_bump_rev();
-        rp.b[k++] = ctl.rev;
+        f[k++] = ctl.rev;
     }
     for (uint32_t i = 0; i < n; i++)
-        rp.b[k++] = body[i] & 0x7Fu;
-    rp.b[k++] = 0xF7u;
+        f[k++] = body[i] & 0x7Fu;
+    f[k++] = 0xF7u;
     if ((to & TO_USB) && plat_sysex_room() >= k)
-        plat_sysex_send(rp.b, k);
+        plat_sysex_send(f, k);
     if (to & TO_BLE_HOST) {
         if (ctl_ble_ok)
-            ctl_ble_push(rp.b, k);
+            ctl_ble_push(f, k);
 #ifdef PLAT_HOST
         else
-            plat_sysex_send(rp.b, k);
+            plat_sysex_send(f, k);
 #endif
     }
 }

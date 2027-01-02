@@ -102,6 +102,9 @@ else
     echo "  skip update path (no $B/loom.fwsc: ./build.sh)"
 fi
 run host-build sh build.sh --host
+# single projects over SysEx (app/projio.c): none lost or mixed, the power gone at any write of the flash
+run host-build-nor env FM1B_HOST_NOR=1 sh build.sh --host
+run projects "$PY" tests/host/projects_test.py $B/host/loom_host_nor $OUT/projects
 run pan "$PY" tests/host/pan_test.py $B/host/loom_host $OUT/pan    # (both ends of a track's pan: #170)
 run manual "$PY" tools/make_manual.py docs/MANUAL.md $OUT/manual.html    # (the site's page: every link has its heading)
 run core2-handoff "$PY" tests/host/c2_test.py $B/host/loom_host
