@@ -25,6 +25,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.contentDescription
@@ -84,7 +86,9 @@ internal fun AddTheme(palette: SpoolUiPalette, onAdd: (FmTheme) -> Unit, onFile:
     val text = field.text.toString()
     val read = remember(text) { if (text.isBlank()) null else ThemeCode.read(text) }
     val theme = (read as? ThemeCode.Read.Theme)?.theme
-    Question("Add a theme", yes = "Add", palette, onYes = { theme?.let(onAdd) }, onNo = onNo, isYesEnabled = theme != null) {
+    // (not the field: a phone's keyboard would come up at once, and there is no room for the buttons above it)
+    val first = remember { FocusRequester() }
+    Question("Add a theme", yes = "Add", palette, onYes = { theme?.let(onAdd) }, onNo = onNo, isYesEnabled = theme != null, first = first) {
         Explained("Paste a theme's text that someone shared with you, or open its file.", palette)
         ThemeField(field, "The theme's text", palette, Modifier.fillMaxWidth(), lines = TextFieldLineLimits.MultiLine(2, 4), size = 14)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -97,7 +101,7 @@ internal fun AddTheme(palette: SpoolUiPalette, onAdd: (FmTheme) -> Unit, onFile:
                         if (pasted.isNotEmpty()) field.setTextAndPlaceCursorAtEnd(pasted.take(LONGEST))
                     }
                 },
-                Modifier.weight(1f),
+                Modifier.weight(1f).focusRequester(first),
             )
             PageButton("Open a file", palette, onFile, Modifier.weight(1f))
         }
