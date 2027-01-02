@@ -25,6 +25,7 @@ import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.session.SpoolSession
+import com.gabrii.spool8.ui.backups.mustStay
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import com.gabrii.spool8.ui.update.LocalUpdateSign
 import com.gabrii.spool8.ui.update.UpdateScreen
@@ -135,7 +136,16 @@ private fun SpoolScreens(
 
     val isFm1Busy by (svc?.fm1?.isTaken ?: notTaken).collectAsState()
 
-    val isScreenKeptOn = config.keepScreenOn || isInstalling
+    val mustStay = hub?.backups?.mustStay() == true // (a full backup goes back: its page stays open, and asks nothing of the person)
+    LaunchedEffect(mustStay) {
+        if (mustStay) {
+            app.showGuide = false
+            app.showUpdate = false
+            app.activeOverlayTab = ControlCenterTab.BACKUPS
+        }
+    }
+
+    val isScreenKeptOn = config.keepScreenOn || isInstalling || mustStay
     LaunchedEffect(isScreenKeptOn) { onKeepScreenOn(isScreenKeptOn) }
 
     // (the session looks for the FM-1 by itself while this is open)
@@ -155,7 +165,9 @@ private fun SpoolScreens(
             onPress = { note, down -> svc?.pressApc(note, down) },
             onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
             onClose = {
-                if (isOverlaid) {
+                if (mustStay) {
+                    // (nothing closes its page)
+                } else if (isOverlaid) {
                     app.showGuide = false
                     app.showUpdate = false
                     app.activeOverlayTab = null
@@ -177,9 +189,7 @@ private fun SpoolScreens(
 
     val onOpenDevices = {
         app.showGuide = false
-        // (an FM-1 that has only a part of its backup waits for the rest)
-        val isUnfinished = hub?.backups?.state?.value?.unfinished != null
-        app.activeOverlayTab = if (isUnfinished) ControlCenterTab.BACKUPS else ControlCenterTab.DEVICES
+        app.activeOverlayTab = firstTab(hub?.backups?.state?.value)
         if (!connection.bridgeStopped) svc?.refreshUsbDevices()
     }
 
@@ -266,7 +276,7 @@ private fun SpoolScreens(
 
         val openTab = app.activeOverlayTab
         if (openTab != null) {
-            MenuPanel(palette, onDismiss = { app.activeOverlayTab = null }) {
+            MenuPanel(palette, onDismiss = { if (!mustStay) app.activeOverlayTab = null }) {
                 ConnectionSettingsOverlay(
                     dashboard = dashboard,
                     connection = connection,

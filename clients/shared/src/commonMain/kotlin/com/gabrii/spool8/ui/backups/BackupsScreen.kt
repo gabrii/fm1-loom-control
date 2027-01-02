@@ -3,6 +3,8 @@ package com.gabrii.spool8.ui.backups
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,7 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -20,6 +24,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -38,10 +46,12 @@ import com.gabrii.spool8.backup.BackupWork
 import com.gabrii.spool8.backup.BackupsModel
 import com.gabrii.spool8.backup.BackupsState
 import com.gabrii.spool8.backup.UnfinishedRestore
+import com.gabrii.spool8.backup.whyNotRemoved
 import com.gabrii.spool8.backup.whyNotRestored
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.ui.BackHandler
 import com.gabrii.spool8.ui.SpoolUiPalette
 import com.gabrii.spool8.ui.library.AtOwnSize
 import com.gabrii.spool8.ui.library.ButtonLook
@@ -56,6 +66,7 @@ import com.gabrii.spool8.ui.library.RowText
 import com.gabrii.spool8.ui.library.RowTitle
 import com.gabrii.spool8.ui.library.Said
 import com.gabrii.spool8.ui.library.Saying
+import com.gabrii.spool8.ui.library.Warning
 import com.gabrii.spool8.ui.library.Working
 import com.gabrii.spool8.ui.library.behindQuestion
 import com.gabrii.spool8.ui.library.focusRing
@@ -66,11 +77,25 @@ import com.gabrii.spool8.ui.library.scrollBar
 import com.gabrii.spool8.ui.library.sizeInWords
 import com.gabrii.spool8.ui.library.watchesKeyboard
 import com.gabrii.spool8.ui.platformWords
+import com.gabrii.spool8.ui.scrollBar
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+/** A full backup goes back now: until all of it is there, nothing may lead away from its page. */
+@Composable
+internal fun BackupsModel.mustStay(): Boolean {
+    val it by remember(this) { state.map { it.work?.mustNotStop == true }.distinctUntilChanged() }.collectAsState(false)
+    return it
+}
 
 /** "Back up now", and the backups there are: what can be done with one is in its row, once it's tapped. */
 @Composable
 internal fun BackupsScreen(model: BackupsModel, palette: SpoolUiPalette, modifier: Modifier = Modifier) {
     val state by model.state.collectAsState()
+    state.work?.takeIf { it.mustNotStop }?.let {
+        PuttingBackFully(it, palette, modifier)
+        return
+    }
     var picked by remember { mutableStateOf<String?>(null) }
     var asks by remember { mutableStateOf<EntryQuestion?>(null) }
     AtOwnSize {
@@ -81,7 +106,11 @@ internal fun BackupsScreen(model: BackupsModel, palette: SpoolUiPalette, modifie
             }
             if (maxWidth < 560.dp) {
                 Column(Modifier.fillMaxSize().behindQuestion(isAsked), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Top(state, palette, model)
+                    // (one that waits for each of several FM-1s is higher than the page)
+                    Column(
+                        Modifier.heightIn(max = this@BoxWithConstraints.maxHeight * 0.7f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) { Top(state, palette, model) }
                     list(Modifier.fillMaxWidth().weight(1f))
                 }
             } else {
@@ -103,14 +132,14 @@ internal fun BackupsScreen(model: BackupsModel, palette: SpoolUiPalette, modifie
 private fun Top(state: BackupsState, palette: SpoolUiPalette, model: BackupsModel) {
     val work = state.work
     val said = state.error ?: state.note
-    val unfinished = state.unfinished
     if (said != null) Said(said, isError = state.error != null, palette, model::dismiss)
-    when {
-        work != null -> Working(work.inWords(), work.progress, work.meanwhile(), palette)
-
-        unfinished != null -> Unfinished(unfinished, palette, { model.restore(unfinished.entry.id) }, model::dismiss.takeIf { said == null })
-
-        else -> {
+    if (work != null) {
+        Working(work.inWords(), work.progress, work.meanwhile(), palette)
+    } else {
+        val who = if (state.unfinished.size > 1) "An FM-1" else "Your FM-1"
+        state.unfinished.forEach { Unfinished(it, who, palette, { model.restore(it.entry.id) }, { model.forget(it.entry.id) }) }
+        // (also while another FM-1 waits, for one that works)
+        if (state.unfinished.isEmpty() || state.cannotSave == null) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 PageButton("Back up now", palette, model::save, Modifier.weight(1f), ButtonLook.MAIN, enabled = state.cannotSave == null)
                 PageButton("Add a file", palette, model::take, Modifier.weight(1f))
@@ -133,14 +162,44 @@ private fun BackupWork.inWords(): String {
 
 private fun BackupWork.meanwhile(): String = when {
     isLooking -> "Nothing changes on the FM-1 yet."
-    entry?.what?.kind == EntryKind.FULL_BACKUP -> "It takes a minute or more. Keep the app open and the cable in."
     isRestore -> "Keep the cable in and the FM-1 switched on."
     else -> "Keep the cable in."
 }
 
-/** A full backup that the FM-1 has only a part of. */
+/** All that there is while it goes on: nothing to tap, and no way back. */
 @Composable
-private fun Unfinished(unfinished: UnfinishedRestore, palette: SpoolUiPalette, onGoOn: () -> Unit, onClose: (() -> Unit)?) {
+private fun PuttingBackFully(work: BackupWork, palette: SpoolUiPalette, modifier: Modifier) {
+    BackHandler {}
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    AtOwnSize {
+        val scroll = rememberScrollState()
+        Column(
+            modifier
+                .fillMaxSize()
+                .focusProperties { onExit = { cancelFocusChange() } } // (nor does the keyboard get to what is behind the page)
+                .focusGroup()
+                .scrollBar(scroll, palette, outside = 8.dp)
+                .verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(Modifier.widthIn(max = 620.dp).focusRequester(focus).focusable(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Working(work.inWords(), work.progress, null, palette)
+                Warning(platformWords.stay, MUST_NOT, palette, isNow = true)
+                Explained("$HOW_LONG $IF_CUT_OFF", palette)
+            }
+        }
+    }
+}
+
+private val MUST_NOT = "${platformWords.howToLeave} Don't unplug the cable or switch the FM-1 off."
+private const val HOW_LONG = "It takes a minute or more."
+private const val IF_CUT_OFF = "If it's cut off, the FM-1 doesn't start until it has the rest: the app can go on with it at any time."
+
+/** A full backup that an FM-1 has only a part of. */
+@Composable
+private fun Unfinished(unfinished: UnfinishedRestore, who: String, palette: SpoolUiPalette, onGoOn: () -> Unit, onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -151,12 +210,12 @@ private fun Unfinished(unfinished: UnfinishedRestore, palette: SpoolUiPalette, o
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RowTitle("Your FM-1 waits for the rest of its backup", palette, isPicked = true)
+        RowTitle("$who waits for the rest of its backup", palette, isPicked = true)
         val name = unfinished.entry.what.name
         when {
             unfinished.isOver -> {
                 RowText("The FM-1 that is connected works. If it's the one \"$name\" went to, there is nothing left to do.", palette, isPicked = true)
-                if (onClose != null) PageButton("Close", palette, onClose, Modifier.fillMaxWidth())
+                PageButton("Close", palette, onClose, Modifier.fillMaxWidth())
             }
 
             unfinished.canGoOn -> {
@@ -227,7 +286,7 @@ private fun Backup(
         if (isPicked) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val isFree = state.work == null
-                val whyNot = if (state.unfinished?.entry?.id == entry.id) null else state.whyNotRestored(entry)
+                val whyNot = if (state.unfinished.any { it.entry.id == entry.id }) null else state.whyNotRestored(entry)
                 if (whyNot == null) {
                     PageButton("Restore", palette, { model.restore(entry.id) }, Modifier.fillMaxWidth(), enabled = isFree)
                 } else {
@@ -240,7 +299,7 @@ private fun Backup(
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                     PageButton("Download", palette, { model.give(entry.id) }, Modifier.weight(1f))
                     PageButton("Rename", palette, { onAsk(EntryQuestion.Rename(entry)) }, Modifier.weight(1f))
-                    PageButton("Delete", palette, { onAsk(EntryQuestion.Delete(entry)) }, Modifier.weight(1f))
+                    PageButton("Delete", palette, { onAsk(EntryQuestion.Delete(entry)) }, Modifier.weight(1f), enabled = state.whyNotRemoved(entry.id) == null)
                 }
             }
         }
@@ -252,12 +311,12 @@ private fun RestoreQuestion(entry: LibraryEntry, state: BackupsState, palette: S
     val name = entry.what.name
     if (entry.what.kind == EntryKind.FULL_BACKUP) {
         Question(
-            "Replace everything on the FM-1 with \"$name\"?", yes = "Replace everything", palette,
+            "Replace everything on the FM-1?", yes = "Replace all", palette,
             onYes = { onAnswer(true) }, onNo = { onAnswer(false) },
         ) {
-            Explained("Everything on it now is gone then, its firmware too. What you want to keep, back up first.", palette)
-            Explained("It takes a minute or more. Keep the app open and the cable in.", palette)
-            Explained("If it's cut off, the FM-1 doesn't start until it has the rest: the app can go on with it at any time.", palette)
+            Warning(platformWords.stay, MUST_NOT, palette)
+            Explained("\"$name\" takes the place of all that is on it, its firmware too. What you want to keep, back up first.", palette)
+            Explained("$HOW_LONG $IF_CUT_OFF", palette)
             state.questionNotes.forEach { Explained(it, palette, isQuiet = true) }
         }
     } else {

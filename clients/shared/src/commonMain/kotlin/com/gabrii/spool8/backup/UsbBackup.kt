@@ -121,7 +121,7 @@ class UsbBackup(private val bank: SampleBank, private val card: CardFiles) : Fm1
     }
 
     companion object {
-        private val WORDS = BackupExchange.Words(saveAgain = "press Back up again", restoreAgain = "press Restore again")
+        private val WORDS = BackupExchange.Words(saveAgain = "press Back up now again", restoreAgain = "press Restore again")
 
         /** The projects are some 20 to 90 KB, the samples up to 200, and slower. */
         private const val BEFORE_SAMPLES = 0.25f

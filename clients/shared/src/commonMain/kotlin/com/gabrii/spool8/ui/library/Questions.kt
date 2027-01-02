@@ -70,20 +70,22 @@ internal fun Question(
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     OverPage(palette, onNo) {
-        Text(
-            title,
-            Modifier.semantics {
-                heading()
-                liveRegion = LiveRegionMode.Polite // (the focus goes to a button: this says what it answers)
-            },
-            color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
-        )
         val scroll = rememberScrollState()
         Column(
             Modifier.weight(1f, fill = false).scrollBar(scroll, palette, outside = 10.dp).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = content,
-        )
+        ) {
+            // (with the rest of it: in very large text a title alone may be as high as the page)
+            Text(
+                title,
+                Modifier.padding(bottom = 4.dp).semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite // (the focus goes to a button: this says what it answers)
+                },
+                color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
+            )
+            content()
+        }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             PageButton(no, palette, onNo, Modifier.weight(1f))
             PageButton(yes, palette, onYes, Modifier.weight(1f), look, isYesEnabled)

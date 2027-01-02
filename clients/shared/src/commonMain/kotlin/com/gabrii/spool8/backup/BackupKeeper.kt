@@ -13,6 +13,7 @@ import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.library.Library
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.wallClock
 import com.gabrii.spool8.link.LineUse
 import kotlinx.coroutines.CancellationException
@@ -32,7 +33,7 @@ class BackupKeeper(
     files: HubFiles,
     private val backup: Fm1Backup,
     private val full: Fm1FullRestore,
-    /** For a note of its own: which full backup was begun and not finished. */
+    /** For a note of its own: which full backups were begun and not finished. */
     private val store: FileStore,
     private val now: () -> Long,
 ) : LibraryPage(scope, library, exchange, files), BackupsModel {
@@ -40,17 +41,21 @@ class BackupKeeper(
     override val state: StateFlow<BackupsState> = _state.asStateFlow()
 
     /** What [BackupsState.question] is about. */
-    private class Asked(val entry: LibraryEntry, val file: ByteArray)
+    private class Asked(val entry: LibraryEntry, val file: ByteArray, val look: FullRestoreLook?)
     private var asked: Asked? = null
 
-    /** The full backup that an FM-1 has only a part of. */
-    private var unfinished: String? = null
+    /** The full backup [entry] that the FM-1 [on] has only a part of. Null: nothing told which one it is. */
+    private data class Begun(val entry: String, val on: UnitId?)
+
+    /** One for each FM-1. */
+    private var begun: List<Begun> = emptyList()
+
+    private val isRead = scope.launch {
+        begun = runCatching { store.read(UNFINISHED)?.decodeToString()?.lines()?.map(::begunOf) }.getOrNull().orEmpty()
+        show()
+    }
 
     init {
-        scope.launch {
-            unfinished = runCatching { store.read(UNFINISHED)?.decodeToString() }.getOrNull()
-            show()
-        }
         scope.launch { library.entries.collect { show() } }
         scope.launch { fm1.now.collect { show() } }
     }
@@ -64,7 +69,8 @@ class BackupKeeper(
             cannotSave = there.whyNot(BACKUPS, needsCable = true),
             fm1 = there,
             needsBootloader = was.needsBootloader && isSame,
-            unfinished = library.entries.value.firstOrNull { it.id == unfinished }?.let { UnfinishedRestore(it, there.canGoOn, there.isWhole) },
+            unfinished = begun.mapNotNull { b -> library.entries.value.firstOrNull { it.id == b.entry } }
+                .map { UnfinishedRestore(it, there.canGoOn, there.isWhole) },
         )
     }
 
@@ -74,11 +80,12 @@ class BackupKeeper(
     override fun fail(why: String) = _state.update { it.copy(error = why, note = null) }
     override fun tell(what: String) = _state.update { it.copy(note = what, error = null) }
 
-    override fun dismiss() {
-        // (what is said goes first)
-        val isOver = _state.value.run { unfinished?.isOver == true && error == null && note == null }
-        _state.update { it.copy(error = null, note = null) }
-        if (isOver && _state.value.work == null) scope.launch { trying { finished() } }
+    override fun dismiss() = _state.update { it.copy(error = null, note = null) }
+
+    override fun forget(id: String) {
+        if (_state.value.work != null || asked != null || !fm1.now.value.isWhole) return
+        val over = begun.firstOrNull { it.entry == id } ?: return
+        scope.launch { trying { keep(begun - over) } }
     }
 
     /** Runs [job] as [work], unless there is some already. What goes wrong is said, and so is what it gives back. */
@@ -118,24 +125,26 @@ class BackupKeeper(
     override fun restore(id: String) {
         val entry = _state.value.entries.firstOrNull { it.id == id } ?: return
         if (asked != null) return
-        val goesOn = id == unfinished && fm1.now.value.canGoOn
+        val goesOn = begun.any { it.entry == id } && fm1.now.value.canGoOn
         if (!goesOn && _state.value.whyNotRestored(entry) != null) return
         val isFull = entry.what.kind == EntryKind.FULL_BACKUP
         start(BackupWork(isRestore = true, progress = 0f, isLooking = true, entry = entry)) {
             val file = library.read(id)
-            val notes = if (isFull) {
-                val look = fm1.use(LineUse.ALONE) { full.look(this, entry, file) }
+            val look = if (isFull) fm1.use(LineUse.ALONE) { full.look(this, entry, file) } else null
+            val notes = if (look != null) {
                 if (!look.hasBootloader) {
                     _state.update { it.copy(needsBootloader = true) }
                     return@start if (goesOn) throw FullRestoreException(NEEDS_BOOTLOADER, isCutOff = true) else null
                 }
-                // (only for the FM-1 that waits for it: one that works is asked about, as ever)
-                if (goesOn && look.isWaiting) return@start putBackFully(entry, file)
-                listOfNotNull(FROM_ANOTHER.takeIf { !look.isItsOwn })
+                val waitsFor = if (look.isWaiting) begunOn(look, id)?.entry else null
+                // (only for the FM-1 that waits for it: one that works, or that waits for another backup, is asked about, as ever)
+                if (waitsFor == id) return@start putBackFully(entry, file, look)
+                val other = library.entries.value.firstOrNull { it.id == waitsFor }
+                listOfNotNull(other?.let { waitsForAnother(it.what.name) }, FROM_ANOTHER.takeIf { !look.isItsOwn }) + look.notes
             } else {
                 files.contentsOf(file).notes // (and a damaged one is told of before anybody is asked)
             }
-            asked = Asked(entry, file)
+            asked = Asked(entry, file, look)
             _state.update { it.copy(question = entry, questionNotes = notes) }
             null
         }
@@ -147,7 +156,7 @@ class BackupKeeper(
         _state.update { s -> s.copy(question = null, questionNotes = emptyList()) }
         if (!yes) return
         start(BackupWork(isRestore = true, progress = 0f, entry = it.entry)) {
-            if (it.entry.what.kind == EntryKind.FULL_BACKUP) return@start putBackFully(it.entry, it.file)
+            if (it.look != null) return@start putBackFully(it.entry, it.file, it.look)
             val more = fm1.use(LineUse.ALONE) {
                 backup.restore(this, it.file, onAsked = { _state.update { s -> s.copy(work = s.work?.copy(isAsking = true)) } }, ::progress)
             }
@@ -156,42 +165,60 @@ class BackupKeeper(
     }
 
     /**
-     * The note of it is written before anything changes on the FM-1, and goes only when all of it is there: whenever the app is
-     * ended or the cable comes out in between, it can go on.
+     * The note of it is written before anything changes on the FM-1, and goes only when that one has all of it: whenever the app is
+     * ended or the cable comes out in between, it can go on. What other FM-1s wait for stays noted.
      */
-    private suspend fun putBackFully(entry: LibraryEntry, file: ByteArray): String {
+    private suspend fun putBackFully(entry: LibraryEntry, file: ByteArray, look: FullRestoreLook): String {
         _state.update { it.copy(work = it.work?.copy(isLooking = false)) }
-        var isBegun = unfinished == entry.id
-        store.write(UNFINISHED, entry.id.encodeToByteArray())
-        try {
+        isRead.join()
+        val before = begun
+        val was = begunOn(look, entry.id)
+        val note = Begun(entry.id, look.unitId ?: was?.on)
+        val others = before.filter { it != was && it != note }
+        write(before.filter { it != note } + note)
+        var isBegun = false
+        val more = try {
             fm1.use(LineUse.ALONE) {
-                val wasBegun = isBegun
                 isBegun = true
                 try {
-                    full.restore(this, file, ::progress)
+                    full.restore(this, entry, file, ::progress)
                 } catch (e: FullRestoreException) {
-                    isBegun = wasBegun || e.isCutOff
+                    isBegun = e.isCutOff
                     throw e
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (isBegun) unfinished = entry.id else runCatching { finished() }
+            // (nothing changed on it: then it waits for what it waited for)
+            runCatching { keep(if (isBegun) others + note else before) }.onFailure { if (it is CancellationException) throw it }
             throw e
         }
-        finished()
-        return "\"${entry.what.name}\" is back on the FM-1."
+        keep(others)
+        return listOfNotNull("\"${entry.what.name}\" is back on the FM-1.", more).joinToString(" ")
     }
 
-    private suspend fun finished() {
-        unfinished = null
+    /** What the FM-1 of [look] has only a part of. Where its number isn't known, one that waits is taken for the one with [entry]. */
+    private fun begunOn(look: FullRestoreLook, entry: String): Begun? =
+        begun.firstOrNull { look.unitId != null && it.on == look.unitId }
+            ?: begun.singleOrNull { it.entry == entry }?.takeIf { look.isWaiting && (look.unitId == null || it.on == null) }
+
+    private suspend fun keep(now: List<Begun>) {
+        begun = now
         show()
-        store.remove(UNFINISHED)
+        write(now)
     }
+
+    private suspend fun write(notes: List<Begun>) {
+        if (notes.isEmpty()) store.remove(UNFINISHED) else store.write(UNFINISHED, notes.joinToString("\n") { it.asLine() }.encodeToByteArray())
+    }
+
+    private fun Begun.asLine(): String = listOfNotNull(entry, on?.hex).joinToString(" ")
+    private fun begunOf(line: String) = Begun(line.substringBefore(' '), line.substringAfter(' ', "").takeIf { it.isNotEmpty() }?.let(::UnitId))
 
     override fun remove(id: String) {
-        if (id == unfinished) fail("The FM-1 still needs this backup. Finish putting it back first.") else super.remove(id)
+        val why = _state.value.whyNotRemoved(id)
+        if (why != null) fail(why) else super.remove(id)
     }
 
     override suspend fun onTaken(name: String, file: ByteArray, contents: BackupContents) {
@@ -208,6 +235,8 @@ class BackupKeeper(
     private companion object {
         /** Not like the names of the library's own files, so that it leaves this one alone. */
         const val UNFINISHED = "unfinished-restore"
+
+        fun waitsForAnother(name: String) = "This FM-1 still waits for the rest of \"$name\"."
     }
 }
 

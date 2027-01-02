@@ -17,6 +17,7 @@ import com.gabrii.spool8.library.FileLibrary
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.MemoryStore
 import com.gabrii.spool8.library.TakenFile
+import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.inTurns
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.sha256Hex
@@ -67,23 +68,28 @@ class BackupKeeperTest {
         var look = FullRestoreLook(hasBootloader = true, isItsOwn = true)
         var unplugsAfter: Int? = null
         var refusal: FullRestoreException? = null
+        var more: String? = null
         var begun = 0
         var done = 0
+        var onStep: () -> Unit = {}
 
         override suspend fun look(line: Fm1Line, entry: LibraryEntry, file: ByteArray): FullRestoreLook {
             access.talk()
+            onStep()
             return look
         }
 
-        override suspend fun restore(line: Fm1Line, file: ByteArray, onProgress: (Float) -> Unit) {
+        override suspend fun restore(line: Fm1Line, entry: LibraryEntry, file: ByteArray, onProgress: (Float) -> Unit): String? {
             begun++
             refusal?.let { throw it }
             repeat(4) {
                 if (unplugsAfter == it) access.unplug()
                 access.talk()
                 onProgress((it + 1) / 4f)
+                onStep()
             }
             done++
+            return more
         }
     }
 
@@ -93,9 +99,10 @@ class BackupKeeperTest {
         val exchange = FakeExchange()
         val backup = FakeBackup(access)
         val full = FakeFull(access)
-        val library = FileLibrary(store, { 1_798_900_000_000L }, { sha256Hex(it) })
+        var nowMs = 1_798_900_000_000L
+        val library = FileLibrary(store, { nowMs }, { sha256Hex(it) })
         val model = BackupKeeper(
-            scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup, full, store, { 1_798_900_000_000L },
+            scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup, full, store, { nowMs },
         )
         val state get() = model.state.value
 
@@ -195,7 +202,7 @@ class BackupKeeperTest {
             assertEquals(problem ?: "The FM-1 was disconnected. Connect it and try again.", state.error)
             assertNull(state.work)
         }
-        assertNull(state.unfinished)
+        assertEquals(emptyList(), state.unfinished)
     }
 
     @Test
@@ -245,9 +252,22 @@ class BackupKeeperTest {
         settle()
         assertEquals(1, full.done)
         assertEquals(emptyList(), state.questionNotes)
-        assertNull(state.unfinished)
+        assertEquals(emptyList(), state.unfinished)
         assertFalse("unfinished-restore" in store.files)
         assertEquals("\"All\" is back on the FM-1.", state.note)
+    }
+
+    @Test
+    fun whatElseThereIsToKnowIsSaidBeforeAndAfter() = run {
+        val entry = take("All.bin", FULL)
+        full.look = FullRestoreLook(hasBootloader = true, isItsOwn = false, notes = listOf("The open project stays away."))
+        full.more = "It doesn't answer yet."
+        model.restore(entry.id)
+        settle()
+        assertEquals(listOf(FROM_ANOTHER, "The open project stays away."), state.questionNotes)
+        model.answer(true)
+        settle()
+        assertEquals("\"All\" is back on the FM-1. It doesn't answer yet.", state.note)
     }
 
     @Test
@@ -259,8 +279,8 @@ class BackupKeeperTest {
         settle()
         model.answer(true)
         settle()
-        assertEquals(entry.id, state.unfinished?.entry?.id)
-        assertEquals(false, state.unfinished?.canGoOn)
+        assertEquals(entry.id, state.unfinished.singleOrNull()?.entry?.id)
+        assertEquals(false, state.unfinished.single().canGoOn)
         assertContains(state.error!!, "disconnected")
         model.remove(entry.id)
         settle()
@@ -271,19 +291,19 @@ class BackupKeeperTest {
         later.access.unplug()
         later.library.open()
         settle()
-        assertEquals(entry.id, later.state.unfinished?.entry?.id)
+        assertEquals(entry.id, later.state.unfinished.singleOrNull()?.entry?.id)
         later.model.restore(entry.id)
         settle()
         assertEquals(0, later.full.begun)
         later.access.plugIn(null)
         later.full.look = FullRestoreLook(hasBootloader = true, isItsOwn = false, isWaiting = true)
         settle()
-        assertEquals(true, later.state.unfinished?.canGoOn)
+        assertEquals(true, later.state.unfinished.single().canGoOn)
         later.model.restore(entry.id)
         settle()
         assertNull(later.state.question)
         assertEquals(1, later.full.done)
-        assertNull(later.state.unfinished)
+        assertEquals(emptyList(), later.state.unfinished)
         assertFalse("unfinished-restore" in store.files)
     }
 
@@ -306,11 +326,11 @@ class BackupKeeperTest {
         model.answer(false)
         access.firmware.value = SPOOL8
         settle()
-        assertEquals(true, state.unfinished?.isOver)
-        assertEquals(false, state.unfinished?.canGoOn)
-        model.dismiss()
+        assertEquals(true, state.unfinished.single().isOver)
+        assertEquals(false, state.unfinished.single().canGoOn)
+        model.forget(entry.id)
         settle()
-        assertNull(state.unfinished)
+        assertEquals(emptyList(), state.unfinished)
         assertFalse("unfinished-restore" in store.files)
     }
 
@@ -323,15 +343,180 @@ class BackupKeeperTest {
         model.answer(true)
         settle()
         assertEquals("It plays. Nothing changed.", state.error)
-        assertNull(state.unfinished)
+        assertEquals(emptyList(), state.unfinished)
         assertFalse("unfinished-restore" in store.files)
         full.refusal = FullRestoreException("It stopped half way.", isCutOff = true)
         model.restore(entry.id)
         settle()
         model.answer(true)
         settle()
-        assertNotNull(state.unfinished)
+        assertEquals(entry.id, state.unfinished.single().entry.id)
         assertTrue("unfinished-restore" in store.files)
+    }
+
+    private val first = UnitId("00112233445566ff")
+    private val second = UnitId("ffeeddccbbaa9988")
+    private val Rig.waiting get() = state.unfinished.map { it.entry.what.name }
+
+    /** [name] goes on the FM-1 [on], and is cut off when [unplugsAfter] says so. */
+    private suspend fun Rig.putBack(entry: LibraryEntry, on: UnitId?, unplugsAfter: Int? = null, isWaiting: Boolean = false) {
+        full.look = FullRestoreLook(hasBootloader = true, isItsOwn = true, isWaiting = isWaiting, unitId = on)
+        full.unplugsAfter = unplugsAfter
+        access.plugIn(SPOOL8.takeUnless { isWaiting })
+        settle()
+        model.dismiss()
+        model.restore(entry.id)
+        settle()
+        if (state.question != null) model.answer(true)
+        settle()
+    }
+
+    /** Two FM-1s, cut off one after the other. */
+    private fun withTwo(test: suspend Rig.(one: LibraryEntry, two: LibraryEntry) -> Unit) = run {
+        val one = take("One.bin", FULL)
+        nowMs += 60_000
+        val two = take("Two.bin", FULL + 2)
+        putBack(one, first, unplugsAfter = 2)
+        putBack(two, second, unplugsAfter = 2)
+        assertEquals(listOf("One", "Two"), waiting)
+        test(one, two)
+    }
+
+    @Test
+    fun eachFm1HasANoteOfItsOwn() = withTwo { one, two ->
+        // (also after the app was closed)
+        val later = Rig(scope, store)
+        later.library.open()
+        settle()
+        assertEquals(listOf("One", "Two"), later.waiting)
+        later.putBack(one, first, isWaiting = true)
+        assertEquals(listOf("Two"), later.waiting)
+        assertEquals("\"One\" is back on the FM-1.", later.state.note)
+        later.putBack(two, second, isWaiting = true)
+        assertEquals(emptyList(), later.waiting)
+        assertEquals(2, later.full.begun)
+        assertFalse("unfinished-restore" in store.files)
+    }
+
+    @Test
+    fun whatFailsBeforeAnythingChangedLeavesEveryNote() = withTwo { one, _ ->
+        full.refusal = FullRestoreException("It plays. Nothing changed.", isCutOff = false)
+        for (on in listOf(first, second, UnitId("0123"), null)) {
+            putBack(one, on)
+            assertEquals("It plays. Nothing changed.", state.error)
+            assertEquals(listOf("One", "Two"), waiting)
+            assertEquals(listOf("One", "Two"), Rig(scope, store).also { it.library.open(); settle() }.waiting)
+        }
+    }
+
+    @Test
+    fun anFm1ThatHasAllOfAnotherBackupWaitsForNothing() = withTwo { one, two ->
+        full.look = FullRestoreLook(hasBootloader = true, isItsOwn = true, isWaiting = true, unitId = first)
+        full.unplugsAfter = null
+        access.plugIn(null)
+        settle()
+        model.restore(two.id) // (on the one that waits for the other)
+        settle()
+        assertEquals(two.id, state.question?.id)
+        assertEquals(listOf("This FM-1 still waits for the rest of \"One\"."), state.questionNotes)
+        model.answer(true)
+        settle()
+        assertEquals(listOf("Two"), waiting)
+        putBack(one, second, unplugsAfter = 1)
+        assertEquals(listOf("One"), waiting)
+    }
+
+    @Test
+    fun anFm1ThatCannotBeToldApartDropsNoOthersNote() = withTwo { one, two ->
+        val three = take("Three.bin", FULL + 3)
+        putBack(three, null)
+        assertEquals("\"Three\" is back on the FM-1.", state.note)
+        assertEquals(listOf("One", "Two"), waiting)
+        putBack(three, null, unplugsAfter = 1)
+        assertEquals(listOf("One", "Two", "Three"), waiting)
+        putBack(one, null) // (it works, so it isn't the one that waits)
+        assertEquals(listOf("One", "Two", "Three"), waiting)
+        putBack(three, UnitId("0123"), isWaiting = true)
+        putBack(two, null, isWaiting = true)
+        assertEquals(listOf("One"), waiting)
+        assertEquals(0, state.unfinished.count { it.entry.id == two.id })
+    }
+
+    @Test
+    fun thePersonClosesOneNoteAtATime() = withTwo { one, _ ->
+        model.forget(one.id) // (no FM-1 is there, so nobody can tell)
+        settle()
+        assertEquals(listOf("One", "Two"), waiting)
+        access.plugIn(SPOOL8)
+        settle()
+        model.dismiss()
+        assertEquals(listOf("One", "Two"), waiting)
+        model.forget(one.id)
+        settle()
+        assertEquals(listOf("Two"), waiting)
+        assertEquals(listOf("Two"), Rig(scope, store).also { it.library.open(); settle() }.waiting)
+    }
+
+    @Test
+    fun whatIsPutBackOrAskedAboutIsNotDeleted() = run {
+        val all = take("All.bin", FULL)
+        val gig = take("Gig.loom8", whole)
+        for (entry in listOf(all, gig)) {
+            var tries = 0
+            val tryIt: () -> Unit = {
+                tries++
+                model.remove(entry.id)
+                assertContains(state.error!!, "is being put back now")
+                assertNotNull(state.whyNotRemoved(entry.id))
+            }
+            full.onStep = tryIt
+            backup.onStep = tryIt
+            model.restore(entry.id)
+            settle()
+            assertEquals(entry.id, state.question?.id)
+            tryIt()
+            model.answer(true)
+            settle()
+            assertTrue(tries > 4)
+            assertEquals(2, state.entries.size)
+            assertNull(state.whyNotRemoved(entry.id))
+        }
+        model.restore(all.id)
+        settle()
+        model.remove(gig.id) // (another one can go)
+        model.answer(false)
+        model.remove(all.id)
+        settle()
+        assertEquals(emptyList(), state.entries)
+    }
+
+    @Test
+    fun nothingLeadsAwayOnlyWhileAFullBackupIsWritten() = run {
+        val all = take("All.bin", FULL)
+        val gig = take("Gig.loom8", whole)
+        val held = ArrayList<Boolean>()
+        val watch: () -> Unit = { held += state.work!!.mustNotStop }
+        full.onStep = watch
+        backup.onStep = watch
+        suspend fun restore(entry: LibraryEntry): List<Boolean> {
+            held.clear()
+            model.restore(entry.id)
+            settle()
+            assertNull(state.work) // (it asks)
+            model.answer(true)
+            settle()
+            assertNull(state.work) // (back, refused or cut off: at once)
+            return held.toList()
+        }
+        val lookedAndWritten = listOf(false, true, true, true, true)
+        assertEquals(lookedAndWritten, restore(all))
+        assertFalse(true in restore(gig))
+        full.refusal = FullRestoreException("No.", isCutOff = false)
+        assertEquals(listOf(false), restore(all))
+        full.refusal = null
+        full.unplugsAfter = 2
+        assertEquals(listOf(false, true, true), restore(all))
+        assertEquals(1, state.unfinished.size)
     }
 
     @Test

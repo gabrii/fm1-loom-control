@@ -275,6 +275,27 @@ class PageOverLinkTest {
         assertEquals(bodyOf(big(7)), bodyOf(fm1.slots[1]))
     }
 
+    private val CHANGED =
+        "Project 3 was opened or saved again on the FM-1 in the meantime. It stays there, and the copy here was made before that."
+
+    /** The same word from the FM-1, and the copy here is as good as it was. */
+    @Test
+    fun whatIsOpenedOnTheFm1BetweenTheCopyAndTheRemovalStays() = run {
+        fm1.save(2, ProjParts.simA)
+        fm1.open = 0
+        open()
+        fm1.beforeEnd = { fm1.open = 2 }
+        page.moveHere(2)
+        settle()
+        assertEquals(CHANGED, state.error)
+        assertEquals(bodyOf(ProjParts.simA), bodyOf(fm1.slots[2]))
+        assertEquals(projectMark(ProjParts.simA), library.entries.value.single().what.checksum)
+        page.tryAgain()
+        settle()
+        assertContains(state.error!!, LinkProjects.isOpen(2))
+        assertEquals(bodyOf(ProjParts.simA), bodyOf(fm1.slots[2]))
+    }
+
     @Test
     fun whatIsSavedOnTheFm1BetweenTheCopyAndTheRemovalStays() = run {
         fm1.save(2, ProjParts.simA)
@@ -284,7 +305,7 @@ class PageOverLinkTest {
         while (library.entries.value.isEmpty()) yield()
         fm1.save(2, ProjParts.simB)
         settle()
-        assertContains(state.error!!, "It stays there, and the copy here is from before.")
+        assertEquals(CHANGED, state.error)
         assertEquals(bodyOf(ProjParts.simB), bodyOf(fm1.slots[2]))
         fm1.isPlaying = true
         page.tryAgain()

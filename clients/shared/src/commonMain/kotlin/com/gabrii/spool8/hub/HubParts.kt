@@ -113,5 +113,5 @@ private class WithoutFullRestore(private val all: BackupsModel, scope: Coroutine
 
 private object NoFullRestore : Fm1FullRestore {
     override suspend fun look(line: Fm1Line, entry: LibraryEntry, file: ByteArray): FullRestoreLook = error("There is none")
-    override suspend fun restore(line: Fm1Line, file: ByteArray, onProgress: (Float) -> Unit) = error("There is none")
+    override suspend fun restore(line: Fm1Line, entry: LibraryEntry, file: ByteArray, onProgress: (Float) -> Unit) = error("There is none")
 }
