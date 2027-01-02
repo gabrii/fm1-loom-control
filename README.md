@@ -14,7 +14,7 @@ SPOOL-8 is made from Charles Vestal's [LOOM-8](https://github.com/charlesvestal/
 - **Protocol Specification**: [Live Control Protocol (LCP v1)](#live-control-protocol-lcp-v1) (below)
 - **LOOM-8 Manual**: [gabrii.com/spool/manual](https://gabrii.com/spool/manual/), made from [`docs/MANUAL.md`](docs/MANUAL.md) (upstream: [charlesvestal/fm1-loom](https://github.com/charlesvestal/fm1-loom))
 
-> Installing custom firmware is at your own risk. Back up your projects first: it's step 2 of the install, and [the backup page](https://gabrii.com/spool/backup/) restores them. That saves only what LOOM-8 or SPOOL-8 keeps: coming from M-VAVE's own firmware or another one, first back up the FM-1's whole memory with [M-Flasher for the web](https://jvitkauskas.github.io/m-apps/flasher/web/), still a beta, or the better tested [M-Flasher for computers](https://github.com/tidelands/m-flasher). [LOOM-8's installer](https://charlesvestal.github.io/fm1-loom/install/) takes you back to plain LOOM-8, or to M-VAVE's stock firmware.
+> Installing custom firmware is at your own risk. Back up your projects first: it's step 2 of the install, and [the backup page](https://gabrii.com/spool/backup/) restores them. That saves only what LOOM-8 or SPOOL-8 keeps: coming from M-VAVE's own firmware or another one, first back up the FM-1's whole memory with [M-Flasher for the web](https://jvitkauskas.github.io/m-apps/flasher/web/) (beta) or the better tested [M-Flasher for computers](https://github.com/tidelands/m-flasher). [LOOM-8's installer](https://charlesvestal.github.io/fm1-loom/install/) takes you back to plain LOOM-8, or to M-VAVE's stock firmware.
 
 ## Supported Devices
 
