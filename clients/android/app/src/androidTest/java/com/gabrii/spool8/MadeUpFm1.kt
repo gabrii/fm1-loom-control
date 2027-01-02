@@ -126,6 +126,7 @@ private object NothingKept : KeyValueStore {
 }
 
 private object NoBluetooth : BleMidiLink {
+    override val isSent = true
     override fun isConnectedAndReady() = false
     override fun setAutoReconnect(enabled: Boolean) = Unit
     override fun startScan() = Unit
