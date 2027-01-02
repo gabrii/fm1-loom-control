@@ -59,6 +59,7 @@ internal class FarLink(private val rig: SessionRig, private val end: FarEnd, pri
         heard.reset()
         said.reset()
         rig.ble.onSent = { if (isUp) toFm1 += it.inPackets() }
+        rig.ble.hasSent = { toFm1.isEmpty() }
         isUp = true
         end.onLink(true)
         rig.linkBle()

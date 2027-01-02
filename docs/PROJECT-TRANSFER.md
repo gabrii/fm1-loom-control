@@ -26,7 +26,8 @@ answer    F0 7D 46 4C 2A  op + 40h  tag  code  body ..    sum F7
 - `tag`: a number of yours, 0 to 127. The answer repeats it. Take the next one for each new request; send the same bytes
   again for a retry. Ignore an answer with another tag or op than the one you wait for.
 - `sum` makes the sum of everything from `op` to `sum` a multiple of 128.
-- One request at a time: wait for the answer, or until the time is up. The FM-1 never sends one of these unasked.
+- One request at a time: wait for the answer, or until the time is up. Over Bluetooth two GETs may be on their way
+  ([Step by step](#step-by-step)). The FM-1 never sends one of these unasked.
 
 **Numbers** are groups of 7 bits, the lowest first: u14 in two bytes, u21 in three, u35 in five (for 32-bit values).
 **Data** is packed in groups of up to 7 bytes, each group after a byte with their top bits (bit 0: the first byte's). So n
@@ -155,11 +156,19 @@ don't. Another app can begin when the first one was silent for 3 s.
   link again, HELLO, the same BEGIN, and go on.
 - **List**: HELLO, then STAT for each slot.
 - **Read**: STAT, GET each part, check the CRCs.
+- **Read faster over Bluetooth**: send the next GET before the answer to the last one is there, never more than two. Send it at least
+  40 ms after the last one went out, and later than one connection interval: the FM-1 keeps one request while it answers another,
+  and drops one that begins before it has taken that. Know the answers by their tags. After the first one that doesn't come, go on
+  one at a time.
 - **Replace**: read the slot and *keep that copy*; ask the person, with the slot's number; BEGIN with the mark you read; DATA until
   the next offset is the whole length; END.
 - **If END's answer never came** and NONE comes back: STAT. The mark you expect, or for the open slot the lengths and CRCs of parts
   1 to 7 as you sent them: it is done. The old mark: begin again. Neither: somebody saved there, don't write.
 - Use *write without response* over Bluetooth. Frames may be cut into packets anywhere.
+
+How long it takes over Bluetooth, measured with a Mac (30 ms between packets): 118 ms for a GET and its answer, 89 ms for a DATA, 0.24 s
+for an END. A project of 3.4 KB is written in 2.1 s and read in 2.2 s, one of 11.4 KB in 6.1 s and 7 s. With two reads on their way they
+took 55 to 61 ms each and none of some 2,000 was lost; the 3.4 KB are read in 1.4 s then. Over USB a GET takes 6 ms.
 
 Over Bluetooth, of LOOM-8's other messages (the head of [app/samples.c](../app/samples.c)) only those that read are answered.
 

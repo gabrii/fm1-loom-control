@@ -17,22 +17,41 @@ import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** [fm1] with the samples of [bank], and between its answers all else that it says: its meters and its screen. */
-private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank) : FarEnd {
-    /** One message waits while it's busy, and no more (base's device/ble_sysex.h). */
+private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank, private val worksFor: Int) : FarEnd {
+    /** One message waits while it's busy with another, for [worksFor] more turns of the link, and no more (base's device/ble_sysex.h). */
     private var waits: ByteArray? = null
+    private var worksOn: ByteArray? = null
+    private var turnsLeft = 0
+
+    /** Messages that came while it was busy, and those of them that it had no place for. */
+    var early = 0
+        private set
+    var dropped = 0
+        private set
+
+    /** Of the messages that come, the one that gets lost on the way. */
+    var losesIn = Int.MAX_VALUE
     private var quietFor = 0L
 
     override fun onLink(isUp: Boolean) {
         waits = null
+        worksOn = null
     }
 
     override fun take(message: ByteArray) {
-        if (message[2] == 0x46.toByte() && waits == null) waits = message
+        if (message[2] != 0x46.toByte() || losesIn-- == 1) return
+        if (worksOn != null) early++
+        if (waits == null) waits = message else dropped++
     }
 
     override fun says(ms: Long, waiting: Int): List<ByteArray> {
-        val answers = waits?.let { if (ProjFrame.isOne(it)) listOfNotNull(fm1.take(it)) else bank.answer(it) }.orEmpty()
-        waits = null
+        if (worksOn == null) {
+            worksOn = waits.also { waits = null }
+            turnsLeft = worksFor
+        }
+        val isDone = worksOn != null && turnsLeft-- == 0
+        val answers = worksOn?.takeIf { isDone }?.let { if (ProjFrame.isOne(it)) listOfNotNull(fm1.take(it)) else bank.answer(it) }.orEmpty()
+        if (isDone) worksOn = null
         quietFor += ms
         if (quietFor < 67 || waiting >= 8) return answers
         quietFor = 0
@@ -45,11 +64,12 @@ private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank) : 
 
 /** The projects page over Bluetooth as it really is: small packets that get lost, a slow link that goes, and the FM-1's other messages. */
 class OverBluetoothTest {
-    private class Rig(mtu: Int, turnMs: Long) {
+    private class Rig(mtu: Int, turnMs: Long, worksFor: Int = 0) {
         private val rig = SessionRig().start()
         val fm1 = ProjFm1(isSd = false) { rig.loop.nowMs() }
         val samples = SampleVectors.bank
-        val far = FarLink(rig, ChattyFm1(fm1, FakeBank(samples)), mtu, turnMs)
+        val end = ChattyFm1(fm1, FakeBank(samples), worksFor)
+        val far = FarLink(rig, end, mtu, turnMs)
         private val its = FarPage(rig, far, MutableStateFlow(SPOOL8), Fm1SampleBank())
         val page = its.page
         val state get() = its.state
@@ -65,6 +85,8 @@ class OverBluetoothTest {
 
         /** As far as the question whether simB may replace what is in the third place. */
         fun ask() = its.ask(its.take("New", ProjParts.simB), 2)
+
+        fun now() = rig.loop.nowMs()
 
         fun backup(onProgress: (Float) -> Unit = {}): Result<Loom8File> = its.backup(onProgress).map { Loom8File.of(it.file) }
 
@@ -208,6 +230,30 @@ class OverBluetoothTest {
                 assertEquals("cut at packet $at of $all", whole.parts.map { it.data.toList() }, file.parts.map { it.data.toList() })
                 assertContentEquals(samples, file.section(Loom8File.BANK), "cut at packet $at of $all")
             }
+        }
+    }
+
+    /** The next question is there when the FM-1 has done with the last one, and none is dropped. Once one got lost, they go one by one. */
+    @Test
+    fun aBackupAsksAheadUntilSomethingIsLost() {
+        for (turnMs in listOf(8L, 15L, 30L, 45L, 60L)) {
+            fun timed(loses: Boolean): Triple<Long, Int, Int> = Rig(247, turnMs, worksFor = 2).run {
+                open()
+                // (three greetings, what is in the four places, the first piece: the next one is the first to go ahead)
+                if (loses) end.losesIn = 9
+                val from = now()
+                val file = backup().getOrThrow()
+                assertContentEquals(samples, file.section(Loom8File.BANK))
+                assertEquals(listOf(ProjParts.tiny, ProjParts.simA).map { bodyOf(it).take(7) }, file.projects.map { bodyOf(it.parts) })
+                assertEquals(loses, end.losesIn < 0)
+                Triple(now() - from, end.early, end.dropped)
+            }
+            val (ahead, early, dropped) = timed(loses = false)
+            val (oneByOne, earlyThen, _) = timed(loses = true)
+            val at = "every $turnMs ms: $ahead ms, $early early, $dropped dropped; after a loss $oneByOne ms, $earlyThen early"
+            assertEquals(at, 0, dropped)
+            // (on a faster one the answer is there before the next may go; and the second that the lost one is waited for is no reading)
+            if (turnMs >= 30) assertTrue(at, early > 30 && earlyThen < 10 && ahead < (oneByOne - 1_000) * 9 / 10)
         }
     }
 

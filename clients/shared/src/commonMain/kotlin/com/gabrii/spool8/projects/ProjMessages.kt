@@ -154,6 +154,9 @@ internal data class PartSum(val length: Int, val crc: Long) {
     }
 }
 
+/** A part of what is in [slot], as its [ProjStat] has it. */
+internal class PartAt(val slot: Int, val part: Int, val sum: PartSum)
+
 internal class ProjHello(
     val version: Int,
     val isSd: Boolean,
