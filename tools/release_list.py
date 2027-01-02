@@ -189,6 +189,8 @@ def add(folder, version, notes, day, built, pages, tag=None):
         print(f"{version} isn't listed: {why}")
         return write_list(folder, was, was)
     old = next((r for r in was["releases"] if r["version"] == version), None)
+    if not old and not notes:
+        fail(f"{version} is new: --notes FILE says what is new in it, a sentence a line")
     if tag and not old:
         build_pages(tag)
     said, files = read_files(version, built, None if old else pages)
@@ -214,8 +216,6 @@ def add(folder, version, notes, day, built, pages, tag=None):
         newest = max((r["build"] for r in was["releases"]), default=0)
         if build <= newest:
             fail(f"{version}: its build number is {build}, and the list has {newest} already: it goes up with every release")
-        if not notes:
-            fail(f"{version} is new: --notes FILE says what is new in it, a sentence a line")
         release = {"version": version, "build": build, "interface": interface, "date": day or date.today().isoformat(), "notes": notes, **entry}
         if at.exists():
             fail(f"{at} is there, and not in the list")
