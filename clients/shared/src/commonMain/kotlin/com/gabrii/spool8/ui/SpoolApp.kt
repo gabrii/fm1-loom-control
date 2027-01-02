@@ -316,7 +316,8 @@ private fun SpoolScreens(
 
         if (app.showUpdate && hub != null) {
             MenuPanel(palette, onDismiss = { app.showUpdate = false }) {
-                UpdateScreen(hub.update, palette, onDismiss = { app.showUpdate = false })
+                val asks by hub.asks.collectAsState(null)
+                UpdateScreen(hub.update, palette, onDismiss = { app.showUpdate = false }, fm1Asks = asks)
             }
         }
 

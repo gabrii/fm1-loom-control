@@ -5,11 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,13 +62,13 @@ import com.gabrii.spool8.engine.UsbMidiDeviceSummary
 import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.mirror.MirrorFacts
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.backups.BackupsScreen
 import com.gabrii.spool8.ui.backups.mustStay
 import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.licences.LicencesPage
 import com.gabrii.spool8.ui.projects.ProjectsScreen
-import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import kotlinx.coroutines.delay
 
@@ -280,7 +281,10 @@ fun ConnectionSettingsOverlay(
                     modifier = Modifier.weight(1f),
                 )
 
-                ControlCenterTab.PROJECTS -> if (hub != null) ProjectsScreen(hub.projects, palette, Modifier.weight(1f))
+                ControlCenterTab.PROJECTS -> if (hub != null) {
+                    val asks by hub.asks.collectAsState(null)
+                    ProjectsScreen(hub.projects, palette, Modifier.weight(1f), asks)
+                }
 
                 ControlCenterTab.BACKUPS -> if (hub != null) BackupsScreen(hub.backups, palette, Modifier.weight(1f))
 

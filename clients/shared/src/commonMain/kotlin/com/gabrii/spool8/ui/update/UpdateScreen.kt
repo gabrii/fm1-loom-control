@@ -73,7 +73,14 @@ import com.gabrii.spool8.update.UpdateWork
 
 /** What the FM-1 runs, and SPOOL-8 for it: in the whole window on a phone, in a panel on a larger screen. */
 @Composable
-internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun UpdateScreen(
+    model: UpdateModel,
+    palette: SpoolUiPalette,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** [com.gabrii.spool8.hub.SpoolHub.asks]. */
+    fm1Asks: String? = null,
+) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.check() }
     InItsOwnSize {
@@ -86,7 +93,7 @@ internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss
         ) {
             val work = state.work
             when {
-                work == null -> WhatIsThere(state, model, palette, onDismiss)
+                work == null -> WhatIsThere(state, fm1Asks, model, palette, onDismiss)
                 work.question != null -> Asked(work.question, model, palette, onDismiss)
                 work.error != null -> Stopped(work, model, palette, onDismiss)
                 work.step == UpdateStep.DONE -> Done(work, model, palette, onDismiss)
@@ -113,7 +120,7 @@ internal fun InItsOwnSize(content: @Composable () -> Unit) {
 // ---- what it says
 
 @Composable
-private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit) {
+private fun WhatIsThere(state: UpdateState, fm1Asks: String?, model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit) {
     val fm1 = state.fm1
     val offer = state.offer.takeIf { fm1 != null && (state.whyNot == null || !state.isOnCable) }
     // (an install that was cut off has no edition to begin with: the wrong one could do harm)
@@ -148,6 +155,7 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
                     state.explanation()?.let { Body(it, palette) }
                 }
             }
+            if (fm1Asks != null) Notice(fm1Asks, palette)
             if (state.whyNot != null) Notice(state.whyNot, palette)
             if (state.error != null) {
                 Body((if (offer == null) "The app couldn't look for a newer SPOOL-8. " else "The app couldn't look again. ") + state.error, palette)
