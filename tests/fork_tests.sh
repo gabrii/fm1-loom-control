@@ -8,4 +8,6 @@ run app-core sh -c "$CC -O2 -Wall -Wextra -Iclients/mirror/core -Ibase/include -
     app/dsp/bass303.c && $OUT/app_core_test"
 # the companion app's screen mirror against the FM-1's screen (its core is built with clang: clients/mirror/build.py)
 if command -v clang >/dev/null; then run mirror "$PY" tests/mirror/run.py; fi
+# the releases that the app finds on the site, and the key that signs their list
+run release-list "$PY" tests/host/release_list_test.py
 if command -v node >/dev/null; then run installer-page node tests/host/installer_page_test.mjs; fi

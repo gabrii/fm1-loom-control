@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: MPL-2.0
+"""tools/release_list.py and tools/release_key.py: releases of made-up packages into a folder, what they refuse, and the signature, with keys
+made here and, on a Mac, a keychain of its own that is gone afterwards (never the login one)."""
+import contextlib
+import io
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import release_key as rk  # noqa: E402
+import release_list as rl  # noqa: E402
+
+fwsc = rl.fwsc
+fwsc.sdk_file = lambda rel: bytes(range(64)) * 8                      # (the SDK's files, which aren't what is tested)
+fails = 0
+
+
+def check(ok, what):
+    global fails
+    print(f"{what:<86} {'ok' if ok else 'FAIL'}")
+    fails += not ok
+
+
+def said(work, *args):
+    """what it prints, or why it refuses"""
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            work(*args)
+    except SystemExit as e:
+        return f"refused: {e}"
+    return out.getvalue()
+
+
+def region(text):
+    head = struct.pack("<3I", 0x31534552, len(text), zlib.crc32(text)).ljust(28, b"\0")
+    return head + struct.pack("<I", zlib.crc32(head)) + text
+
+
+def package(version, card=False, numbers="SPOOL-8 build 48 interface 1", res=b"fonts", name=b"SPOOL-8\0", product=None):
+    n = [int(x) for x in re.match(r"[\d.]+", version)[0].split(".")] + [0, 0]
+    product = product or ("FM-1_16" if card else "FM-1_10") + "%02d%02d%02d" % tuple(n[:3])
+    app = b"\1code\0" + name + (b"LOOM-8 SD %s\0" % version.upper().encode() if card else b"") + b"LOOM-8 %s\0" % version.upper().encode() + numbers.encode() + b"\0more"
+    return fwsc.ufw(fwsc.flash_image(app, fwsc.KEY), b"FELUCCA-LOADER-1" * 9, product, region(res), 0xB3000)
+
+
+def build(at, version, numbers="SPOOL-8 build 48 interface 1", std=None, card=None):
+    """what the builds leave behind: app/build and clients/mirror/build/web"""
+    at.mkdir(exist_ok=True)
+    for stem, raw in (("loom", std or package(version, False, numbers)), ("loom-card", card or package(version, True, numbers))):
+        (at / f"{stem}-{version}.fwsc").write_bytes(raw)
+        (at / f"{stem}-{version}-res.bin").write_bytes(region(b"fonts"))
+    for ed in ("std", "card"):
+        (at / f"mirror_{ed}.wasm").write_bytes(b"\0asm\1\0\0\0 mir_feed mir_frame mir_ask " + ed.encode() + version.encode())
+
+
+def copy_of(folder, to):
+    subprocess.run(["cp", "-R", str(folder), str(to)], check=True)
+    return to
+
+
+def key_tests():
+    knows()
+    check("RELEASE_KEYS in Signature.kt is empty" in said(rk.apps), "no key in the app: no app may be published")
+    made = []
+    for n in (1, 2):
+        copy = tmp / f"key{n}.pem"
+        got = said(rk.make, copy, chain)
+        public = rk.public_of(rk.read_copy(copy))
+        made.append(public)
+        check(public in got and "PRIVATE" not in got and oct(copy.stat().st_mode)[-3:] == "600", f"key {n}: made, its public half said, its copy only mine to read")
+    check("is there already" in said(rk.make, tmp / "key1.pem", chain), "a copy is never written over")
+    check("git repository" in said(rk.make, ROOT / "build-key.pem", chain) and not (ROOT / "build-key.pem").exists(), "and never into a repository")
+    one, two, doc = tmp / "key1.pem", tmp / "key2.pem", site / "releases.json"
+    knows(made[0])
+    check("1 key(s)" in said(rk.apps), "a key in the app: apps may be published")
+    check("no " in said(rk.check, doc), "a list without a signature: refused")
+    signing = lambda also=(): said(rk.sign, doc, chain, list(also) or ([] if mac else [one]))
+    check(rk.name_of(made[0]) in signing() and len((site / "releases.sig").read_text().split()) == 1, "signed" + (" with the keychain's key, without a question" if mac else ""))
+    once = (site / "releases.sig").read_bytes()
+    check(signing() and (site / "releases.sig").read_bytes() == once, "asked again: it is signed already")
+    check(said(rl.check, site, before).startswith("releases/"), "the signature isn't taken for a file too many")
+    doc.write_bytes(text)
+    check("none of its signatures" in said(rk.check, doc), "another list with that signature: refused")
+    signing()
+    check(len((site / "releases.sig").read_text().split()) == 2, "signed again: the list before keeps its signature beside it")
+    knows(made[1])
+    if mac:
+        security("delete-generic-password", "-a", rk.name_of(made[1]), "-s", rk.SERVICE, chain)
+        check("none of RELEASE_KEYS is in this keychain" in signing(), "a key that this keychain hasn't: said")
+        said_back = said(lambda: print(rk.store(rk.read_copy(two), chain)))
+        check(made[1] in said_back and rk.name_of(made[1]) in signing(), "back from its copy: signs again")
+    (site / "releases.sig").unlink()
+    signing([one])
+    knows(made[0])
+    a = said(rk.check, doc)
+    knows(made[1])
+    check(rk.name_of(made[0]) in a and (not mac or rk.name_of(made[1]) in said(rk.check, doc)), "signed with two: apps with either key take it")
+    knows("AAAA")
+    check("isn't a line of" in said(rk.apps), "a line that is no key: said")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    site, built = tmp / "releases", tmp / "built"
+    add = lambda version, notes=("New.",): said(rl.add, site, version, list(notes), "2027-01-31", built, built)
+    the_list = lambda: json.loads((site / "releases.json").read_text())
+
+    # ---- the first ones
+    check("isn't listed" in add("0.47-4") and the_list()["releases"] == [] and the_list()["serial"] == 1, "0.47-4: not listed, and a list with nothing in it")
+    check("stays as it was" in add("0.47-4") and the_list()["serial"] == 1, "again: the same list")
+    build(built, "0.48")
+    check("--notes" in add("0.48", ()), "a new release without what is new in it: refused")
+    first = add("0.48")
+    r = the_list()["releases"][0]
+    check("build 48, interface 1" in first and (r["version"], r["build"], r["interface"], r["date"]) == ("0.48", 48, 1, "2027-01-31"), "0.48: its numbers, read in the packages")
+    check(sorted(f.name for f in (site / "0.48").iterdir()) == ["spool-8-0.48-pages.wasm", "spool-8-0.48-res.bin", "spool-8-0.48.fwsc",
+          "spool-8-sd-0.48-pages.wasm", "spool-8-sd-0.48-res.bin", "spool-8-sd-0.48.fwsc"], "its six files")
+    check((site / r["card"]["firmware"]["path"]).read_bytes() == (built / "loom-card-0.48.fwsc").read_bytes(), "SPOOL-8 SD's are the card build's")
+    kt = (ROOT / "clients/shared/src/commonTest/kotlin/com/gabrii/spool8/update/SignedList.kt").read_text(encoding="utf-8")
+    app = json.loads(re.search(r'TEXT = """(.*?)"""', kt, re.S)[1])
+    check({*r} == {*app["releases"][0]} - {"more"} and {*r["card"]} == {*app["releases"][0]["card"]} - {"later"} and {*the_list()} == {*app} - {"extra"}
+          and {*r["card"]["core"]} == {*app["releases"][0]["card"]["core"]}, "the list has the fields of the one that the app's tests read")
+    text = (site / "releases.json").read_bytes()
+    (built / "mirror_std.wasm").write_bytes(b"what the source makes of it by now")
+    check("stays as it was" in add("0.48", ()) and (site / "releases.json").read_bytes() == text, "the same release again, from a later source: nothing changes")
+    check("list 3" in add("0.48", ("Better words.",)) and the_list()["releases"][0]["notes"] == ["Better words."], "with other words: the list only, and its number goes up")
+    build(built, "0.49", "SPOOL-8 build 49 interface 1")
+    add("0.49")
+    check([x["version"] for x in the_list()["releases"]] == ["0.49", "0.48"] and "2 release(s)" in said(rl.check, site, None), "0.49: before it, and all of it checks")
+
+    check("isn't listed" in add("0.50-rc1") and len(the_list()["releases"]) == 2, "a release candidate: not listed, and no reason to stop")
+
+    # ---- what isn't a release
+    before = copy_of(site, tmp / "before")
+    for what, why, version, numbers, std, card in (
+        ("a build number that didn't go up", "goes up with every release", "0.50", "SPOOL-8 build 49 interface 1", None, None),
+        ("no build number in the firmware", "no text", "0.50", "", None, None),
+        ("an interface that isn't this app's", "interface is 2", "0.50", "SPOOL-8 build 50 interface 2", None, None),
+        ("LOOM-8's own package", "isn't SPOOL-8", "0.50", "", package("0.50", name=b"LOOM-8\0"), None),
+        ("the editions' packages swapped", "it is 0.50, card", "0.50", "", package("0.50", True), package("0.50")),
+        ("editions of two builds", "other numbers", "0.50", "", package("0.50"), package("0.50", True, "SPOOL-8 build 51 interface 1")),
+        ("another version inside", "it is 0.51", "0.50", "", package("0.51"), None),
+        ("an identity of another version", "but version 0.50", "0.50", "", package("0.50", product="FM-1_10004900"), None),
+        ("a development build", "no release's", "0.50", "", package("0.50", product="FM-1_1000"), None),
+        ("the resources of another", "not the resources", "0.50", "", package("0.50", res=b"other"), None),
+        ("a package cut off", "cut off", "0.50", "", package("0.50")[:-300], None),
+        ("a package with a byte changed", "damaged (part 0)", "0.50", "", (lambda b: b[:5000] + bytes([b[5000] ^ 1]) + b[5001:])(package("0.50")), None),
+    ):
+        build(built, version, numbers, std, card)
+        got = add(version)
+        check(got.startswith("refused") and why in got, f"refused: {what}")
+    build(built, "0.50", "SPOOL-8 build 50 interface 1")
+    (built / "mirror_card.wasm").write_bytes((built / "mirror_std.wasm").read_bytes())
+    check("same pages" in add("0.50"), "refused: one core for both editions")
+    (built / "mirror_card.wasm").write_bytes(b"<html>")
+    check("not the FM-1's pages" in add("0.50"), "refused: a core that is none")
+    build(built, "0.48", "SPOOL-8 build 52 interface 1")
+    check("is on the site with other files" in add("0.48"), "refused: other files for a version that is out")
+    check(said(rl.check, site, before).startswith("releases/: 2") and not (site / "0.50").exists(), "none of them left anything behind")
+
+    # ---- what was published stays
+    def spoilt(what, why, do):
+        at = copy_of(before, tmp / "spoilt")
+        do(at)
+        got = said(rl.check, at, before)
+        check(got.startswith("refused") and why in got, f"refused: {what}")
+        subprocess.run(["rm", "-r", str(at)], check=True)
+
+    def other(at, work, serial=0):
+        now = json.loads((at / "releases.json").read_text())
+        work(now)
+        now["serial"] += serial
+        (at / "releases.json").write_text(json.dumps(now))
+
+    spoilt("a file that isn't the list's", "isn't what the list says", lambda at: (at / "0.48/spool-8-0.48.fwsc").write_bytes(b"x"))
+    spoilt("a file of an old release gone", "isn't what the list says", lambda at: (at / "0.48/spool-8-0.48.fwsc").unlink())
+    spoilt("a file that isn't in the list", "not in the list", lambda at: (at / "0.48/more").write_bytes(b"x"))
+
+    def without(at):
+        other(at, lambda l: l["releases"].pop(), 1)
+        subprocess.run(["rm", "-r", str(at / "0.48")], check=True)
+    spoilt("an old release gone, from the list too", "has changed or gone", without)
+    spoilt("an old release's number changed", "something else of 0.48", lambda at: other(at, lambda l: l["releases"][1].update(build=47), 1))
+    spoilt("a list that changed and has the same number", "didn't go up", lambda at: other(at, lambda l: l["releases"][1].update(notes=["x"])))
+
+    # ---- the key and the signature
+    rk.KEYS_FILE = tmp / "Signature.kt"
+    knows = lambda *keys: rk.KEYS_FILE.write_text("val RELEASE_KEYS: List<String> = listOf(\n" + "".join(rk.line(k, "a key") + "\n" for k in keys) + ")\n")
+    mac = sys.platform == "darwin"
+    chain = str(tmp / "test.keychain") if mac else None
+    security = lambda *args: subprocess.run(["security", *args], check=True, capture_output=True).stdout
+    if mac:
+        kept = security("list-keychains")
+        for args in (("create-keychain", "-p", "x"), ("set-keychain-settings",), ("unlock-keychain", "-p", "x")):
+            security(*args, chain)
+    else:                                                             # (without a keychain only the copies are tested)
+        rk.store = lambda key, keychain: rk.public_of(key)
+    try:
+        key_tests()
+    finally:
+        if mac:
+            security("delete-keychain", chain)
+            check(security("list-keychains") == kept, "the Mac's keychains are as they were")
+
+print("release list and key:", "FAILED" if fails else "ok")
+sys.exit(1 if fails else 0)
