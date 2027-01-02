@@ -55,4 +55,13 @@ class WebMidiPortsTest {
     fun aFullSizeApcIsNotSplit() {
         assertEquals(1, WebMidiDevice.of(ports("APC40 mkII", isOutput = true) + ports("APC40 mkII", isOutput = false)).size)
     }
+
+    @Test
+    fun anFm1OnTheComputersBluetoothIsNotTheOneOnTheCable() {
+        // (a Mac lists the paired one first)
+        val names = arrayOf("FM1-112D Bluetooth", "SPOOL-8 FM-1")
+        val all = WebMidiDevice.of(ports(*names, isOutput = true) + ports(*names, isOutput = false)).map { it.describe(0) }
+        assertEquals(names.toList(), all.map { it.name })
+        assertEquals(listOf("SPOOL-8 FM-1"), all.filter(UsbMidiBridge::isFm1Device).map { it.name })
+    }
 }
