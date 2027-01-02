@@ -53,6 +53,7 @@ static void ctl_ble_push(const uint8_t *f, uint32_t n)
 #define CTL_RX_MAX 16u
 #define CTL_CAPS_SUP (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_DRUM_HITS | LCP_CAP_AUTO_SNAP | LCP_CAP_PATSONG | LCP_CAP_MENU | \
                       LCP_CAP_MIRROR)
+_Static_assert((CTL_CAPS_SUP | LCP_CAP_VERSION) == LCP_CAP_ALL, "every capability told is in LCP_CAP_ALL");
 
 enum {
     SNAP_IDLE = 0,
