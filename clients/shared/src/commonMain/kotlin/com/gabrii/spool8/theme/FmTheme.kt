@@ -57,6 +57,18 @@ class FmTheme private constructor(val words: List<Int>) {
         return LcpConstants.nearestApcColor(r7 * 2.0, g7 * 2.0, b7 * 2.0)
     }
 
+    /** This one with another color for [word], 0 to 17, as the FM-1 can show it. */
+    fun with(word: Int, color: Rgb8): FmTheme {
+        require(word in 0 until SHARES)
+        return FmTheme(words.toMutableList().also { it[word] = rgb565(color) })
+    }
+
+    /** This one with other shares of the tracks' inks. */
+    fun with(tint: Int = this.tint, mid: Int = this.mid): FmTheme = make(name, (0 until SHARES).map(::color), tint, mid)
+
+    /** This one called [name], as far as the FM-1 can draw that ([nameFrom]). */
+    fun named(name: String): FmTheme = make(name, (0 until SHARES).map(::color), tint, mid)
+
     /** Its 48 bytes, as in the FM-1's memory. */
     fun toBytes(): ByteArray = words.fold(ByteArray(0)) { all, word -> all + le16(word) }
 

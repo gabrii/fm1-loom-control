@@ -209,7 +209,7 @@ private const val HINTS_PIXELS = MirrorPicture.SIDE - MirrorPicture.HINTS_TOP
 
 /** [rows] of the FM-1's pixels from [top] on, [across] of them wide, [height] high here. */
 @Composable
-private fun Band(picture: MirrorPicture, top: Int, rows: Int, across: Int, height: Dp, modifier: Modifier = Modifier) {
+internal fun Band(picture: MirrorPicture, top: Int, rows: Int, across: Int, height: Dp, modifier: Modifier = Modifier) {
     val scale = with(LocalDensity.current) { height.toPx() } / rows
     val font = LocalSpoolFontFamily.current
     val measurer = rememberTextMeasurer(cacheSize = 128)

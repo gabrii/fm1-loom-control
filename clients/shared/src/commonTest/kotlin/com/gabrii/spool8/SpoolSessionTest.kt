@@ -5,6 +5,7 @@ import com.gabrii.spool8.engine.BleConnectionState
 import com.gabrii.spool8.engine.Fm1TransportPreference
 import com.gabrii.spool8.engine.SpoolConfigStore
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.Themes
 import kotlin.test.Test
 
 /** The session with fake devices: which link the FM-1 is on, and what each of them hears when that changes. */
@@ -27,6 +28,21 @@ class SpoolSessionTest {
         r.session.updateConfig { it.copy(showFm1Screen = true) }
         r.loop.run()
         assertTrue("and on", SessionRig(remembered).session.config.value.showFm1Screen)
+    }
+
+    @Test
+    fun theThemesPageHearsWhichThemeTheAppIsShownIn() {
+        val r = SessionRig(remembered).start()
+        val themes = r.session.themes
+        assertEquals("as the FM-1", null, themes.display.value)
+        themes.setDisplay(Themes.POUNAMU)
+        r.loop.run()
+        assertEquals(Themes.POUNAMU, themes.display.value)
+        // (the settings' row changes the same thing, and it's there at the next start)
+        r.session.updateConfig { it.copy(displayTheme = Themes.BLUEPRINT) }
+        r.loop.run()
+        assertEquals(Themes.BLUEPRINT, themes.display.value)
+        assertEquals(Themes.BLUEPRINT, SessionRig(remembered).session.themes.display.value)
     }
 
     @Test

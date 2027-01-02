@@ -26,6 +26,12 @@ interface MirrorCore {
     /** Parts of the screen that still wait for their values? */
     fun isWaiting(): Boolean
 
+    /**
+     * The next [frame] is all of page [page] (0 to [SAMPLES] - 1) with a made-up song on it, in the theme of these 48 bytes
+     * ([com.gabrii.spool8.theme.FmTheme.toBytes]): there need be no FM-1. [reset] ends it. False for a release's, which can't.
+     */
+    fun sample(page: Int, theme: ByteArray): Boolean = false
+
     /** Gives back what it took. It isn't used after this. */
     fun close() = Unit
 
@@ -34,6 +40,9 @@ interface MirrorCore {
     companion object {
         /** The most words a frame can have (core/gfx_list.h GL_MAX). */
         const val LIST_MAX = 24576
+
+        /** The pages that there is a made-up song on (core/api.h MIR_SAMPLES): the steps, the mix, a sound. */
+        const val SAMPLES = 3
     }
 }
 

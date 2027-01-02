@@ -3,15 +3,19 @@ package com.gabrii.spool8.engine
 import com.gabrii.spool8.mirror.ScreenMirror
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.protocol.LcpConstants.Rgb8
+import com.gabrii.spool8.theme.Fm1Themes
 import com.gabrii.spool8.theme.FmTheme
 import com.gabrii.spool8.theme.ThemeSlots
+import com.gabrii.spool8.theme.ThemeWriter
 import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.LinkedFirmware
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Hardware MIDI output ports matching TouchOSC v0.9 Connections 1 (APC Control) & 2 (FM-1).
@@ -50,6 +54,31 @@ class SpoolEngine(
     private val themeSlots = ThemeSlots(
         ask = { slot -> if (sink.isFm1TransportReady()) sendLcp(LcpConstants.CMD_THEME, LcpConstants.THEME_READ + slot) },
     )
+
+    private val themeWriter = ThemeWriter(send = { args -> sendLcp(LcpConstants.CMD_THEME, *args) })
+    private val _themes = MutableStateFlow(Fm1Themes())
+
+    /** The FM-1's theme slots, for the page that changes them. */
+    val themes: StateFlow<Fm1Themes> = _themes.asStateFlow()
+
+    fun readThemesAgain() = themeSlots.readAgain()
+
+    fun showTheme(draft: FmTheme?, nowMs: Long) {
+        themeWriter.show(draft)
+        if (link == LinkStatus.LINKED) themeWriter.tick(nowMs)
+    }
+
+    fun keepTheme(theme: FmTheme, slot: Int, then: (Boolean) -> Unit) = themeWriter.keep(theme, slot, then)
+
+    private fun tellThemes() {
+        val all = themeSlots.all()
+        _themes.value = when {
+            link == LinkStatus.OFFLINE || link == LinkStatus.LINKING -> Fm1Themes()
+            caps and LcpConstants.CAP_THEME == 0 -> Fm1Themes(Fm1Themes.Status.OLD_FIRMWARE, Themes.originals.map { it.theme }, themeIx)
+            all == null -> Fm1Themes(Fm1Themes.Status.READING, shown = themeIx)
+            else -> Fm1Themes(Fm1Themes.Status.READY, all, themeIx)
+        }
+    }
 
     /** What the linked FM-1 runs, null while none is or it hasn't told yet. */
     val firmware: StateFlow<Fm1Firmware?> get() = linkedFirmware.firmware
@@ -834,7 +863,11 @@ class SpoolEngine(
         mirror.onFirmware(firmware.value)
         mirror.tick(nowMs)
         linkedFirmware.tick(nowMs)
-        if (link == LinkStatus.LINKED) themeSlots.tick(themeIx, nowMs)
+        if (link == LinkStatus.LINKED) {
+            themeSlots.tick(themeIx, nowMs)
+            themeWriter.tick(nowMs)
+        }
+        tellThemes()
 
         // 0. Flush any coalesced continuous knob deltas (<= 1 frame / 18 ms per param)
         flushPendingParamDeltas(nowMs)
@@ -1575,12 +1608,16 @@ class SpoolEngine(
                 val slot = b(msg, 16)
                 val newRev = b(msg, 17)
                 lastSyncRxMs = nowMs
-                if (link == LinkStatus.LINKED) mirror.onHelloAgain()
+                if (link == LinkStatus.LINKED) {
+                    mirror.onHelloAgain()
+                    themeWriter.onHelloAgain()
+                }
                 if (link != LinkStatus.LINKED) {
                     if (link != LinkStatus.SYNCING) {
                         mirror.onLinked(caps)
                         linkedFirmware.onLinked(caps, fwMaj, fwMin)
                         themeSlots.onLinked(caps)
+                        themeWriter.onLinked(canWrite = caps and LcpConstants.CAP_THEME != 0)
                     }
                     projGen = gen
                     projSlot = slot
@@ -1608,7 +1645,9 @@ class SpoolEngine(
                 if (pendingMuteReqId != 0 && ackReq == pendingMuteReqId) {
                     pendingMuteReqId = 0
                 }
-                if (st != 0 && cmd == LcpConstants.CMD_PRESET_STEP && st == 2) {
+                if (cmd == LcpConstants.CMD_THEME) {
+                    themeWriter.onAck(ackReq, st, nowMs)
+                } else if (st != 0 && cmd == LcpConstants.CMD_PRESET_STEP && st == 2) {
                     footer = "Preset step unavailable on MIDI track"
                     uiDirty = true
                 } else if (cmd == LcpConstants.CMD_CLIP_PASTE || cmd == LcpConstants.CMD_PATTERN_LEN ||
@@ -1680,6 +1719,7 @@ class SpoolEngine(
                     padsDirty = true
                     uiDirty = true
                 }
+                b(msg, 6).let { slot -> if (slot in Themes.originals.indices) themeWriter.onRead(slot, themeSlots.at(slot)) }
                 return
             }
 
@@ -1967,6 +2007,7 @@ class SpoolEngine(
                     val newTheme = b(msg, 11) % 3
                     if (newTheme != themeIx) {
                         themeIx = newTheme
+                        themeWriter.onOtherShown()
                         recomputeTrackApcColors()
                     }
                 }
@@ -2170,7 +2211,7 @@ class SpoolEngine(
     fun buildUiState(): SpoolDashboardState {
         val th = shownTheme()
         val tr = tracks[instTrack - 1]
-        val tRgb = tr.rgb
+        val tRgb = inkOf(instTrack - 1)
         val engName = LcpConstants.ENG_NAMES[tr.eng] ?: ""
         val edited = if (flagHas(tr.pkind, LcpConstants.PK_EDITED)) " *" else ""
         val hd = activeHeldDrum()
@@ -2278,7 +2319,7 @@ class SpoolEngine(
             val solo = isSoloed(t)
             val wet = mixMute[t - 1] == 2
             val effMuted = isEffectivelyMuted(t)
-            val ink = if (effMuted) th.faint else tt.rgb
+            val ink = if (effMuted) th.faint else inkOf(t - 1)
             val pCur = pats[t - 1]
             val pCue = patCued[t - 1]
             val pCurTag = if (pCur in 0..7) "P${pCur + 1}" else "—"
@@ -2543,8 +2584,8 @@ class SpoolEngine(
             i in 16..31 && drum >= 0 && (middleView == MiddleView.DRUM_SEQ || (middleView == MiddleView.TRACK_SEQ && seq0 in 0..7 &&
                 tracks[seq0].eng == LcpConstants.EG_KIT)) -> LcpConstants.DRUM_RGB[drum]
 
-            (i >= 32 || middleView == MiddleView.METERS) && tracks[i % 8].apc == color -> tracks[i % 8].rgb
-            seq0 in 0..7 && tracks[seq0].apc == color -> tracks[seq0].rgb
+            (i >= 32 || middleView == MiddleView.METERS) && tracks[i % 8].apc == color -> inkOf(i % 8)
+            seq0 in 0..7 && tracks[seq0].apc == color -> inkOf(seq0)
             color == LcpConstants.PAD_RED -> th.rec
             color == auxApcColor() -> th.aux
             else -> LcpConstants.APC_PAL.firstOrNull { it.velocity == color }?.let { LcpConstants.Rgb8(it.r, it.g, it.b) } ?: th.text
@@ -3257,6 +3298,8 @@ class SpoolEngine(
         mirror.onUnlinked()
         linkedFirmware.onUnlinked()
         themeSlots.onUnlinked()
+        themeWriter.onUnlinked()
+        tellThemes()
         inSnap = false
         pendingHelloReqId = 0
         prevHelloReqId = 0
@@ -3960,13 +4003,16 @@ class SpoolEngine(
         }
     }
 
-    /** The FM-1's, unless the settings name another (one that is there). */
-    private fun shownTheme(): FmTheme = Themes.find(cfg.displayTheme)?.theme ?: themeSlots.at(themeIx)
+    /** The FM-1's, unless the settings have another. */
+    private fun shownTheme(): FmTheme = cfg.displayTheme?.theme ?: themeSlots.at(themeIx)
+
+    /** Track [t]'s color, 0 to 7: the one that the FM-1 says, or that of the theme in the settings. */
+    private fun inkOf(t: Int): Rgb8 = cfg.displayTheme?.theme?.ink?.get(t) ?: tracks[t].rgb
 
     private fun recomputeTrackApcColors() {
         val th = shownTheme()
         for (t in 0 until 8) {
-            val c = tracks[t].rgb
+            val c = inkOf(t)
             val r7 = ((c.r * 127) / 255.0).roundToInt().coerceIn(0, 127)
             val g7 = ((c.g * 127) / 255.0).roundToInt().coerceIn(0, 127)
             val b7 = ((c.b * 127) / 255.0).roundToInt().coerceIn(0, 127)

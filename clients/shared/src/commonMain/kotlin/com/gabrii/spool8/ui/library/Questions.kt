@@ -67,9 +67,10 @@ internal fun Question(
     no: String = "Cancel",
     look: ButtonLook = ButtonLook.MAIN,
     isYesEnabled: Boolean = true,
+    first: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    OverPage(palette, onNo) {
+    OverPage(palette, onNo, first) {
         val scroll = rememberScrollState()
         Column(
             Modifier.weight(1f, fill = false).scrollBar(scroll, palette, outside = 10.dp).verticalScroll(scroll),
@@ -101,11 +102,12 @@ internal fun Explained(text: String, palette: SpoolUiPalette, isQuiet: Boolean =
     )
 }
 
+/** [first]: what has the focus as it opens, in place of the first thing in it that can have it. */
 @Composable
-private fun OverPage(palette: SpoolUiPalette, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun OverPage(palette: SpoolUiPalette, onBack: () -> Unit, first: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { runCatching { (first ?: focus).requestFocus() } }
     Box(
         Modifier
             .fillMaxSize()

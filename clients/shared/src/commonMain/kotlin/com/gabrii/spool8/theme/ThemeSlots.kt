@@ -12,23 +12,39 @@ internal class ThemeSlots(
 ) {
     private val slots = Themes.originals.map { it.theme }.toMutableList()
     private val unread = mutableSetOf<Int>()
+    private val isRead = mutableSetOf<Int>()
+    private var canRead = false
     private var tries = 0
     private var askedMs = 0L
 
     fun at(slot: Int): FmTheme = slots[slot]
 
+    /** All three, when each was read from the FM-1 that is linked. */
+    fun all(): List<FmTheme>? = slots.toList().takeIf { isRead.size == slots.size }
+
+    /** What was read may have changed: another app can write the slots too. Until they're read again, they stay as they are. */
+    fun readAgain() {
+        if (canRead) unread += slots.indices
+    }
+
     /** The FM-1 said hello. What was read before stays till it is read again: most often it's the same FM-1. */
     fun onLinked(caps: Int) {
         unread.clear()
+        isRead.clear()
         tries = 0
-        if (caps and LcpConstants.CAP_THEME != 0) {
+        canRead = caps and LcpConstants.CAP_THEME != 0
+        if (canRead) {
             unread += slots.indices
         } else {
             Themes.originals.forEachIndexed { slot, its -> slots[slot] = its.theme }
         }
     }
 
-    fun onUnlinked() = unread.clear()
+    fun onUnlinked() {
+        unread.clear()
+        isRead.clear()
+        canRead = false
+    }
 
     /** An MSG_THEME. True when that slot's theme isn't what it was here. */
     fun onTheme(body: ByteArray): Boolean {
@@ -38,6 +54,7 @@ internal class ThemeSlots(
         val theme = FmTheme.of(List(FmTheme.WORDS) { i -> body[1 + 3 * i] + (body[2 + 3 * i].toInt() shl 7) + (body[3 + 3 * i].toInt() shl 14) })
             ?: return false
         unread -= slot
+        isRead += slot
         tries = 0
         return slots.set(slot, theme) != theme
     }

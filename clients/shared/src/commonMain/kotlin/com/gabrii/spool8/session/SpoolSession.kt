@@ -30,10 +30,15 @@ import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.mirror.SiteCores
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.AppTheme
+import com.gabrii.spool8.theme.Fm1ThemeAccess
+import com.gabrii.spool8.theme.Fm1Themes
+import com.gabrii.spool8.theme.FmTheme
 import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.ReleaseFeed
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +123,32 @@ class SpoolSession(
         }
     }
     private val loopDispatcher = LoopDispatcher(loop)
+
+    /** The FM-1's theme slots, and what is drawn in a theme that is being made. */
+    val themes: Fm1ThemeAccess = object : Fm1ThemeAccess {
+        override val slots: StateFlow<Fm1Themes> get() = engine.themes
+
+        override fun look() = loop.post { engine.readThemesAgain() }
+
+        override fun show(draft: FmTheme?) = loop.post { engine.showTheme(draft, loop.nowMs()) }
+
+        override suspend fun keep(theme: FmTheme, slot: Int): Boolean = withContext(loopDispatcher) {
+            val isThere = CompletableDeferred<Boolean>()
+            engine.keepTheme(theme, slot) { isThere.complete(it) }
+            isThere.await()
+        }
+
+        override suspend fun sample(page: Int, theme: FmTheme): MirrorPicture? = withContext(loopDispatcher) {
+            val drawn = CompletableDeferred<MirrorPicture?>()
+            engine.mirror.sample(page, theme.toBytes()) { drawn.complete(it) }
+            drawn.await()
+        }
+
+        override val display: StateFlow<AppTheme?> get() = _display.asStateFlow()
+
+        override fun setDisplay(theme: AppTheme?) = updateConfig { it.copy(displayTheme = theme) }
+    }
+    private val _display = MutableStateFlow(_config.value.displayTheme)
     private val _fm1Transport = MutableStateFlow(ActiveFm1Transport.NONE)
     private val _isFm1Taken = MutableStateFlow(false)
 
@@ -721,6 +752,7 @@ class SpoolSession(
             val prev = _config.value
             val updated = transform(prev)
             _config.value = updated
+            _display.value = updated.displayTheme
             configStore.save(updated)
             usbBridge.setSwapApcPorts(updated.swapApcPorts)
             if (!isAway) {

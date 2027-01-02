@@ -4,6 +4,7 @@ import com.gabrii.spool8.AsyncTest
 import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.asyncTest
+import com.gabrii.spool8.theme.Themes
 import kotlin.test.Test
 import kotlin.time.TimeSource
 
@@ -63,6 +64,8 @@ private suspend fun replay(what: String, file: ByteArray, next: suspend () -> Mi
     while (i < file.size) {
         val end = word() + i
         val core = next()
+        // (a theme's preview was drawn by it, before the FM-1 came back: nothing of it stays)
+        core.sample(sessions % MirrorCore.SAMPLES, Themes.POUNAMU.theme.toBytes())
         sessions++
         while (i < end) {
             val isLink = word() == 1

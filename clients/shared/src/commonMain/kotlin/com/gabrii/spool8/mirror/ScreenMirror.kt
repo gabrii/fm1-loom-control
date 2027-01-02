@@ -357,6 +357,28 @@ class ScreenMirror(
         }
     }
 
+    /**
+     * A page with a made-up song on it, in [theme] (its 48 bytes): what the FM-1's screen would look like, drawn by the app's own
+     * pages with or without an FM-1. Gives [then] null where this build of the app has none. It's the core of the edition that the
+     * FM-1 isn't: each has one FM-1's state.
+     */
+    fun sample(page: Int, theme: ByteArray, then: (MirrorPicture?) -> Unit) {
+        val edition = MirrorEdition.entries.first { cores[it] == null || cores[it] !== core }
+        withOwn(edition) { its ->
+            val words = if (its != null && its !== core && its.sample(page, theme)) its.frame(lastMs) else 0
+            then(if (words > 0) MirrorPicture().with(its!!.list, words) else null)
+        }
+    }
+
+    private fun withOwn(edition: MirrorEdition, then: (MirrorCore?) -> Unit) {
+        val its = cores[edition]
+        if (its != null) return then(its)
+        load(edition) {
+            // (one that the FM-1's screen has loaded meanwhile stays)
+            then(cores[edition] ?: it?.also { loaded -> cores[edition] = loaded })
+        }
+    }
+
     /** How its core does on this device. */
     fun facts(): MirrorFacts {
         val took = times.ofLastMinute(lastMs)

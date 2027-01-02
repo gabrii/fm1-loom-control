@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,9 @@ import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.licences.LicencesPage
 import com.gabrii.spool8.ui.projects.ProjectsScreen
+import com.gabrii.spool8.ui.themes.DisplayThemeRow
+import com.gabrii.spool8.ui.themes.ThemesScreen
+import com.gabrii.spool8.theme.AppTheme
 import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import kotlinx.coroutines.delay
@@ -78,6 +82,7 @@ enum class ControlCenterTab(val label: String) {
     DEVICES("Devices"),
     PROJECTS("Projects"),
     BACKUPS("Backups"),
+    THEMES("Themes"),
     SETTINGS("Settings"),
 }
 
@@ -86,7 +91,7 @@ internal fun firstTab(backups: BackupsState?): ControlCenterTab =
     if (backups?.unfinished.isNullOrEmpty()) ControlCenterTab.DEVICES else ControlCenterTab.BACKUPS
 
 /**
- * Focused FM-1-themed landscape Control Center with separate Devices, Projects, Backups & Settings tabs:
+ * Focused FM-1-themed landscape Control Center with separate Devices, Projects, Backups, Themes & Settings tabs:
  * - Devices: FM-1 over USB Cable or Bluetooth LE, APC Key 25 MK2 + interactive "Not showing?"
  *   troubleshooting guide, and unmistakable Start/Stop Background Bridge control.
  * - Settings: Controller behavior, meters, theme override, and typography attribution.
@@ -284,11 +289,14 @@ fun ConnectionSettingsOverlay(
 
                 ControlCenterTab.BACKUPS -> if (hub != null) BackupsScreen(hub.backups, palette, Modifier.weight(1f))
 
+                ControlCenterTab.THEMES -> if (hub != null) ThemesScreen(hub.themes, palette, Modifier.weight(1f))
+
                 ControlCenterTab.SETTINGS -> SettingsTabContent(
                     config = config,
                     palette = palette,
                     onUpdateConfig = onUpdateConfig,
                     mirrorFacts = mirrorFacts,
+                    themes = hub?.themes?.state?.collectAsState()?.value?.here ?: Themes.shipped,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1242,6 +1250,7 @@ private fun SettingsTabContent(
     palette: SpoolUiPalette,
     onUpdateConfig: ((SpoolConfig) -> SpoolConfig) -> Unit,
     mirrorFacts: (suspend () -> MirrorFacts)?,
+    themes: List<AppTheme>,
     modifier: Modifier = Modifier,
 ) {
     var showLicences by remember { mutableStateOf(false) }
@@ -1327,17 +1336,7 @@ private fun SettingsTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionCard(title = "DISPLAY, METERS & APP", palette = palette) {
-                ConfigCycleRow(
-                    label = "Display Theme",
-                    value = Themes.find(config.displayTheme)?.label ?: "Follow FM-1",
-                    palette = palette,
-                    onClick = {
-                        onUpdateConfig {
-                            val all = listOf(null, Themes.BW.id, Themes.TAPE_DECK.id, Themes.BLUEPRINT.id)
-                            it.copy(displayTheme = all[(all.indexOf(it.displayTheme) + 1) % all.size])
-                        }
-                    },
-                )
+                DisplayThemeRow(config.displayTheme, themes, palette) { its -> onUpdateConfig { it.copy(displayTheme = its) } }
                 ConfigCycleRow(
                     label = "FM-1's Screen",
                     value = if (config.showFm1Screen) "ON" else "OFF",
