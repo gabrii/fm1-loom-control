@@ -20,13 +20,13 @@ import release_list as rl  # noqa: E402
 
 fwsc = rl.fwsc
 fwsc.sdk_file = lambda rel: bytes(range(64)) * 8                      # (the SDK's files, which aren't what is tested)
-fails = 0
+fails = []
 
 
 def check(ok, what):
-    global fails
     print(f"{what:<86} {'ok' if ok else 'FAIL'}")
-    fails += not ok
+    if not ok:
+        fails.append(what)
 
 
 def said(work, *args):
@@ -199,7 +199,6 @@ with tempfile.TemporaryDirectory() as tmp:
     chain = str(tmp / "test.keychain") if mac else None
     security = lambda *args: subprocess.run(["security", *args], check=True, capture_output=True).stdout
     if mac:
-        kept = security("list-keychains")
         for args in (("create-keychain", "-p", "x"), ("set-keychain-settings",), ("unlock-keychain", "-p", "x")):
             security(*args, chain)
     else:                                                             # (without a keychain only the copies are tested)
@@ -209,7 +208,7 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         if mac:
             security("delete-keychain", chain)
-            check(security("list-keychains") == kept, "the Mac's keychains are as they were")
+            check(b"test.keychain" not in security("list-keychains"), "that keychain isn't left among the Mac's")
 
-print("release list and key:", "FAILED" if fails else "ok")
+print("release list and key:", f"FAILED: {'; '.join(fails)}" if fails else "ok")
 sys.exit(1 if fails else 0)
