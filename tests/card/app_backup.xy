@@ -1,0 +1,16 @@
+# the SD edition's backups for the companion app's tests (tests/host/app_backup_vectors.mjs): projects in slots 1 and 2,
+# then the same with the card out, when only the open one (2) is in reach
+sd build/gen/card.img
+cardin
+projnew
+bpm 101
+wait 20
+projsave 1
+projnew
+bpm 102
+wait 20
+projsave 2
+wait 300
+backup out:sd.loom8
+cardout
+backup out:nocard.loom8
