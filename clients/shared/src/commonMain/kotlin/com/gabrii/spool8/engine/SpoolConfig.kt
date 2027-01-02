@@ -1,5 +1,7 @@
 package com.gabrii.spool8.engine
 
+import com.gabrii.spool8.theme.AppTheme
+import com.gabrii.spool8.theme.ThemeCode
 import com.gabrii.spool8.theme.Themes
 
 enum class EncoderFormat(val wireName: String, val label: String) {
@@ -36,8 +38,8 @@ data class SpoolConfig(
     val keepScreenOn: Boolean = true,
     val autoReconnectBle: Boolean = true,
     val swapApcPorts: Boolean = false,
-    /** The theme that the app shows whatever the FM-1 does, by its id (AppTheme), or null to follow the FM-1. */
-    val displayTheme: String? = null,
+    /** The theme that the app shows whatever the FM-1 does, as it is now, or null to follow the FM-1. */
+    val displayTheme: AppTheme? = null,
     /** The APC's pads and buttons on a large screen, to play on. */
     val showPads: Boolean = true,
     /** The FM-1's screen in the upper knobs' place. */
@@ -81,9 +83,11 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         lastBleName = prefs.getString(KEY_LAST_BLE_NAME, null),
     )
 
-    private fun loadDisplayTheme(): String? {
-        val id = prefs.getString(KEY_DISPLAY_THEME, null) ?: return Themes.originals.getOrNull(prefs.getInt(KEY_OLD_THEME, -1))?.id
-        return id.takeIf { it != FOLLOW_FM1 }
+    private fun loadDisplayTheme(): AppTheme? {
+        val id = prefs.getString(KEY_DISPLAY_THEME, null) ?: return Themes.originals.getOrNull(prefs.getInt(KEY_OLD_THEME, -1))
+        // (its colors too: the library is read later than this, and the app is colored from the start)
+        val colors = prefs.getString(KEY_DISPLAY_COLORS, null)?.let { ThemeCode.read(it) as? ThemeCode.Read.Theme }?.theme
+        return Themes.original(id) ?: colors?.let { AppTheme(id, it) }
     }
 
     fun save(config: SpoolConfig) {
@@ -99,7 +103,8 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
                 KEY_KEEP_SCREEN_ON to config.keepScreenOn,
                 KEY_AUTO_RECONNECT_BLE to config.autoReconnectBle,
                 KEY_SWAP_APC_PORTS to config.swapApcPorts,
-                KEY_DISPLAY_THEME to (config.displayTheme ?: FOLLOW_FM1),
+                KEY_DISPLAY_THEME to (config.displayTheme?.id ?: FOLLOW_FM1),
+                KEY_DISPLAY_COLORS to config.displayTheme?.let { ThemeCode.write(it.theme) },
                 KEY_SHOW_PADS to config.showPads,
                 KEY_SHOW_FM1_SCREEN to config.showFm1Screen,
                 KEY_FM1_TRANSPORT_PREF to config.fm1TransportPreference.wireName,
@@ -122,6 +127,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         private const val KEY_AUTO_RECONNECT_BLE = "auto_reconnect_ble"
         private const val KEY_SWAP_APC_PORTS = "swap_apc_ports"
         private const val KEY_DISPLAY_THEME = "display_theme"
+        private const val KEY_DISPLAY_COLORS = "display_theme_colors"
         // (before it: 0 to 2, one of the FM-1's three themes, or -1 to follow it)
         private const val KEY_OLD_THEME = "theme_override"
         private const val FOLLOW_FM1 = "fm1"

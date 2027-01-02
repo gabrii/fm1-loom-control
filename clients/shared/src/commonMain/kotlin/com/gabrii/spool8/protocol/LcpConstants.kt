@@ -67,6 +67,8 @@ object LcpConstants {
     const val CMD_WATCH = 0x20 // 1 or 0: the screen mirror on or off; or slot, then up to 3 runs of chunks: n, lo, hi (ScreenMirror)
     const val CMD_VERSION = 0x21 // what it runs: MSG_VERSION
     const val CMD_THEME = 0x22 // a word of the theme on screen, a slot kept, the changes dropped, or THEME_READ + slot: MSG_THEME
+    const val THEME_KEEP = 0x40
+    const val THEME_DROP = 0x50
     const val THEME_READ = 0x60
     const val MENU_OPTS_ASK = 0x7F
     const val ROW_KNOB = 0x40 // a knob (its pid added) asked about as a row is, list or no list

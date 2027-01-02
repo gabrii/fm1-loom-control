@@ -102,7 +102,7 @@ internal fun Explained(text: String, palette: SpoolUiPalette, isQuiet: Boolean =
 }
 
 @Composable
-private fun OverPage(palette: SpoolUiPalette, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun OverPage(palette: SpoolUiPalette, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
