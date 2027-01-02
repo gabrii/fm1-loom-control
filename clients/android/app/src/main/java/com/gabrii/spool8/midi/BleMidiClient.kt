@@ -252,6 +252,8 @@ class BleMidiClient(
         }
     }
 
+    override val isSent: Boolean get() = writeQueue.isEmpty() && !writeInFlight
+
     override fun destroy() {
         stopScan()
         disconnect(clearTarget = true)

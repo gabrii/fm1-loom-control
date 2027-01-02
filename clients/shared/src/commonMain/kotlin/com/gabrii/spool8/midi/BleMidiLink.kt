@@ -32,6 +32,9 @@ interface BleMidiLink {
     fun connect(address: String, displayName: String? = null, isAutoReconnect: Boolean = false)
     fun disconnect(clearTarget: Boolean = true)
     fun sendMidi(message: ByteArray)
+
+    /** Nothing of it waits to go out any more, as far as the platform tells. */
+    val isSent: Boolean
     fun destroy()
 }
 

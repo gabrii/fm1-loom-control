@@ -17,6 +17,7 @@ internal class SessionLine(
     /** Looks for the FM-1 again: one that couldn't be opened as it came back isn't told of twice. */
     private val look: () -> Unit = {},
     private val count: () -> Int = { 1 },
+    private val isOut: () -> Boolean = { true },
 ) : Fm1Line {
     private val heard = ArrayDeque<ByteArray>()
     private var waiting: CancellableContinuation<Unit>? = null
@@ -30,6 +31,8 @@ internal class SessionLine(
 
     override val transport: ActiveFm1Transport get() = now()
     override val fm1s: Int get() = count()
+    override var asksAhead = openedOn == ActiveFm1Transport.BLUETOOTH
+    override val isSent: Boolean get() = isOut()
     override fun nowMs(): Long = loop.nowMs()
 
     override fun send(message: ByteArray) {

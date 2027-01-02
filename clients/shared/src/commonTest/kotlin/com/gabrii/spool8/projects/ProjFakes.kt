@@ -260,6 +260,7 @@ internal class ProjLine(
     private var isGone = false
     private val coming = mutableListOf<Pair<Long, ByteArray>>()
 
+    override var asksAhead = transport == ActiveFm1Transport.BLUETOOTH
     override fun nowMs() = clock.now
 
     override fun send(message: ByteArray) {
