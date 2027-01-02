@@ -10,6 +10,8 @@ import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.projects.LinkBackup
+import com.gabrii.spool8.update.FirmwareMaker
+import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.InstallNeed
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlinx.coroutines.flow.StateFlow
@@ -134,6 +136,8 @@ private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
     return when {
         // (one that was recovered doesn't say)
         firmware.isNotEmpty() && firmware !in LOOMS -> "This backup was made with $firmware. ${runs.name} can't read it."
+        // (LOOM-8 and SPOOL-8 count their versions apart: what it can read of LOOM-8's is asked of it, by [BackupKeeper.restore])
+        firmware == LOOM8 && runs.maker == FirmwareMaker.SPOOL8 -> null
         version != null && runs.version != null && (LoomIdentity.compare(version, runs.version) ?: 0) > 0 ->
             "This backup was made with $firmware $version, and the FM-1 has ${runs.version}. Update it first: press FIRMWARE at the top."
         else -> null
@@ -151,4 +155,12 @@ private const val FAR_AWAY = "Bluetooth lost the FM-1. The backup goes on when i
 internal const val NEEDS_BOOTLOADER =
     "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
 internal const val FROM_ANOTHER = "This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again."
-private val LOOMS = setOf("SPOOL-8", "LOOM-8")
+private const val LOOM8 = "LOOM-8"
+private val LOOMS = setOf(NAME, LOOM8)
+
+/** Why the projects of [backup] can't go to an FM-1 with [runs], which doesn't read them yet. */
+internal fun tooNew(backup: NewEntry, runs: Fm1Firmware): String {
+    val whose = listOfNotNull(backup.firmware.takeIf { it in LOOMS }, backup.version).joinToString(" ").ifEmpty { "Its firmware" }
+    return "$whose saves projects in a newer way than ${runs.name} ${runs.version.orEmpty()} reads. Nothing changed. Press FIRMWARE at the " +
+        "top: a newer ${runs.name} may read them."
+}

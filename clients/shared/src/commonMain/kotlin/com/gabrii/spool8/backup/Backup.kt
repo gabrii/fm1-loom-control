@@ -36,6 +36,8 @@ data class BackupContents(
     val isOneProject: Boolean = false,
     /** What the person should know of it before they restore it. */
     val notes: List<String> = emptyList(),
+    /** The newest [Loom8Project.format] in it: null when it has no project. */
+    val format: Int? = null,
 )
 
 open class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)

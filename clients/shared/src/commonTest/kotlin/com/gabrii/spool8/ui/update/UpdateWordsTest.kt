@@ -39,6 +39,20 @@ class UpdateWordsTest {
         assertEquals(saving.spoken(UpdateStep.SAVING), saving.copy(progress = 0.41f).spoken(UpdateStep.SAVING))
     }
 
+    @Test
+    fun aBackupIsSaidToGoBackOnlyWhereItCan() {
+        fun from(format: Int?) = LibraryEntry("b", NewEntry(EntryKind.BACKUP, "LOOM-8 9.9", "LOOM-8", "9.9", format = format), 0, 1, "")
+        val full = LibraryEntry("c", NewEntry(EntryKind.FULL_BACKUP, "LOOM-8 9.9", "LOOM-8", "9.9"), 0, 1, "")
+        for (format in listOf(null, 40)) {
+            val entry = from(format)
+            assertEquals("SPOOL-8 can take this back.", entry.saves(listOf(full, entry)))
+        }
+        val newer = from(41)
+        val once = "SPOOL-8 can take this back once it reads the projects of LOOM-8 9.9."
+        assertEquals(once, newer.saves(listOf(newer)))
+        assertEquals("$once Until then, the full backup brings everything back.", newer.saves(listOf(full, newer)))
+    }
+
     private companion object {
         val FILE = HostedFile("a", 1, "")
         val FILES = EditionFiles(FILE, FILE, FILE)

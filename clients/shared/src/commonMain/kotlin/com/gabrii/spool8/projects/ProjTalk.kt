@@ -236,11 +236,13 @@ internal class ProjTalk private constructor(private val line: Fm1Line) {
         private const val PATIENCE_MS = 60_000L
 
         /** Whether the firmware knows these messages. */
-        suspend fun isKnown(line: Fm1Line): Boolean = try {
-            ProjTalk(line).greet()
-            true
+        suspend fun isKnown(line: Fm1Line): Boolean = newestFormat(line) != null
+
+        /** The newest format of a project that the firmware reads, or null when it doesn't know these messages. */
+        suspend fun newestFormat(line: Fm1Line): Int? = try {
+            ProjTalk(line).apply { greet() }.fm1.newestFormat
         } catch (_: ProjSilence) {
-            false
+            null
         }
 
         /**

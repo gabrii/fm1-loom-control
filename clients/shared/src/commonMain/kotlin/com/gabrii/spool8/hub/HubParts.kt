@@ -13,6 +13,7 @@ import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.projects.LinkBackup
 import com.gabrii.spool8.projects.LinkProjects
+import com.gabrii.spool8.projects.ProjTalk
 import com.gabrii.spool8.projects.ProjectMover
 import com.gabrii.spool8.projects.ProjectsLink
 import com.gabrii.spool8.projects.UsbProjects
@@ -81,7 +82,7 @@ class HubParts internal constructor(
     private val fullRestore: Fm1FullRestore? = null
     private val keeper = BackupKeeper(
         scope, work, library, platform.exchange, files, backup, { line, onProgress -> LinkBackup.save(line, bank, onProgress) },
-        fullRestore ?: NoFullRestore, platform.files, platform.now, updater.state,
+        fullRestore ?: NoFullRestore, platform.files, platform.now, updater.state, ProjTalk::newestFormat,
     )
 
     val hub = SpoolHub(updater, projects, if (fullRestore != null) keeper else WithoutFullRestore(keeper, scope))

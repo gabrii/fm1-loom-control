@@ -49,6 +49,8 @@ data class NewEntry(
     val bootloader: String? = null,
     /** Of a full backup: the FM-1 it was copied from, which isn't in the file. */
     val unitId: UnitId? = null,
+    /** Of a backup: [com.gabrii.spool8.backup.BackupContents.format]. Null for anything else, and for what an older app saved. */
+    val format: Int? = null,
 )
 
 /** The number of one FM-1, its flash chip's own, in hex. It's private: as a text it doesn't say it. */

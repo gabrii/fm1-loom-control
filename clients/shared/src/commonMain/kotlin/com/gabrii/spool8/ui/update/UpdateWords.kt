@@ -1,7 +1,9 @@
 package com.gabrii.spool8.ui.update
 
+import com.gabrii.spool8.backup.Loom8Project
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
+import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
@@ -85,14 +87,21 @@ internal fun UpdateWork.stoppedAt(): String = when (step) {
     UpdateStep.RESTARTING, UpdateStep.PUTTING_BACK, UpdateStep.DONE -> "The FM-1 didn't come back"
 }
 
-/** What is in a backup that an install made first, and what it's for. */
-internal fun LibraryEntry.saves(): String = when (what.kind) {
+/** What is in a backup that an install made first, and what it's for. [all]: whatever it made. */
+internal fun LibraryEntry.saves(all: List<LibraryEntry>): String = when (what.kind) {
     EntryKind.FULL_BACKUP -> "All of the FM-1's memory. It brings ${what.name} back."
     else -> listOfNotNull(
         what.contents.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = "."),
-        "SPOOL-8 can take this back.",
+        when {
+            (what.format ?: 0) <= Loom8Project.NEWEST_FORMAT -> "SPOOL-8 can take this back."
+            all.any { it.what.kind == EntryKind.FULL_BACKUP } ->
+                "SPOOL-8 can take this back once it reads the projects of ${what.made()}. Until then, the full backup brings everything back."
+            else -> "SPOOL-8 can take this back once it reads the projects of ${what.made()}."
+        },
     ).joinToString(" ")
 }
+
+private fun NewEntry.made(): String = listOfNotNull(firmware, version).joinToString(" ")
 
 internal val UpdateSign.words: String
     get() = when (this) {

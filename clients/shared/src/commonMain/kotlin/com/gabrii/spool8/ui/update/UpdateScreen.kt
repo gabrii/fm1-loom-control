@@ -388,7 +388,7 @@ private fun Backup(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalette
     Body("What it had before is saved in the app, under Backups. Save a copy of it too: the app's own goes if the app is removed.", palette)
     work.backups.forEach { entry ->
         key(entry.id) {
-            Text(entry.saves(), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp)
+            Text(entry.saves(work.backups), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(Action("Save a copy") { model.saveCopy(entry.id) }, palette, Modifier)
                 Text(
