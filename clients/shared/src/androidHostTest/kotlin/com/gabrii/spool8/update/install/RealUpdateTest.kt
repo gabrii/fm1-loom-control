@@ -88,28 +88,33 @@ class RealUpdateTest {
     @Test
     fun aWaitingLoaderIsWrittenOnlyByAPackageThatEndsWhereItDoes() {
         needs("cc")
-        for (isFast in listOf(true, false)) {
+        val all = listOf(true, false).flatMap { isFast ->
             // (also an older LOOM-8's end, which M-VAVE's V15 has too, and V16's)
-            for (end in listOf(0x93000, 0xA9000)) {
-                val loader = loaderEndingAt(end, isFast)
-                val flash = File(dir, "other").also { run(loader, "init", it.path, "$it-image") }
-                assertEquals(end, endOf(loader, flash))
-            }
+            val others = listOf(0x93000, 0xA9000).map { end -> inBackground { checkEnd(end, isFast) } }
             val standard = Edition("FM-1_10004800", 0x97000, isFast)
             val card = Edition("FM-1_16004800", 0xAD000, isFast)
-            for ((its, other) in listOf(standard to card, card to standard)) {
-                val flash = its.waiting("waits")
-                assertEquals(its.appEnd, endOf(its.loader, flash))
-                val before = flash.readBytes()
-                val lives = listOf(listOf(its.loader, "run", flash.path), listOf(its.firmware, flash.path))
-                val refused = give(other.file, lives).exceptionOrNull() as InstallException
-                assertEquals(InstallProblem.OTHER_CUT_OFF, refused.problem)
-                assertEquals(if (its === card) MirrorEdition.SD_CARD else MirrorEdition.STANDARD, refused.edition)
-                assertContentEquals(before, flash.readBytes(), "nothing is written")
-                assertEquals(its.identity, give(its.file, lives).getOrThrow().identity)
-                assertTrue(its.isIn(flash))
-            }
+            others + listOf(standard to card, card to standard).map { (its, other) -> inBackground { checkOnlyItsOwn(its, other, isFast) } }
         }
+        for (check in all) check.get(120, TimeUnit.SECONDS)
+    }
+
+    private fun checkEnd(end: Int, isFast: Boolean) {
+        val loader = loaderEndingAt(end, isFast)
+        val flash = File(dir, "waits-$end-$isFast").also { run(loader, "init", it.path, "$it-image") }
+        assertEquals(end, endOf(loader, flash))
+    }
+
+    private fun checkOnlyItsOwn(its: Edition, other: Edition, isFast: Boolean) {
+        val flash = its.waiting("waits-${its.appEnd}-$isFast")
+        assertEquals(its.appEnd, endOf(its.loader, flash))
+        val before = flash.readBytes()
+        val lives = listOf(listOf(its.loader, "run", flash.path), listOf(its.firmware, flash.path))
+        val refused = give(other.file, lives).exceptionOrNull() as InstallException
+        assertEquals(InstallProblem.OTHER_CUT_OFF, refused.problem)
+        assertEquals(editionEndingAt(its.appEnd), refused.edition)
+        assertContentEquals(before, flash.readBytes(), "nothing is written")
+        assertEquals(its.identity, give(its.file, lives).getOrThrow().identity)
+        assertTrue(its.isIn(flash))
     }
 
     private fun endOf(loader: String, flash: File): Int? {

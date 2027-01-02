@@ -130,7 +130,12 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
                 val message = own.next(3_600_000) ?: continue
                 if (answerAsked(message)) continue
                 when {
-                    message.contentEquals(UPGRADE) -> if (takesAnUpdate) update()
+                    message.contentEquals(UPGRADE) -> if (takesAnUpdate) {
+                        do {
+                            isAskedAgain = false
+                            update()
+                        } while (isAskedAgain)
+                    }
                     message.contentEquals(READER_HELLO) -> readerName?.takeIf { loader == null }?.let {
                         own.send(READER_HELLO.copyOf(6) + "$it\u0000https://words.json".encodeToByteArray() + 0xF7.toByte())
                     }
@@ -176,6 +181,9 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     private var isFast = false
 
+    /** Asked for an update in the middle of one (chip/usb.c keeps it beside the other messages): it begins after that. */
+    private var isAskedAgain = false
+
     private suspend fun update() {
         if (loader == null) {
             if (!stage()) return
@@ -194,6 +202,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         own.pause(awayMs)
         if (!comesBack) own.pause(3_600_000)
         own.forget()
+        isAskedAgain = false
         startedAt = loop.nowMs()
         go(ActiveFm1Transport.USB)
     }
@@ -332,6 +341,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
             own.send(Fm1Frame(0x30, byteArrayOf(0) + le32(at) + le16(size) + 0).toSysEx())
             own.answer(5_000) { message ->
                 if (answerAsked(message)) return@answer null
+                if (message.contentEquals(UPGRADE)) isAskedAgain = true
                 val b = Fm1Frame.of(message)?.takeIf { it.cmd == 0x30 }?.body ?: return@answer null
                 b.takeIf { it.size == 8 + size && it.u32(1) == at && it.u16(5) == size }?.copyOfRange(8, 8 + size)
             }?.let { return it }

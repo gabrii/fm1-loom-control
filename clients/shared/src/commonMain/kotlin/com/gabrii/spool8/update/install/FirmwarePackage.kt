@@ -36,8 +36,10 @@ class FirmwarePackage private constructor(
      */
     val build: Int? by lazy {
         val app = part(FLASH)?.takeIf { it.size > APP }?.let { appBytes(image, 0, it.size - APP, flashAt = it.at) }
-        val at = app?.placeOf(BUILD) ?: return@lazy null
-        app.drop(at + BUILD.size).takeWhile { it in DIGITS }.toByteArray().decodeToString().toIntOrNull()
+        val digits = (app?.placeOf(BUILD) ?: return@lazy null) + BUILD.size
+        var end = digits
+        while (end < app.size && app[end] in DIGITS) end++
+        app.decodeToString(digits, end).toIntOrNull()
     }
 
     /** It brings felucca-bsp's update loader: only that one is asked for a fast install. */
