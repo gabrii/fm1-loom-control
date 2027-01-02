@@ -109,7 +109,7 @@ wouldn't attract children without meaning to.
 
 **Data safety**: does the app collect or share any of the required user data types? No. With that there are no more questions. (Google counts as
 collected what leaves the device. The settings, the FM-1's Bluetooth address, and the backups and projects saved in the app stay on it, unless the
-person shares one as a file. What goes to the FM-1 is notes, knobs and what they put back on it. From gabrii.com the app only gets files, SPOOL-8's
+person shares one as a file. What goes to the FM-1 is notes, knobs, the firmware they install and what they put back on it. From gabrii.com the app only gets files, SPOOL-8's
 releases, and it sends nothing about the person. GitHub, which hosts them, sees the address of the connection, as of any web page; Google asks about
 an address by what it's used for, such as finding out where somebody is, and the app and its developer use it for nothing.)
 
@@ -140,7 +140,7 @@ an address by what it's used for, such as finding out where somebody is, and the
 
 ## What the app does, for any other question
 
-- Internet permission, only to get the list of SPOOL-8's releases, and the files of the one that is installed, from gabrii.com. No account, no
+- Internet permission, only to get the list of SPOOL-8's releases, and the files of the one that is installed or runs on the FM-1, from gabrii.com. No account, no
   ads, no purchases, no analytics, no code of other companies but Google's and JetBrains' libraries for the screens.
 - It asks for Bluetooth (`BLUETOOTH_SCAN`, never for location, and `BLUETOOTH_CONNECT`) and notifications. Location is asked for only on
   Android 11, which wants it for any Bluetooth search.

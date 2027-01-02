@@ -82,6 +82,16 @@ internal class LinkedFirmware(
             )
         }
 
+        /** The same of a whole message, or of the refusal that a SPOOL-8 from before it gives. Null for any other. */
+        fun firmwareOfMessage(m: ByteArray): Fm1Firmware? {
+            if (m.size < 8 || m[1].toInt() != LcpConstants.H0 || m[2].toInt() != LcpConstants.H1 || m[3].toInt() != LcpConstants.H2) return null
+            return when (m[5].toInt()) {
+                LcpConstants.MSG_VERSION -> firmwareIn(m.copyOfRange(6, m.size - 1))
+                LcpConstants.MSG_ACK -> Fm1Firmware(FirmwareMaker.SPOOL8, SPOOL_8).takeIf { m[7].toInt() == LcpConstants.CMD_VERSION }
+                else -> null
+            }
+        }
+
         private const val NAME = 5
 
         /** A text after its length, or null when it isn't all there. */

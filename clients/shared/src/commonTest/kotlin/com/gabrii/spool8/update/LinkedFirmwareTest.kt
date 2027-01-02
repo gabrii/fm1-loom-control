@@ -10,6 +10,7 @@ import com.gabrii.spool8.lcpFrame
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.update.install.askVersion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -175,6 +176,14 @@ class LinkedFirmwareTest {
         }
         r.loop.run()
         assertNull(during)
+        linksAndSays(version(build = 201, version = "0.49"))
+        // (asked on the line itself)
+        var asked: Fm1Firmware? = null
+        CoroutineScope(Dispatchers.Unconfined).launch { r.session.fm1.use(LineUse.ALONE) { asked = askVersion() } }
+        r.loop.run()
+        assertEquals(LcpConstants.CMD_VERSION, r.wire.lcp("usb").last())
+        r.usb.says(FakeUsb.FM1, 0, version(build = 202))
+        assertEquals(CARD.copy(build = 202), asked)
         linksAndSays(version(build = 201, version = "0.49"))
         assertEquals(CARD.copy(build = 201, version = "0.49"), r.session.firmware.value)
     }
