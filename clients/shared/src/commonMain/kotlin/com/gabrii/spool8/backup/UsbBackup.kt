@@ -124,7 +124,7 @@ class UsbBackup(private val bank: SampleBank, private val card: CardFiles) : Fm1
         private val WORDS = BackupExchange.Words(saveAgain = "press Back up now again", restoreAgain = "press Restore again")
 
         /** The projects are some 20 to 90 KB, the samples up to 200, and slower. */
-        private const val BEFORE_SAMPLES = 0.25f
+        internal const val BEFORE_SAMPLES = 0.25f
 
         private const val FROM_SD_TO_STANDARD =
             "The backup comes from $NAME SD, so its samples aren't in it: they are files on the card. Its sample tracks play what " +

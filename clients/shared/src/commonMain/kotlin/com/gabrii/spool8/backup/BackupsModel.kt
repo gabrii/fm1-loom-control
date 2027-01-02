@@ -4,11 +4,12 @@ import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.hub.BUSY_ELSEWHERE
 import com.gabrii.spool8.hub.Fm1Now
 import com.gabrii.spool8.hub.NO_FM1
-import com.gabrii.spool8.hub.needsCable
 import com.gabrii.spool8.hub.whyNot
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.projects.LinkBackup
 import com.gabrii.spool8.update.InstallNeed
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlinx.coroutines.flow.StateFlow
@@ -82,6 +83,8 @@ data class BackupWork(
     val isLooking: Boolean = false,
     /** What goes back. */
     val entry: LibraryEntry? = null,
+    /** Over Bluetooth: slow, and a link that goes is waited for. */
+    val isFar: Boolean = false,
 ) {
     /** Cut off now, the FM-1 wouldn't start: nothing may lead away from the app. */
     val mustNotStop: Boolean get() = isRestore && !isLooking && entry?.what?.kind == EntryKind.FULL_BACKUP
@@ -89,13 +92,32 @@ data class BackupWork(
 
 /** Why [entry] can't be put back now, and what to do about it: null when it can. */
 fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
-    entry.what.kind != EntryKind.FULL_BACKUP -> fm1.whyNot(BACKUPS, needsCable = true) ?: entry.what.whyNotOn(fm1)
+    entry.what.kind != EntryKind.FULL_BACKUP ->
+        fm1.whyNot(BACKUPS) ?: LinkBackup.NEEDS_CABLE.takeIf { fm1.transport == ActiveFm1Transport.BLUETOOTH } ?: entry.what.whyNotOn(fm1)
     !canRestoreFully -> NO_FULL_RESTORE
     needsBootloader -> NEEDS_BOOTLOADER
     fm1.isBusyElsewhere -> BUSY_ELSEWHERE
     fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
-    fm1.transport == ActiveFm1Transport.BLUETOOTH -> needsCable(BACKUPS)
+    fm1.transport == ActiveFm1Transport.BLUETOOTH -> FULL_NEEDS_CABLE
     else -> null
+}
+
+/** What is different over Bluetooth, for the person to know before they begin: null on a cable, or when nothing can be saved now. */
+fun BackupsState.overBluetooth(): String? = when {
+    cannotSave != null || fm1.transport != ActiveFm1Transport.BLUETOOTH -> null
+    // (its samples stay on the card)
+    fm1.firmware?.edition == MirrorEdition.SD_CARD -> RESTORES_NEED_CABLE
+    else -> "$FAR_TAKES $RESTORES_NEED_CABLE"
+}
+
+/** What to do, or not, while it goes on. */
+fun BackupsState.meanwhile(work: BackupWork): String = when {
+    work.isLooking -> "Nothing changes on the FM-1 yet."
+    work.isRestore -> "Keep the cable in and the FM-1 switched on."
+    !work.isFar -> "Keep the cable in."
+    fm1.transport == ActiveFm1Transport.NONE -> FAR_AWAY
+    fm1.firmware?.edition == MirrorEdition.SD_CARD -> STAY_NEAR
+    else -> "$FAR_TAKES $STAY_NEAR"
 }
 
 /** Why the entry [id] can't be deleted now: null when it can. */
@@ -121,6 +143,11 @@ private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
 internal const val BACKUPS = "Backups"
 internal const val NO_FULL_RESTORE =
     "This app can't put a full backup back yet. Download it: M-Flasher can, in a browser on a computer."
+internal const val FULL_NEEDS_CABLE = "Putting back a full backup needs the USB cable. Connect the FM-1 with it."
+private const val RESTORES_NEED_CABLE = "To put a backup back, connect the USB cable."
+private const val FAR_TAKES = "Over Bluetooth, a backup with your samples takes about two minutes."
+private const val STAY_NEAR = "Keep the FM-1 near and switched on."
+private const val FAR_AWAY = "Bluetooth lost the FM-1. The backup goes on when it's back: keep it near and switched on."
 internal const val NEEDS_BOOTLOADER =
     "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
 internal const val FROM_ANOTHER = "This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again."

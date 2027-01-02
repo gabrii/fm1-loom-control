@@ -158,6 +158,7 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
                 Title(if (state.editions.size == 1) "${state.editions[0].title} ${offer.version}" else "SPOOL-8 ${offer.version}", palette)
                 // (on Bluetooth an earlier SPOOL-8 doesn't tell which it is: the cable does, and it isn't to choose)
                 if (canInstall && state.isOnCable && state.editions.size > 1) Editions(state, picked, palette) { picked = it }
+                if (canInstall && !state.isOnCable) Body("To install it, connect the FM-1 with the USB cable.", palette)
                 if (fm1?.isUpdating != true) {
                     if (edition != null) state.notices[edition]?.let { Body(it, palette) }
                     offer.notes.forEach { Point(it, palette) }

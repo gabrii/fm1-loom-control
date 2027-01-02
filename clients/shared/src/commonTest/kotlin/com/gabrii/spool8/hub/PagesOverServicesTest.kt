@@ -57,7 +57,7 @@ class PagesOverServicesTest {
         private val link = LinkProjects(bank::names)
         private val usb = UsbProjects(bank, card)
         val projects = ProjectMover(scope, work, library, exchange, files, { ProjectsLink.on(it, link, usb) }, { nowMs })
-        val backups = BackupKeeper(scope, work, library, exchange, files, backup, NoFullRestore, store, { nowMs })
+        val backups = BackupKeeper(scope, work, library, exchange, files, backup, { _, _ -> error("Not asked") }, NoFullRestore, store, { nowMs })
 
         suspend fun take(name: String, file: ByteArray) {
             exchange.toTake = TakenFile(name, file)
