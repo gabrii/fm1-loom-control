@@ -76,6 +76,13 @@ endorsed by or derived from teenage engineering; the name is only used descripti
 - wasm3, which the companion app draws other releases' pages with (`clients/mirror/wasm3/`): MIT License, Copyright (c) 2019
   Steven Massey, Volodymyr Shymanskyy (`clients/mirror/wasm3/LICENSE`, and in the app
   `clients/shared/src/commonMain/composeResources/files/wasm3-LICENSE.txt`).
+- The libraries in the companion app's builds, and what is in them, each with its notice in
+  `clients/shared/src/commonMain/composeResources/files/`, which the app shows under Settings, Licenses
+  (`ui/licences/Notices.kt` lists them all, and `LicencesTest` fails when a build has a library that isn't there): Kotlin with
+  its kotlinx libraries, Compose Multiplatform, Skiko and AndroidX (Apache-2.0); with Skiko, on the iPhone and in the browser,
+  Skia and libwebp (BSD-3-Clause), HarfBuzz and Expat (MIT), ICU (Unicode License), libjpeg-turbo (IJG and BSD), libpng and zlib
+  (their own licences), on the iPhone Adobe's DNG SDK (its own licence), and in the browser FreeType (the FreeType License,
+  not the GPL it can also be had under); js-joda (BSD-3-Clause), Emscripten and musl (MIT) in the browser.
 - JieLi's AC79 SDK (Apache-2.0; not part of this tree: see `BUILDING.md`): the package tool (fm1-base's
   `tools/fm1pkg_make.py`) uses three of its files. No JieLi library is linked: Bluetooth runs on fm1-base's own
   stack (fm1.toml `ble_stack = "own"`), and the build checks that nothing of JieLi's is in. The radio's tables and
