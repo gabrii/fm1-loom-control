@@ -42,10 +42,7 @@ class ReleaseFeed(
         val before = load()
         try {
             val bytes = fetcher.get(at + LIST_FILE) { if (it > ReleaseList.MAX_LIST) throw FetchException(null, NOT_OURS) }
-            val signatures = if (keys.isEmpty()) emptyList() else {
-                fetcher.get(at + SIGNATURE_FILE) { if (it > MAX_SIGNATURES) throw FetchException(null, NOT_OURS) }
-                    .decodeToString().lines().filter { it.isNotBlank() }
-            }
+            val signatures = if (keys.isEmpty()) emptyList() else signatures()
             when (val read = read(bytes, signatures)) {
                 ReadList.Wrong -> ReleaseNews(before, error = NOT_OURS)
                 is ReadList.ForNewerApps -> ReleaseNews(before, isForNewerApps = read.serial > (before?.serial ?: 0))
@@ -61,6 +58,14 @@ class ReleaseFeed(
         } catch (e: FetchException) {
             ReleaseNews(before, error = e.message)
         }
+    }
+
+    /** None when the list isn't signed (yet). */
+    private suspend fun signatures(): List<String> = try {
+        fetcher.get(at + SIGNATURE_FILE) { if (it > MAX_SIGNATURES) throw FetchException(null, NOT_OURS) }
+            .decodeToString().lines().filter { it.isNotBlank() }
+    } catch (e: FetchException) {
+        if (e.status == 404) emptyList() else throw e
     }
 
     /** What an install writes, both files whole and checked. [onPart] has how much came, from 0 to 1. */

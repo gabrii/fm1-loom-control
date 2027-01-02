@@ -2,7 +2,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0
      The privacy policy of the app and of this site, which the stores and the app's Settings link to. tools/make_installer_pages.py
      fills in {{...}}: the header, the footer and most of the styles are index.html's. What it says has to stay true: what the app
-     keeps is in SpoolConfig.kt, what it may do in clients/android/app/src/main/AndroidManifest.xml. -->
+     keeps is in SpoolConfig.kt and in its FileStore (Library.kt), what it may do in the AndroidManifest.xml of clients/android/app/src/main
+     and of clients/shared/src/androidMain. It goes to the site with the release whose apps do what it says: .agents/skills/release-spool-8. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -30,12 +31,12 @@
   <p class="small">This is the privacy policy of the SPOOL-8 app, on Android, iPhone, iPad and in a browser, and of the site gabrii.com/spool. In force since January 1, 2027.</p>
 
   <h2>What the app sends</h2>
-  <p>The app talks to your FM-1, over Bluetooth or a USB cable, and to your APC Key 25 MK2, over USB. What it sends them is music: notes, knobs, steps and lights. It goes straight from your device to theirs, with no server in between. The app sends nothing to its developer or to anybody else. On Android it doesn't even ask for access to the internet.</p>
+  <p>The app talks to your FM-1, over Bluetooth or a USB cable, and to your APC Key 25 MK2, over USB. What it sends them is music: notes, knobs, steps and lights. It goes straight from your device to theirs, with no server in between. The app sends nothing about you to its developer or to anybody else. It gets the list of SPOOL-8's releases, and the files of the one you install, from gabrii.com. As with any web page, GitHub, which hosts it, sees the address of your connection.</p>
 
   <h2>What the app keeps</h2>
-  <p>On your device only: your settings in the app, and the name and Bluetooth address of the last FM-1 it was linked to, so that it finds it again. Your projects, presets and samples stay on the FM-1.</p>
-  <p>If you let Android or iOS back up your apps, these settings can be part of that backup, in your own Google or Apple account.</p>
-  <p>To delete them, uninstall the app or clear its data. In a browser, clear the data of the site gabrii.com.</p>
+  <p>On your device only: your settings in the app, the name and Bluetooth address of the last FM-1 it was linked to, so that it finds it again, and the backups and projects you save in the app. You can save or share each of them as a file, and where that file goes is up to you. What you don't save in the app stays on the FM-1.</p>
+  <p>If you let Android or iOS back up your apps, your settings can be part of that backup, in your own Google or Apple account. Your backups and projects are not meant to be: Android leaves them out, also when you move to a new phone, and on an iPhone or iPad the app asks iOS to leave them out.</p>
+  <p>To delete all of this, uninstall the app or clear its data. In a browser, clear the data of the site gabrii.com. Your backups and projects in the app go with it, so save the ones you want to keep as files first.</p>
 
   <h2>What the app asks you to allow</h2>
   <ul>
@@ -50,8 +51,8 @@
 
   <h2>This site</h2>
   <ul>
-    <li>It sets no cookies and counts no visits. It remembers in your browser which USB port your FM-1 is on and whether an install was under way, and the browser version of the app keeps its settings and its own files there.</li>
-    <li>Installing, backing up and restoring happen in your browser. A backup is saved as a file on your computer, and your projects and samples are never uploaded.</li>
+    <li>It sets no cookies and counts no visits. It remembers in your browser which USB port your FM-1 is on and whether an install was under way, and the browser version of the app keeps its settings, its own files and what you save in it there.</li>
+    <li>Installing, backing up and restoring happen in your browser. A backup made on this site's pages is saved as a file on your computer. One made in the browser version of the app stays in your browser until you download it. Your projects and samples are never uploaded.</li>
     <li>It is hosted by GitHub, which keeps visitors' IP addresses for security (<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>).</li>
     <li>The manual has a video from YouTube in it. Opening that page connects your browser to YouTube (<a href="https://policies.google.com/privacy">Google's privacy policy</a>).</li>
   </ul>
