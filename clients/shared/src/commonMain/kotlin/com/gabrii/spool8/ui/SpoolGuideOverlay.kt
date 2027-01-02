@@ -115,8 +115,8 @@ private enum class OverviewZone(
     KNOBS("8 Encoders (K1–K8)", "K1–K4: Master, Select, Presets, Algorithm · K5–K8: Always mirror FM-1", GuideTab.KNOBS),
     FM1_SCREEN(
         "The FM-1's Screen",
-        "The small screen at the top right is a button: it shows the FM-1's page over its four knobs, and all eight knobs again. Swipe over the " +
-            "page, or tap a name beside it, to go to another one. SEL opens its menu.",
+        "The FM-1's page is over its four knobs; the button with a small screen, at the top right, shows all eight knobs instead. Swipe over " +
+            "the page, or tap a name beside it, to go to another one. SEL opens its menu.",
         null,
         isOfScreen = true,
     ),
@@ -124,6 +124,13 @@ private enum class OverviewZone(
         "Tap to Change It",
         "On top of the main screen, tap the button (SEQ, ENV..), the page, the preset or the engine to choose another one. On a track, " +
             "the headphones solo it and the speaker mutes it.",
+        null,
+        isOfScreen = true,
+    ),
+    PROJECTS(
+        "Projects, Backups & Firmware",
+        "Tap the link (USB or BLE) at the top right. Projects and Backups are pages there, and FIRMWARE, over them, installs SPOOL-8 or a " +
+            "newer one: an arrow beside the link says when there is one.",
         null,
         isOfScreen = true,
     ),
@@ -896,7 +903,7 @@ private fun ApcHardwareCanvas(
                 OverviewZone.BOTTOM -> m.bottomZoneRect
                 OverviewZone.KNOBS -> m.knobsZoneRect
                 OverviewZone.RIGHT_CTRL -> m.rightCtrlZoneRect
-                OverviewZone.ON_SCREEN, OverviewZone.KEYBOARD, OverviewZone.FM1_SCREEN, OverviewZone.HEADER -> Rect.Zero
+                OverviewZone.ON_SCREEN, OverviewZone.KEYBOARD, OverviewZone.FM1_SCREEN, OverviewZone.HEADER, OverviewZone.PROJECTS -> Rect.Zero
             }
             drawRoundRect(
                 color = accent.copy(alpha = 0.13f),
