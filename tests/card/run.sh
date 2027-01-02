@@ -33,6 +33,11 @@ if grep -q FAIL build/card/proj.txt; then grep FAIL build/card/proj.txt; exit 1;
 grep -c "  ok" build/card/proj.txt | sed "s/^/proj.xy: /; s/$/ checks ok/"
 grep -q "^SPOOL-8 SD" build/card/ident.txt && grep -q "github.com/gabrii/SPOOL-8" build/card/ident.txt \
     || { echo "FAIL the card's IDENT.TXT"; exit 1; }   # (proj.xy got it)
+# a restore refused or cut off (tests/card/restcut.xy)
+"$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
+app/build/host/loom-card_host tests/card/restcut.xy build/card > build/card/restcut.txt 2>&1 || { cat build/card/restcut.txt; exit 1; }
+if grep -q FAIL build/card/restcut.txt; then grep FAIL build/card/restcut.txt; exit 1; fi
+grep -c "  ok" build/card/restcut.txt | sed "s/^/restcut.xy: /; s/$/ checks ok/"
 "$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
 app/build/host/loom-card_host tests/card/projback.xy build/card > build/card/projback.txt 2>&1 || { cat build/card/projback.txt; exit 1; }
 if grep -q FAIL build/card/projback.txt; then grep FAIL build/card/projback.txt; exit 1; fi
@@ -245,6 +250,13 @@ app/build/host/loom-card_host tests/card/multi2.xy build/card > build/card/multi
 if grep -q FAIL build/card/multi2.txt; then grep FAIL build/card/multi2.txt; exit 1; fi
 grep -c "  ok" build/card/multi2.txt | sed "s/^/multi2.xy: /; s/$/ checks ok/"
 "$PY" tests/card/check_multi2.py build/card
+# single projects over SysEx (app/projio.c): none lost or mixed, the power or the card gone at any write
+FM1B_HOST_NOR=1 ./build.sh --card --host >/dev/null
+"$PY" tests/host/projects_test.py app/build/host/loom-card_host_nor build/card/projects > build/card/projects.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects.txt; exit 1; }
+grep -c "^  ok" build/card/projects.txt | sed "s/^/projects: /; s/$/ checks ok/"
+"$PY" tests/host/projects_fork_test.py app/build/host/loom-card_host_nor build/card/projects-fork > build/card/projects_fork.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects_fork.txt; exit 1; }
 # the card samples page in Chrome against this simulator (skipped without Playwright)
 if command -v node >/dev/null; then
     node tests/host/card_samples_page.mjs app/build/host/loom-card_host "$PY" > build/card/page.txt 2>&1 || { cat build/card/page.txt; exit 1; }

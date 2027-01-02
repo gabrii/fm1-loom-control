@@ -44,4 +44,5 @@ static void cs_mkdirs(void) {}
 static int csm_give_up_all(void) { return 0; }
 int cse_chunks_dump(int j, int want, uint32_t *o, int max);
 static int pack_path(const char *src, int codec, char *o) { return (void)src, (void)codec, (void)o, -1; }
+static const char *tab_path(const char *name) { return name; }
 #endif
