@@ -178,9 +178,10 @@ static void gl_pen_to(int down, float x0, float y0, float x, float y, uint16_t c
 
 static int gl_face(const loom_font_t *f)
 {
-    static const loom_font_t *const F[] = {&LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_L, &LFONT_L18, &LFONT_L20};
+    static const loom_font_t *const F[] = {&LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_L, &LFONT_L18, &LFONT_L20,
+                                          &LFONT_XXS};
     int i = 0;
-    while (i < 6 && F[i] != f)
+    while (i < 7 && F[i] != f)
         i++;
     return i;
 }

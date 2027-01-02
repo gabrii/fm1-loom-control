@@ -184,7 +184,7 @@ extern const char data_seg[] __asm("__dso_handle") __attribute__((visibility("hi
 API uintptr_t mir_seen[4096];                        /* (reads of what no chunk has: tests/mirror/run.py names them) */
 /* the parts of the FM-1's structures that each side has for itself: the ink, the theme, the drawing's checks, pointers */
 static const struct { const void *p; uint32_t n; } OWN[] = {
-    {&ui.k_n, 6}, {&ui.th, sizeof ui.th}, {&ui.bd, sizeof ui.bd}, {&ui.mr0, sizeof ui.mr0}, {&ui.frame, sizeof ui.frame},
+    {&ui.k_n, 8}, {&ui.th, sizeof ui.th}, {&ui.bd, sizeof ui.bd}, {&ui.mr0, sizeof ui.mr0}, {&ui.frame, sizeof ui.frame},
     {&ui.k_tp, sizeof ui.k_tp}, {&ui.mdr, 1}, {ui.sig, sizeof ui.sig}, {&seq.P, sizeof seq.P}, {&seq.par, sizeof seq.par},
 };
 API uint32_t mir_stats[2];                           /* frames left halfway, the most reads of one */

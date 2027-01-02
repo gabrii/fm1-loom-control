@@ -24,6 +24,19 @@ class MirrorPictureTest {
         assertTrue(says.message === says.and(page(7, 5, 5, 5, 5)).message)
         assertEquals(null, says.and(header()).message)
     }
+
+    @Test
+    fun aPageTallerThanTheOthersIsShownToItsFoot() {
+        fun band(y: Int, h: Int) = shortArrayOf(1, 5, 0, y.toShort(), 240, h.toShort(), 0)
+        val cleared = shortArrayOf(1, 5, 0, 0, 240, 240, 0)
+        val steps = MirrorPicture().and(cleared + header() + band(20, 124) + band(144, 14) + band(224, 16))
+        assertEquals(158, steps.pageBottom)
+        // (Grid, a melody's: its picture, the line under it, the hints)
+        val grid = steps.and(cleared + header() + band(20, 166) + band(186, 13) + band(225, 15))
+        assertEquals(199, grid.pageBottom)
+        assertEquals(158, grid.and(cleared + header() + band(20, 124) + band(144, 14) + band(224, 16)).pageBottom)
+        assertEquals(158, MirrorPicture().pageBottom)
+    }
 }
 
 /** When the mirror asks, which core it takes, what it says of itself, and when it starts over: with cores that draw one region. */

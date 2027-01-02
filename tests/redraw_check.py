@@ -9,7 +9,8 @@ import sys
 from pathlib import Path
 from PIL import Image, ImageChops
 
-PAIRS = ("mute", "hold", "debug", "table", "conductor", "missing", "name", "weavenum", "voices", "weavestep", "bar")
+PAIRS = ("mute", "hold", "debug", "table", "conductor", "missing", "name", "weavenum", "voices", "weavestep", "bar",
+         "gridlen", "gridlock", "gridgate")
 MAIN = (0, 20, 240, 150)        # the page's own picture (under the header, over the knobs)
 TOP = 38                        # the pump's line without a duck
 DIP = 8                         # columns a dip may have at most, so soon after the page opened

@@ -441,10 +441,11 @@ static uint32_t ctl_put_str(uint8_t *dst, const char *s, uint32_t max)
 
 /* ---- Always-mirrored Row 2 + FM-1 Top 4 Encoders (Row 1) ---- */
 /* Map internal PAGE_NAME enum to stable LCP v1 wire page IDs
- * (P_EUC=38, Record Settings=39, Held Step=40, P_NOFX=41, P_CHORDS=42) */
+ * (P_EUC=38, Record Settings=39, Held Step=40, P_NOFX=41, P_CHORDS=42, P_GRID=43) */
 static uint8_t ctl_wire_page(uint8_t p)
 {
-    return p < P_EUC ? p : p == P_EUC ? 38u : p == P_NOFX ? 41u : p == P_CHORDS ? 42u : (uint8_t)(p - 1u - (p > P_CHORDS));
+    return p < P_EUC ? p : p == P_EUC ? 38u : p == P_GRID ? 43u : p == P_NOFX ? 41u : p == P_CHORDS ? 42u
+         : (uint8_t)(p - 2u - (p > P_CHORDS));
 }
 
 static uint8_t ctl_r2_page(void)
@@ -2264,6 +2265,8 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         } else if (a[0] == 7u) {
             if (mod_sel()) {
                 ctl_show_mod();
+            } else if (ui.page == P_GRID && !lst.open) {   /* (SEQ itself turns Free Play on there) */
+                ctl_show_page(P_STEPS);
             } else if (ui.page != P_STEPS) {
                 button_up(B_SEQ);
             }

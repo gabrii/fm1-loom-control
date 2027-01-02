@@ -1,0 +1,81 @@
+# Grid with a step of five to eight notes, and with the chord pads in free play. tests/gridwide_check.py reads the
+# pictures: the eight notes are the lower four and the upper four together, and a pad's chord is its notes played by hand
+wait 350
+master 0
+trkname 2 sub
+track 2
+turn SELECT 3
+expect page Grid
+# the view set by KNOB 4, so that it stays where it is: C3 up
+notes 2 1 1 2 100 60
+wait 60
+turn K4 -5
+turn K4 5
+wait 1800
+notes 2 1 1 6.5 100 60 62 64 65 67 69 71 72
+notes 2 1 9 0.5 100 61 63 66 68 70
+wait 60
+shot wide8.png
+notes 2 1 1 6.5 100 60 62 64 65
+notes 2 1 9 0.5 100 61 63
+wait 60
+shot low4.png
+notes 2 1 1 6.5 100 67 69 71 72
+notes 2 1 9 0.5 100 66 68 70
+wait 60
+shot high4.png
+# the other type, and notes over and under the view
+notes 2 1 1 6.5 100 60 62 64 65 67 69 71 72
+notes 2 1 5 1 100 24 26 29 31 33 36
+notes 2 1 12 1 100 96 98 101 103 105 108
+wait 60
+shot wide_out.png
+large 1
+wait 60
+shot wide_large.png
+large 0
+# chord mode on the wide step: its notes, as on Steps
+key w0 down
+wait 30
+tap SEQ
+wait 30
+key w0 up
+wait 200
+shot wide_chordmode.png
+tap SEQ
+wait 60
+# a chord pad held in free play (pop's second chord), then the same three notes played by hand with the set off
+track 3
+knob 3 engine knit
+tap ARP
+turn SELECT 1
+expect page Chords
+turn K1 1
+tap SEQ
+expect page Grid
+tap SEQ
+wait 1800
+key 1 down
+wait 400
+expect heldnotes 3 55 59 62
+shot pad.png
+key 1 up
+wait 200
+tap ARP
+expect page Chords
+turn K1 -1
+tap SEQ
+expect page Grid
+tap SEQ
+wait 1800
+key 2 down
+key 6 down
+key 9 down
+wait 400
+expect heldnotes 3 55 59 62
+shot hand.png
+key 2 up
+key 6 up
+key 9 up
+wait 200
+shot none.png

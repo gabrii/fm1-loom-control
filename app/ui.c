@@ -1248,21 +1248,19 @@ static void step_toggle(int i)
         step_fresh_if_empty(st);
         step_say(s, kit_has(st, ui.dsound + 1));
     } else if (step_empty(st)) {
-        uint8_t one = 0, two[2];
         if (trk == AUX_PUNCH) {
             if (!ui.rem_fx) {
                 say_no_bb(S_NO_EFFECT_YET, S_CHOOSE_ONE_ON_EDIT_FIRST);
                 return;
             }
-            one = ui.rem_fx;
-        } else if (!is_aux(trk) && step_player(trk, cur_pat(trk), s) == PL_RAND)
-            one = ui.nrem ? ui.rem[0] : 60;      /* (a random slot's note only sets its register: the pitch is drawn) */
-        two[0] = one;
-        two[1] = (uint8_t)(((one - 1) ^ PX_MEL) + 1);   /* (the throw at both groups: white 16 on Throws) */
-        if (one)
-            step_set_notes(st, two, trk == AUX_PUNCH && ui.px_mode & PXB_ON ? 2 : 1, 100);
-        else
-            step_set_notes(st, ui.rem, ui.nrem ? ui.nrem : 1, 100);
+            const uint8_t two[2] = {ui.rem_fx, (uint8_t)(((ui.rem_fx - 1) ^ PX_MEL) + 1)};
+            step_set_notes(st, two, ui.px_mode & PXB_ON ? 2 : 1, 100);
+        } else {
+            const uint8_t *notes;
+            const int player = is_aux(trk) ? PL_OFF : step_player(trk, cur_pat(trk), s);
+            const int count = remembered_step_notes(player, &notes);
+            step_set_notes(st, notes, count, 100);
+        }
         step_say(s, 1);
     } else {
         memset(st, 0, sizeof *st);
@@ -2545,9 +2543,10 @@ static int page_btn_held(int b)
 }
 static int tk_take(int k, int trk, int note);   /* (below: the keys on time) */
 static uint8_t pad_key;      /* key_down's press is a MIDI pad's (pads_in): a step, in free play too */
-static int free_keys(void)   /* free play on Steps, SEQ not held and not recording: the keys a keyboard */
+static int free_keys(void)   /* Free Play keys on Steps and Grid */
 {
-    return ui.freeplay && !pad_key && ui.page == P_STEPS && !is_aux(sel_trk()) && !(ui.btn >> B_SEQ & 1u) && !ui.rec_armed &&
+    return ui.freeplay && !pad_key && step_note_page(ui.page) && !is_aux(sel_trk()) &&
+           !(ui.btn >> B_SEQ & 1u) && !ui.rec_armed &&
            !seq.rec && !seq.rec_wait;
 }
 /* where key_down(k) goes now: KM_PLAY keyboard_down, KM_STEPCHORD the chord editor; KM_NONE the key has a job of the page's
@@ -2573,7 +2572,7 @@ static int key_free(int k)
             return KM_PLAY;
         if (pat_none(trk))
             return KM_NONE;
-        if (p == P_STEPS && ui.chordmode && !is_drum(trk))
+        if (step_note_page(p) && ui.chordmode && !is_drum(trk))
             return KM_STEPCHORD;
         if (b >= 0 && is_drum(trk) && (ui.btn >> B_SEQ & 1u) && !ui.held && !ui.rec_armed && !seq.rec && !seq.rec_wait)
             return KM_NONE;                      /* (a kit, SEQ held: a black key picks its sound, silent: key_down) */
@@ -3045,7 +3044,7 @@ static void key_down(int k)
             say_no_bb(S_NO_PATTERN, S_TURN_KNOB_1);
             return;
         }
-        if (p == P_STEPS && ui.chordmode && !is_drum(trk)) {   /* chord mode: a key writes the chord */
+        if (step_note_page(p) && ui.chordmode && !is_drum(trk)) {   /* chord mode: a key writes the chord */
             int note = key_note(k);
             if (is_pad(k)) {
                 pad_press(k, KM_STEPCHORD);
@@ -3413,7 +3412,7 @@ static void page_button(int b)
         ui.held = 0;
         return;
     }
-    if (b == B_SEQ && ui.page == P_STEPS && !ui.held && is_seqt(sel_trk()) && !is_aux(sel_trk())) {
+    if (b == B_SEQ && step_note_page(ui.page) && !ui.held && is_seqt(sel_trk()) && !is_aux(sel_trk())) {
         ui.freeplay = (uint8_t)!ui.freeplay;     /* free play: the keys play, the steps stay shown (SEQ blinks) */
         say_bb(S_FREE_PLAY, ui.freeplay ? S_ON_2 : S_OFF);
         return;
@@ -3530,7 +3529,7 @@ static void button_up(int b)
             break;
         int d = b == B_OCTUP ? 1 : -1;
         char t[12];
-        if (!(ui.chordmode && ui.page == P_STEPS)) {   /* chord mode: fall through to keyboard octave */
+        if (!(ui.chordmode && step_note_page(ui.page))) {   /* chord mode: fall through to keyboard octave */
             if (ui.held && steps_page(ui.page) && is_seqt(sel_trk())) {   /* a step held: to the step before or after */
                 if (!ui.sel_steps)
                     step_move(d);
@@ -3785,6 +3784,13 @@ static void steps_knob(int k, int32_t e, int32_t clicks)
         return;
     if (k == 0) {
         pattern_step(trk, (int)e);
+        return;
+    }
+    if (k == 3 && ui.page == P_GRID && !is_drum(trk)) {   /* the notes Grid shows */
+        char t[16];
+        ui.grid_low[trk] = (uint8_t)clampi(grid_low_note(trk) + e, GRID_LOW_MIN, GRID_LOW_MAX);
+        grid_range(ui.grid_low[trk], t);
+        say(T(VIEW_PITCH), t);
         return;
     }
     if (pat_none(trk))                           /* (no pattern: nothing else to set) */
@@ -5087,6 +5093,10 @@ static void knob_do(int k, int32_t e)
     switch (ui.page) {
     case P_ARRANGE: arrange_knob(k, e); return;
     case P_SONG:    song_knob(k, e); return;
+    case P_GRID:
+        if (proj.trk_sel >= NTRK)                /* (no Grid there) */
+            return;
+        /* fall through */
     case P_STEPS:   steps_knob(k, e, one); return;
     case P_BAR:     bar_knob(k, e); return;
     case P_EUC:     eu_knob(k, e); return;
@@ -5261,7 +5271,7 @@ static void presets(int32_t e)
             say(T(SOUND), nm_at(DL_SOUND_NAME, ui.dsound));
         }
         break;
-    case P_STEPS: case P_BAR:
+    case P_STEPS: case P_BAR: case P_GRID:
         if (is_drum(trk) && ui.held && kit_mask(pst(tpat(trk), step_shown(ui.held_first)))) {
             uint32_t m = kit_mask(pst(tpat(trk), step_shown(ui.held_first)));   /* a step held: its sounds in turn
                                                                                   * (the knobs reach the one shown) */
@@ -6773,6 +6783,14 @@ static void after_load(void)
     ui.lockpg = 0;
     ui.chordmode = 0;
     ui.bar = 0;
+    memset(ui.grid_low, 0, sizeof ui.grid_low);
+    if (ui.page == P_GRID && proj.trk_sel >= NTRK) {
+        if (mod_sel()) {
+            ui.mod_from = P_GRID;
+            ui.page = P_MOD;
+        } else
+            ui.page = P_STEPS;
+    }
 }
 #if LOOM_CARD
 /* a project just opened (or the FM-1 started) whose slice starts are not in the flash yet: the header says so until they
@@ -7719,7 +7737,7 @@ static void input(void)
                 ui.btn_used |= m;
                 continue;
             }
-            if (!lst.step_sel && ui.page == P_STEPS && i == B_SEQ && is_seqt(sel_trk()) && !is_drum(sel_trk()) &&
+            if (!lst.step_sel && step_note_page(ui.page) && i == B_SEQ && is_seqt(sel_trk()) && !is_drum(sel_trk()) &&
                 (ui.held || ui.chordmode)) {   /* a tap toggles chord mode; on, it writes past the step's own
                                                * release too, until a tap turns it off again */
                 const int trk = sel_trk();
@@ -9061,12 +9079,11 @@ void ui_frame(void)
     sl_tick();
     tk_predict();
     bt_poll();
-    if (ui.freeplay && (ui.page != P_STEPS || !is_seqt(sel_trk()) || is_aux(sel_trk())))
-        ui.freeplay = 0;                         /* (free play lives on Steps: any way off it ends it) */
-    if (ui.chordmode && (ui.page != P_STEPS || !is_seqt(sel_trk()) || is_drum(sel_trk()) ||
+    if (ui.freeplay && (!step_note_page(ui.page) || !is_seqt(sel_trk()) || is_aux(sel_trk())))
+        ui.freeplay = 0;                         /* (free play lives on Steps and Grid) */
+    if (ui.chordmode && (!step_note_page(ui.page) || !is_seqt(sel_trk()) || is_drum(sel_trk()) ||
                          chord_uses_pool(sel_trk()) != ui.chord_pool)) {
-        ui.chordmode = 0;                        /* (chord mode lives on a melodic track's Steps page only: any way off
-                                                  * it, SELECT to Bar, an engine turned kit, ends it) */
+        ui.chordmode = 0;                        /* (chord mode lives on melodic Steps and Grid) */
         ui.chord_pool = 0;
     }
     if (playing() != ui.playing) {

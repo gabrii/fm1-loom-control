@@ -137,7 +137,7 @@ Each button opens a group of pages, and you turn **SELECT** to go through them. 
 
 | Button | Pages |
 | --- | --- |
-| **SEQ** | The pattern's steps, then Feel and Euclid |
+| **SEQ** | The pattern's steps, then Feel, Euclid and Grid |
 | **EDIT** | The sound: the engine's knobs, then how the notes play and the output |
 | **ENV** | The envelopes and the filter |
 | **LFO** | The track's LFO |
@@ -184,6 +184,23 @@ Hold **SEL** and press **PLAY** to silence every note at once. The song keeps ru
 ## Steps
 
 Press **SEQ** to write a track's patterns. The 16 cells are one bar, and the white keys are those cells. If the pattern is longer than a bar, press **OCT+** and **OCT−** to move through it.
+
+### Grid
+
+On a drum or melodic track, press **SEQ** and turn **SELECT** to `Grid`. Use the same editing gestures as on Steps.
+
+On drums, each row is a sound. The selected sound's row is highlighted. Symbols on hits show conditions and tricks,
+and a plus means several modifiers. Red dots mark parameter locks. A dot above a column belongs to the whole step:
+white for a condition or a trick, red for a lock. Small outlines are hits that Euclid adds. If a sound has a shorter
+length of its own, its row ends there.
+
+<img src="img/screen-grid-drums.png" width="240" alt="Drum Grid with a selected sound, modifier symbols on hits and red parameter lock markers" title="Drum Grid">
+
+On melodic tracks, Grid shows a piano roll. Bright marks show where notes start, and shaded bars show their sustain.
+Turn **KNOB 4** to scroll the pitch range. White chevrons mark note starts outside the view. The colored keys and rows
+are the notes a press will write. While you play along (tap **SEQ**), they are the keys you hold.
+
+<img src="img/screen-grid-melody.png" width="240" alt="Melodic Grid with piano keys, highlighted pitches and notes extending across several steps" title="Melodic Grid">
 
 ### Write notes
 
@@ -1493,11 +1510,11 @@ The notes work on any page. LATCH on the Throws page applies to them too, and if
 
 You can use the pads of a controller as the 16 step keys. In the controller's own app, set the pads to notes 96 to 111 on channel 11. Note 96 is white key 1, and 111 is white key 16.
 
-The pads then do what the white keys do on the Steps page. Tap a pad to turn its step on or off, or hold it and turn a knob to change that step. To put a chord on a step, play the chord on your keyboard and then tap the pad. Your keyboard needs to be on the channel of the track you're looking at.
+The pads then do what the white keys do on Steps and Grid. Tap a pad to turn its step on or off, or hold it and turn a knob to change that step. To put a chord on a step, play the chord on your keyboard and then tap the pad. Your keyboard needs to be on the channel of the track you're looking at.
 
-To play the FM-1's keys and place steps with the pads at the same time, tap **SEQ** on the Steps page. **SEQ** blinks and the keys play notes, while the pads stay on the steps. Tap **SEQ** again to go back.
+To play the FM-1's keys and place steps with the pads at the same time, tap **SEQ** on Steps or Grid. **SEQ** blinks and the keys play notes, while the pads stay on the steps. Tap **SEQ** again to go back.
 
-The pads also work on the MOD track's page and on a kit's pages under **EDIT**, where the white keys are steps too. They do nothing on other pages, or while you're recording on the Steps page. If you set a track to channel 11, the notes play that track instead.
+The pads also work on the MOD track's page and on a kit's pages under **EDIT**, where the white keys are steps too. The pads are inactive on pages without step keys and while recording on Steps or Grid. If you set a track to channel 11, the notes play that track instead.
 
 ### Clock
 
@@ -1672,6 +1689,8 @@ Turn **SELECT** to go from one page to the next, in this order.
 | **SEQ** | Steps | pattern, length, scale, direction |
 | | Feel | groove, gate, rotate, ramp |
 | | Euclid | pulses, length, offset, velocity |
+| | Grid | pattern, length, scale, direction (drums) |
+| | Grid | pattern, length, scale, view pitch (melodic) |
 | **SEQ**, step held | Step | velocity, length, chance, pitch |
 | | Nudge | nudge |
 | **ARP**, step held | Tricks | trick 1, its value, trick 2, its value |

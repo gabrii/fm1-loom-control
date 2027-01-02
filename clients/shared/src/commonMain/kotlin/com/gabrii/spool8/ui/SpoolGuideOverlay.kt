@@ -117,7 +117,7 @@ private enum class OverviewZone(
     FM1_SCREEN(
         "The FM-1's Screen",
         "The FM-1's page is over its four knobs; the button with a small screen, at the top right, shows all eight knobs instead. Swipe over " +
-            "the page, or tap a name beside it, to go to another one. SEL opens its menu.",
+            "the page, or tap a name beside it, to go to another one: under SEQ, Grid shows a kit's whole pattern or a melody's notes. SEL opens its menu.",
         null,
         isOfScreen = true,
     ),

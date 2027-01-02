@@ -18,6 +18,9 @@ class MirrorPicture(val regions: List<MirrorRegion> = emptyList()) {
     /** What the FM-1 says in the place of its header just now ("MUTED T1"); null while it says nothing. */
     val message: MirrorRegion? = regions.firstOrNull { it.y == 0 && it.h == PAGE_TOP && it.words.isNotEmpty() }
 
+    /** Where its page ends: at [PAGE_BOTTOM], or further down for one that is taller than the others (Grid). */
+    val pageBottom: Int = regions.filter { it.y in PAGE_TOP until HINTS_TOP }.maxOfOrNull { it.y + it.h }?.coerceAtLeast(PAGE_BOTTOM) ?: PAGE_BOTTOM
+
     /** This picture with a frame's [count] words of [list] drawn over it. */
     fun with(list: ShortArray, count: Int): MirrorPicture {
         val out = regions.toMutableList()
@@ -40,7 +43,7 @@ class MirrorPicture(val regions: List<MirrorRegion> = emptyList()) {
         /** The FM-1's screen: so many pixels each way. */
         const val SIDE = 240
 
-        /** Its page, under its header and over its knobs, which the core leaves to the app (core/plat_mir.h MIR_APP). */
+        /** Its page, under its header and over its knobs, which the core leaves to the app (core/plat_mir.h MIR_APP): see [pageBottom]. */
         const val PAGE_TOP = 20
         const val PAGE_BOTTOM = 158
 
