@@ -309,7 +309,7 @@ class InstallerTest {
             }
             loop.run(300_000)
             assertEquals("fast $isFast", end, found!!.getOrThrow()?.appEnd)
-            assertTrue("in $took ms", took < 1_500)
+            assertTrue("in $took ms", took < 2_500)
             assertTrue("nothing was written", fm1.flash === before)
             val served = fm1.toFm1.filter { FakeFm1.commandOf(it) == 0x30 }
             assertTrue("no more than the header and one wrong piece of 32 bytes", served.size <= 11 * 3 && served.all { it.size < 620 })

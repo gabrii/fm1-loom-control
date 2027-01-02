@@ -63,6 +63,7 @@ endorsed by or derived from teenage engineering; the name is only used descripti
 | The x models in `app/dsp/drumline.c` (x kick, x snare, x hat, x clap, x tom, x rim, x fm, x noise: `x_start`, `x_render`) | ported from [MACHINEDRUM](https://github.com/Omodaka9375/machinedrum) (`src/drums.js`, `src/audio.js`), Copyright (c) 2026 Branislav Đalić | MIT (below) |
 | sophie in `app/dsp/drumline.c` (`sophie_start`, `sophie_render`) | ported from [Sophie](https://github.com/mestela/schwung-sophie) (`src/dsp/sophie.c`), Copyright (c) 2026 Matt Estela and the digisophie contributors, through SPH-16's port | MIT (below) |
 | `app/dsp/digisophie.c`, `digisophie.h`, `digisophie_sin.inc` (clang) | [digisophie](https://github.com/soejrd/digisophie) (`sophie.c`), Copyright (c) 2026 Matt Estela, unchanged | MIT (below) |
+| The companion app's full backup (`clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/fullbackup/`: how it talks to the helper, how it names a firmware, the backup's names) and the helper's two packages (its `HelperFiles.kt`, unchanged) | ported from [M-Flasher](https://github.com/tidelands/m-flasher)'s web page (`web/lib/`, `web/app.js`), which also has the packages, built from [m-bootloader](https://github.com/tidelands/m-bootloader), Copyright (c) 2026 Julius Vitkauskas | MIT (`clients/shared/src/commonMain/composeResources/files/M-Flasher-MIT.txt`) |
 
 ## Third-party material
 
