@@ -20,6 +20,7 @@
  *                                when it is on the card and the card is out)
  *   cardout, cardin              (the card build) started without the card, then with it again; expect projat P WHERE: 0
  *                                nowhere, 1 the flash, 2 the card, 3 both, 4 out of reach (lproj.c)
+ *   restorecut FILE N            (the card build) a backup's first N objects staged as a restore does, nothing after it
  *   storesave FILE, storeload FILE   the simulated flash's store to a file, and back (an old build's projects)
  *   cores N                      the second core on (1) or off (0): its job then runs in place
  *   chordline                    the Players heading as last drawn
@@ -3228,6 +3229,22 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         for (int s = 0; s < NPLACE; s++)
             for (int k = PROJ_NOBJ - 1; k >= 0; k--)
                 loom_store_save(OBJ_PROJ(s, k), io_buf, 0);
+    }
+    else if (!strcmp(cmd, "restorecut")) {         /* restorecut FILE N: a backup's first N objects as a restore brings
+                                                    * them in, then nothing: refused (then "cardin", as the FM-1 reads
+                                                    * the card again) or the power cut (then "reboot") */
+        static uint8_t im[16 + 24 * (8 + PLAT_STORE_MAX)];
+        FILE *f = fopen(a, "rb");
+        if (!f)
+            host_die("restorecut: cannot read", a);
+        const uint32_t end = (uint32_t)fread(im, 1, sizeof im, f);
+        fclose(f);
+        uint32_t at = 16, len;
+        for (int i = 0; i < atoi(b) && at + 8u < end; i++, at += 8u + len) {
+            len = im[at + 2] | (uint32_t)im[at + 3] << 8;
+            if (app_backup_put(im[at] | (uint32_t)im[at + 1] << 8, im + at + 8, len) < 0)
+                host_die("restorecut: not written", a);
+        }
     }
 #endif
     else if (!strcmp(cmd, "storesave") || !strcmp(cmd, "storeload")) {   /* storesave FILE / storeload FILE: the
