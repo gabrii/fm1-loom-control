@@ -7,14 +7,23 @@ import kotlinx.serialization.Serializable
 /**
  * The list of releases on the site, one JSON file with its signature beside it. [releases] has the newest first. A later
  * [format] may have more in it, which is skipped; one this app can't read has a number above [FORMAT].
+ * tools/release_list.py makes it, and reads this file's numbers.
  */
 @Serializable
 data class ReleaseList(
     val format: Int,
+    /** Goes up whenever anything in the list changes: an app never goes back to a list with a lower one. */
+    val serial: Int,
     val releases: List<Release>,
 ) {
     companion object {
         const val FORMAT = 1
+
+        /** The most bytes a file of a release can have. */
+        const val MAX_FILE = 4_000_000
+
+        /** And the list itself: some 500 releases. */
+        const val MAX_LIST = 1_000_000
     }
 }
 
@@ -46,7 +55,7 @@ data class EditionFiles(
     val core: HostedFile,
 )
 
-/** [path] is from the list's own address. */
+/** [path] is from the list's own address, and stays under it: names of letters, digits, dots, dashes and underscores. */
 @Serializable
 data class HostedFile(val path: String, val size: Long, val sha256: String)
 
