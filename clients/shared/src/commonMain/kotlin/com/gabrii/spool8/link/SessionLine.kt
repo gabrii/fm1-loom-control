@@ -22,7 +22,7 @@ internal class SessionLine(
     private var waiting: CancellableContinuation<Unit>? = null
 
     /** A restart comes back on the link the work began on, or not at all. */
-    private val openedOn = now()
+    val openedOn = now()
 
     /** That link went since the line was opened: what was asked on it gets no answer. */
     private var isLost = false
@@ -58,6 +58,8 @@ internal class SessionLine(
         val end = loop.nowMs() + timeoutMs
         while (!isLost || transport != openedOn) {
             if (isClosed) throw LineLostException()
+            // (a cable has taken the place of the Bluetooth that went: whoever asked begins again there)
+            if (isLost && openedOn == ActiveFm1Transport.BLUETOOTH && transport == ActiveFm1Transport.USB) return false
             if (!sleepUntil(minOf(end, loop.nowMs() + LOOKS_EVERY))) return false
             if (isLost && transport != openedOn && !isClosed) look()
         }
