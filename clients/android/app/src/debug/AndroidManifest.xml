@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The activity that the device tests draw in, turned and kept as the app's own (../main/AndroidManifest.xml). Without this
+     Android starts it a second time as the screen turns, and what a test had put into it is gone. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="sensorLandscape" />
+    </application>
+
+</manifest>

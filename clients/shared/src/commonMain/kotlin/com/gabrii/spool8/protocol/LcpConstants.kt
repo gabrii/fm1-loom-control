@@ -85,8 +85,11 @@ object LcpConstants {
 
     // ACK status (LCP_ERR_*)
     const val ERR_OK = 0
+    const val ERR_RANGE = 1
     const val ERR_UNSUP = 2
+    const val ERR_STATE = 3
     const val ERR_EMPTY = 4
+    const val ERR_FORMAT = 5
     const val ERR_KIND = 6
     const val ERR_PART = 7
 
