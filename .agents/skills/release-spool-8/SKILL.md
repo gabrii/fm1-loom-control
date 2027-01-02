@@ -35,8 +35,8 @@ Follow this runbook to publish a complete **SPOOL-8** release (firmware + Androi
 ## The Releases the App Finds
 
 The app installs and updates from <https://gabrii.com/spool/releases/>: `releases.json`, its signature `releases.sig`, and a folder a version
-with its six files, about 2.1 MB (both editions' package, resource region and pages for the app to draw). `tools/publish_installer.sh` keeps what is
-there, adds the release, signs and checks the list. What is published there never changes and never goes: an app finds an older FM-1's pages there.
+with its six files, about 2.1 MB (both editions' package, resource region and pages for the app to draw). Beside them is `sounds/`, LOOM-8's own
+sounds for a first install (1 MB), which the releases share: a file is added only when a sound changed. `tools/publish_installer.sh` keeps what is there, adds the release, signs and checks the list. What is published there never changes and never goes: an app finds an older FM-1's pages there.
 So a mistake in a release is put right with a new one, never with other files under the same version. The folder stays at that address for good: apps
 have it built in.
 
