@@ -35,7 +35,7 @@ interface Fm1Projects {
      * calls this has saved it: [expected] is that copy's [ProjectSummary.checksum], 0 for an empty slot. If the slot holds
      * something else by now, nothing is written ([ProjectProblem.CHANGED]). When the slot is the open one and has unsaved
      * changes, they are lost only with [loseChanges]; without it, nothing is written ([ProjectProblem.UNSAVED]).
-     * Returns the checksum that the slot has now: the FM-1 tidies an open project, so it may not be the file's.
+     * [onAsked] is called when the FM-1 asks on its screen and waits for the person, as older firmware does for every write.
      */
     suspend fun write(
         line: Fm1Line,
@@ -43,9 +43,17 @@ interface Fm1Projects {
         file: ByteArray,
         expected: Long,
         loseChanges: Boolean,
+        onAsked: () -> Unit,
         onProgress: (Float) -> Unit,
-    ): Long
+    ): WrittenProject
 }
+
+data class WrittenProject(
+    /** The checksum that the slot has now: the FM-1 tidies an open project, so it may not be the file's. */
+    val checksum: Long,
+    /** What else the person should know, such as samples that this FM-1 doesn't have. */
+    val note: String? = null,
+)
 
 /** What stopped it, where a screen can do more than show the message. */
 enum class ProjectProblem { PLAYING, UNSAVED, CHANGED, ROOM, CARD, NEWER_FORMAT, NOT_A_PROJECT, NOT_ALLOWED, BUSY, LINK, OTHER }
