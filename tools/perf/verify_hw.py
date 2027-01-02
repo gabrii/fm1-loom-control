@@ -139,8 +139,8 @@ UNMUTE_WAIT = 12.0                              # seconds: the longest echo and 
 REC_DEVICE = os.environ.get("FM1_AUDIO", "")    # (the FM-1's audio input; else found as it connects: rec_device)
 
 GLO_ALL = [
-    "Mix", "FX 1", "FX 2", "Master EQ", "Master FX",
-    "Master filter", "Master out", "LFO", "Debug",
+    "Mix", "Send FX 1", "Send FX 2", "Master EQ", "Master FX",
+    "Master Filter", "Master Out", "Shared LFO", "Debug",
 ]
 EG_STD = [
     "knit", "rayon", "jacquard", "bellows", "cane", "voile", "sample",
@@ -1184,7 +1184,7 @@ def ui_and_mirror_checks(out_dir: Path, do_mirror: bool = True, preset_steps: in
             h = mirror_grab(out_dir / "lcd_filter_curve.png")
             if h:
                 shots["filter_curve"] = h
-    for gp in ("Mix", "FX 1", "FX 2", "Master EQ", "Master FX", "Master filter", "Master out", "LFO"):
+    for gp in ("Mix", "Send FX 1", "Send FX 2", "Master EQ", "Master FX", "Master Filter", "Master Out", "Shared LFO"):
         screens[f"glo_{gp}"] = glo(gp)
 
     # All 14 engines + preset stepping (tests PRESET_TPL unpacking)
