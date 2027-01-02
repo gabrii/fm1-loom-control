@@ -26,15 +26,18 @@ enum class InstallNotice(val text: String) {
     OTHER_FIRMWARE("What you saved with the firmware it has now may be lost."),
 
     /** There is nothing to save: an FM-1 in its update mode gives nothing. */
-    FINISHES("An install on this FM-1 was cut off. This one carries on with it."),
+    FINISHES("An install on this FM-1 was cut off. This one carries on with it. $LEAVE_THE_CABLE"),
 
     /** This one isn't what it waits for, and is refused. */
-    CANT_FINISH("The install that was cut off on this FM-1 was of another edition or firmware, and only that one can finish it."),
+    CANT_FINISH(
+        "The install that was cut off on this FM-1 was of another edition or firmware, and only that one can finish it. " +
+            LEAVE_THE_CABLE,
+    ),
 
     /** For the person to say which it was ([InstallProblem.WHICH_CUT_OFF]). */
     MAY_NOT_FINISH(
         "An install on this FM-1 was cut off, and nothing here tells which. Only the same firmware can finish it: with another " +
-            "one the FM-1 may not start again.",
+            "one the FM-1 may not start again. $LEAVE_THE_CABLE",
     ),
     ;
 

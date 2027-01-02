@@ -70,6 +70,7 @@ class FullBackup(private val onProgress: (FullBackupProgress) -> Unit = {}) {
         val file = runCatching {
             val helper = fm1.helper ?: withContext(NonCancellable) { awaitHelper(fm1) }
             currentCoroutineContext().ensureActive()
+            if (!fm1.hasFirmware()) fail(FullBackupProblem.HALF_WRITTEN)
             copy(fm1, helper)
         }
         isAway = !withContext(NonCancellable) { bringBack(fm1, isLost = file.exceptionOrNull() is LineLostException) }
@@ -128,7 +129,11 @@ class FullBackup(private val onProgress: (FullBackupProgress) -> Unit = {}) {
         if (helper.capacity != FLASH_SIZE.toLong()) fail(FullBackupProblem.OTHER_MEMORY, helper.capacity.toString(16))
         val bytes = ByteArray(FLASH_SIZE)
         for (at in bytes.indices step MOST_READ) {
-            if (at % SHOWN_EVERY == 0) report(FullBackupStep.READING, at)
+            if (at % SHOWN_EVERY == 0) {
+                // (another FM-1's helper may have answered while this one restarted)
+                requireOne(fm1)
+                report(FullBackupStep.READING, at)
+            }
             fm1.readFlash(at, MOST_READ).copyInto(bytes, at)
         }
         report(FullBackupStep.CHECKING, FLASH_SIZE)
@@ -137,8 +142,9 @@ class FullBackup(private val onProgress: (FullBackupProgress) -> Unit = {}) {
     }
 
     /**
-     * Sends the helper away, again if it has to be, until the firmware answers. False when it doesn't. After a cable was pulled
-     * out it's given a moment to be back in, and no more: somebody waits to be told.
+     * Sends the helper away, again if it has to be, until the firmware answers. False when it doesn't, or when there is none to
+     * go back to: then the helper has to stay. After a cable was pulled out it's given a moment to be back in, and no more:
+     * somebody waits to be told.
      */
     private suspend fun bringBack(fm1: ReadOnlyLine, isLost: Boolean): Boolean {
         report(FullBackupStep.RETURNING)
@@ -146,13 +152,19 @@ class FullBackup(private val onProgress: (FullBackupProgress) -> Unit = {}) {
         val end = fm1.nowMs() + FIRMWARE_COMES
         while (fm1.nowMs() < end) {
             try {
-                if (fm1.helper != null) fm1.send(LEAVE)
+                if (fm1.helper != null) {
+                    if (!fm1.hasFirmware()) return false
+                    fm1.send(LEAVE)
+                }
                 fm1.pause(1_000)
                 val who = fm1.askIdentity(tries = 1) ?: continue
                 if (!who.isLoader) return true
                 if (who.text == HELPER_IDENTITY) fm1.askHelper()
             } catch (_: LineLostException) {
                 if (!fm1.awaitRestart(end - fm1.nowMs())) return false
+            } catch (_: FullBackupException) {
+                // (it doesn't say: asked again)
+                fm1.pause(1_000)
             }
         }
         return false

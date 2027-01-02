@@ -15,10 +15,14 @@ import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.link.unpack7
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.update.fullbackup.FullBackupFile
 import com.gabrii.spool8.update.fullbackup.HelperPackage
+import com.gabrii.spool8.update.fullbackup.TestFlash
+import com.gabrii.spool8.update.fullbackup.startsFirmware
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /**
  * An FM-1 on a cable, its time the loop's. It takes an update as felucca-bsp's chip/ota.c and loader/ldr_core.c do: three tries
@@ -58,15 +62,34 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     /** Its loader is another maker's: it writes what it's given, and doesn't look at the app's first bytes. */
     var isLoaderForeign = false
 
+    /** Or it's made differently one day: it reads the package's start in one piece, or wants all of a package's parts in it. */
+    var readsHeadWhole = false
+    var wantsAllParts = false
+
     /** It answers the question for its whole identity from so long after it started. Null: never, as M-VAVE's. */
     var tellsAllAfter: Long? = 0
     var asksBeyond = false
     var resourcesCode = 0
     private var armed: Pair<Long, List<Byte>>? = null
 
-    /** M-Flasher's helper runs in the firmware's place (m-bootloader's rust/src/stage.rs), as its packages start it. */
+    /**
+     * M-Flasher's helper runs in the firmware's place (m-bootloader's rust/src/stage.rs), as its packages start it. An FM-1
+     * that it leaves without a firmware doesn't come back: it has M-VAVE's bootloader.
+     */
     var isHelper = false
     var memory: ByteArray = MEMORY
+    var unitId = UNIT
+
+    /** The power goes half way through that one of the helper's erases and writes, and is back at once. */
+    var powerFailsAt: Int? = null
+
+    /** And then it's off until [plug]. */
+    var staysOff = false
+
+    /** Those so far, and the sectors that were erased. */
+    var operations = 0
+        private set
+    val erased = mutableListOf<Int>()
     var takesPackageWith: (parts: Set<Int>) -> Boolean = { true }
     var helpersKind: Byte = 2
     var helpersCapacity = MEMORY.size.toLong()
@@ -114,6 +137,10 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         switchOn()
     }
 
+    /** The cable alone: what runs goes on. */
+    fun pullOut() = go(ActiveFm1Transport.NONE)
+    fun plugIn() = go(ActiveFm1Transport.USB)
+
     private fun go(to: ActiveFm1Transport) {
         transport = to
         app?.onLinkChanged()
@@ -151,6 +178,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
                 if (isHelper && isHelperSilent) continue
                 if (answerAsked(message)) continue
                 when {
+                    message.contentEquals(UPGRADE) && isHelper -> helperInstalls()
                     message.contentEquals(UPGRADE) -> if (takesAnUpdate) {
                         do {
                             isAskedAgain = false
@@ -210,6 +238,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         if (loader == null) {
             if (!stage()) return
             isHelper = HelperPackage.entries.any { it.image.size.toLong() == packageSize }
+            if (isHelper) helpersKind = 2
             loader = if (isHelper) "ota-FM-1_900" else loadersName
         } else {
             val isNowFast = isFast
@@ -220,7 +249,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         restart()
     }
 
-    /** rust/src/midi_update/protocol.rs, the questions only. */
+    /** rust/src/midi_update/protocol.rs, all but its install. */
     private fun answerHelper(frame: Fm1Frame) {
         val b = frame.body
         when (frame.cmd) {
@@ -228,7 +257,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
                 Fm1Frame(
                     0x12,
                     "MBOOT".encodeToByteArray() + 1 + helpersKind + 1 + le16(0x980F) + le32(helpersCapacity) + le32(0x856014) +
-                        ByteArray(8) { (it + 1).toByte() } + 0 + 0 + "3.1-f71b87f\u0000".encodeToByteArray(),
+                        bytes(unitId) + 0 + 0 + "3.1-f71b87f\u0000".encodeToByteArray(),
                 ).toSysEx(),
             )
             0x23, 0x24 -> {
@@ -247,10 +276,69 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         }
     }
 
+    /** The firmware starts when there is one. */
     private suspend fun leaveHelper() {
+        startAgain()
+        restart()
+    }
+
+    private fun startAgain() {
         isHelper = false
         loader = null
-        restart()
+        comesBack = FullBackupFile(memory).contents.isFirmwareWhole
+        if (comesBack && memory.decodeToString(TestPackage.IDENTITY_AT, TestPackage.IDENTITY_AT + 5) == "FM-1_") {
+            flash = memory.copyOf(flash.size)
+        }
+    }
+
+    private class PowerFailure : Exception()
+
+    /** Its install. When that fails it listens again, with what it has written. */
+    private suspend fun helperInstalls() {
+        suspend fun read(at: Long, size: Int) = read(at, size, tries = 5, ms = 2_000)
+        suspend fun sector(at: Long): ByteArray? {
+            var sector = ByteArray(0)
+            while (sector.size < SECTOR) sector += read(at + sector.size, 512) ?: return null
+            return sector
+        }
+
+        val (at, size) = partsOf(::read)?.get(0) ?: return
+        if (size <= APP || size > 0xFF000 || size % SECTOR != 0) return
+        if (!startsFirmware(read(at + APP, 32) ?: return, 0, FM1_KEY)) return
+        val all = ByteArray(size)
+        for (from in all.indices step SECTOR) (sector(at + from) ?: return).copyInto(all, from)
+        if (crc16(all) != flashSum) return
+        memory = memory.copyOf()
+        try {
+            erase(APP)
+            for (to in (APP + SECTOR until size step SECTOR) + APP) {
+                val sector = sector(at + to) ?: return
+                if (crc16(sector) != crc16(all, to, to + SECTOR)) return
+                if (sector.contentEquals(memory.copyOfRange(to, to + SECTOR))) continue
+                erase(to)
+                for (i in 0 until SECTOR step 512) operation(512) { n -> sector.copyInto(memory, to + i, i, i + n) }
+            }
+            read(0xF0000000, 8)
+        } catch (_: PowerFailure) {
+            if (staysOff) {
+                startAgain()
+                unplug()
+                yield()
+            }
+        }
+        leaveHelper()
+    }
+
+    private suspend fun erase(at: Int) {
+        erased.add(at)
+        operation(SECTOR) { n -> memory.fill(-1, at, at + n) }
+        own.pause(40)
+    }
+
+    private fun operation(size: Int, work: (Int) -> Unit) {
+        val isCut = ++operations == powerFailsAt
+        work(if (isCut) size / 2 else size)
+        if (isCut) throw PowerFailure()
     }
 
     private suspend fun restart() {
@@ -312,12 +400,17 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     /** What an Open firmware compares what it was armed with to. */
     var sha256OfServed: List<Byte>? = null
 
-    private suspend fun partsOf(): Map<Int, Pair<Long, Int>>? {
-        val head = (read(0, 512) ?: return null) + (read(512, 512) ?: return null)
+    private suspend fun partsOf(read: suspend (Long, Int) -> ByteArray? = ::read): Map<Int, Pair<Long, Int>>? {
+        val head = if (readsHeadWhole && loader != null) {
+            read(0, SECTOR) ?: return null
+        } else {
+            (read(0, 512) ?: return null) + (read(512, 512) ?: return null)
+        }
         val header = TestPackage.ciphered(head.copyOf(0x40))
         val n = header.u16(8)
         if (crc16(header, 2) != header.u16(0) || n !in 1..11 || crc16(head, 0x40, 0x40 + n * 0x50) != header.u16(2)) return null
         packageSize = header.u32(4)
+        if (wantsAllParts && loader != null && n == 1) return null
         return (0 until n).associate { i ->
             val e = TestPackage.ciphered(head.copyOfRange(0x40 + i * 0x50, 0x90 + i * 0x50))
             if (e.u16(0) == 0) flashSum = e.u16(4)
@@ -393,10 +486,12 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         read(if (code == 0) 0xC0000000 else 0xCF000000 + code, 8)
     }
 
-    private suspend fun read(at: Long, size: Int): ByteArray? {
-        repeat(3) {
+    private suspend fun read(at: Long, size: Int): ByteArray? = read(at, size, tries = 3, ms = 5_000)
+
+    private suspend fun read(at: Long, size: Int, tries: Int, ms: Long): ByteArray? {
+        repeat(tries) {
             own.send(Fm1Frame(0x30, byteArrayOf(0) + le32(at) + le16(size) + 0).toSysEx())
-            own.answer(5_000) { message ->
+            own.answer(ms) { message ->
                 if (answerAsked(message)) return@answer null
                 if (message.contentEquals(UPGRADE)) isAskedAgain = true
                 val b = Fm1Frame.of(message)?.takeIf { it.cmd == 0x30 }?.body ?: return@answer null
@@ -414,8 +509,13 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         private val READER_HELLO = bytes("F07D53520101F7")
         private val LEAVES = bytes("F02224357EF7")
 
-        /** What a helper reads: nobody's. */
-        val MEMORY: ByteArray by lazy { TestPackage.noise(0x100000, 11) }
+        const val UNIT = "0102030405060708"
+
+        /** What a helper reads: nobody's, and a small firmware. */
+        val MEMORY: ByteArray by lazy {
+            val firmware = TestFlash.of(TestPackage.noise(SECTOR - 0x100, 12))
+            TestPackage.noise(0x100000, 11).also { firmware.copyInto(it, APP, APP, APP + SECTOR) }
+        }
 
         private val WHICH_VERSION = bytes("F07D4C500121")
 

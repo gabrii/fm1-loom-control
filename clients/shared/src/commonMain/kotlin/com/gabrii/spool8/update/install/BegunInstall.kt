@@ -52,28 +52,36 @@ class BegunInstallFile(private val files: FileStore) : BegunInstalls {
  *
  * @property appEnd null when neither the FM-1 nor this app can tell: then the person has to say which it was ([Installer]).
  * @property begun as this app began it, if it did and the FM-1 still waits for it.
+ * @property isSure the FM-1 said so itself. What only this app remembers may be another FM-1's, or finished since.
  */
-class WaitingInstall(val appEnd: Int?, val begun: BegunInstall?) {
+class WaitingInstall(val appEnd: Int?, val begun: BegunInstall?, val isSure: Boolean = appEnd != null) {
     /** SPOOL-8's or LOOM-8's. Null for another firmware's, and when it can't be told. */
     val edition: MirrorEdition? get() = appEnd?.let(::editionEndingAt)
 }
 
 /**
- * Asks the FM-1 what it waits for, when [identify] found it in its update mode. Null when it's in none. It takes about two seconds,
- * and nothing is written. [line] is for this work alone ([com.gabrii.spool8.link.LineUse.ALONE]).
+ * Asks the FM-1 what it waits for, when [identify] found it in its update mode. Null when it's in none, or only waited to hear
+ * that it's done: it restarts into its firmware then. It takes about two seconds, or ten with an older loader, and nothing is
+ * written. [line] is for this work alone ([com.gabrii.spool8.link.LineUse.ALONE]).
  */
-suspend fun findWaitingInstall(line: Fm1Line, begun: BegunInstalls? = null): WaitingInstall? {
+suspend fun findWaitingInstall(line: Fm1Line, begun: BegunInstalls? = null, canSendLong: Boolean = sendsLongSysEx): WaitingInstall? {
     val who = line.askIdentity(tries = 2)?.takeIf { it.isLoader } ?: return null
     // (a full backup that was cut off is no install, and its helper leaves by itself)
     if (who.text == HELPER_IDENTITY && line.askHelper() != null) return null
-    return waitingInstall(line, who, begun)
+    return waitingInstall(line, who, begun, canSendLong)
 }
 
-internal suspend fun waitingInstall(line: Fm1Line, who: FirmwareIdentity, begun: BegunInstalls?): WaitingInstall {
-    val mine = quietly { begun?.read() }
+internal suspend fun waitingInstall(line: Fm1Line, who: FirmwareIdentity, begun: BegunInstalls?, canSendLong: Boolean): WaitingInstall? {
+    // (M-VAVE's loader came with a firmware of M-VAVE's: if this app remembers another, that isn't what this FM-1 waits for)
+    val mine = quietly { begun?.read() }?.takeIf { !who.isMvavesLoader || FirmwareIdentity.named(it.identity)?.isMvaves == true }
     // (M-VAVE's own is not asked: nobody knows what it does with a package like these)
-    val end = if (who.isMvavesLoader) null else line.loadersEnd()
-    return WaitingInstall(end ?: mine?.appEnd, mine?.takeIf { end == null || it.appEnd == end })
+    val probe = LoaderProbe(line, canSendLong)
+    val end = if (who.isMvavesLoader) null else probe.end()
+    if (probe.hasFinished) {
+        quietly { begun?.write(null) }
+        return null
+    }
+    return WaitingInstall(end ?: mine?.appEnd, mine?.takeIf { end == null || it.appEnd == end }, isSure = end != null)
 }
 
 /** The device may be full, or its files out of reach: what the FM-1 itself says is enough then. */
