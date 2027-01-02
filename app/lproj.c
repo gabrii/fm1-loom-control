@@ -319,11 +319,32 @@ int project_away(int slot)                            /* a project out of reach:
 #endif
 }
 
+/* a restore staged while the flash holds no project: this in the place of a slot's settings, for the commit to erase
+ * (without it one refused or cut off looked committed at the next mount, and its files replaced the projects) */
+#define LP_WAIT 0x54494157u                           /* "WAIT" */
+static uint32_t lp_word(int place)                    /* the first word of a place's settings, 0 none */
+{
+    uint8_t h[4];
+    return plat_store_head(OBJ_PROJ(place, 0), h, sizeof h) == (int)sizeof h ? get32(h) : 0u;
+}
+static int lp_wait(int gone)                          /* it is there (gone: erased) */
+{
+    int w = 0;
+    for (int p = 0; p < NPLACE; p++)
+        if (lp_word(p) == LP_WAIT) {
+            w = 1;
+            if (gone)
+                loom_store_save(OBJ_PROJ(p, 0), io_buf, 0);
+        }
+    return w;
+}
 /* staged restore objects made current (stg 1), or dropped (stg 0) */
 static void lp_staged(int commit)
 {
     char p[LP_NAME], q[LP_NAME];
     FILINFO fi;
+    if (commit)
+        lp_wait(1);                                   /* (first: cut off from here on, the next mount finishes it) */
     for (int s = 0; s < NPLACE; s++)                  /* (a backup holds slots 1..3: lp_obj) */
         for (int k = 0; k < PROJ_NOBJ; k++) {
             lp_name(p, s, k, 1);
@@ -337,6 +358,8 @@ static void lp_staged(int commit)
             }
             f_unlink(p);
         }
+    if (!commit)
+        lp_wait(1);
 }
 int lproj_card(void) { return lp_card; }
 void lproj_gone(void)
@@ -382,7 +405,7 @@ int lproj_mount(void)
     put = ps_apply(0) == 1 + proj_slot ? 2 : 0;
     for (int s = 0; s < NPROJ; s++)
         any |= lp_in_flash(s);
-    lp_staged(!any);                                  /* (a committed restore erased the flash's: its projects current) */
+    lp_staged(!any && !lp_wait(0));                   /* (a committed restore erased the flash's: its projects current) */
     lp_settle(proj_slot);
     if (proj_slot < NPROJ)
         lp_note(proj_slot);
@@ -459,6 +482,13 @@ int app_backup_put(uint32_t obj, const void *src, uint32_t len)
     int s, k;
     if (!lp_card || !lp_obj(obj, &s, &k))
         return 0;
+    if (!lp_word(0) && !lp_word(1) && !lp_word(2)) {
+        uint8_t w[4];
+        put32(w, LP_WAIT);
+        if (plat_store_save(OBJ_PROJ(s, 0), w, sizeof w))
+            return -1;
+        plat_store_room();                            /* (the pool read again: backup.c stages nothing over it) */
+    }
     return lp_file_save(s, k, (const uint8_t *)src, len, 1) ? -1 : 1;
 }
 #else
