@@ -174,6 +174,7 @@ class Fm1AccessTest {
         }
         rig.session.updateConfig { it.copy(keepScreenOn = false) }
         rig.loop.run()
+        assertEquals("another setting leaves it to the work", true, rig.ble.reconnects)
         rig.loop.post { rig.ble.lose() }
         rig.loop.run(2_500)
         assertNull(ended)

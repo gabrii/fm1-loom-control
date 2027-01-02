@@ -28,6 +28,9 @@ private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank, pr
         private set
     var dropped = 0
         private set
+
+    /** Of the messages that come, the one that gets lost on the way. */
+    var losesIn = Int.MAX_VALUE
     private var quietFor = 0L
 
     override fun onLink(isUp: Boolean) {
@@ -36,7 +39,7 @@ private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank, pr
     }
 
     override fun take(message: ByteArray) {
-        if (message[2] != 0x46.toByte()) return
+        if (message[2] != 0x46.toByte() || losesIn-- == 1) return
         if (worksOn != null) early++
         if (waits == null) waits = message else dropped++
     }
@@ -234,22 +237,23 @@ class OverBluetoothTest {
     @Test
     fun aBackupAsksAheadUntilSomethingIsLost() {
         for (turnMs in listOf(8L, 15L, 30L, 45L, 60L)) {
-            fun timed(lose: Int): Triple<Long, Int, Int> = Rig(247, turnMs, worksFor = 2).run {
+            fun timed(loses: Boolean): Triple<Long, Int, Int> = Rig(247, turnMs, worksFor = 2).run {
                 open()
-                val first = far.packets + lose
-                if (lose > 0) far.isLost = { it == first }
+                // (three greetings, what is in the four places, the first piece: the next one is the first to go ahead)
+                if (loses) end.losesIn = 9
                 val from = now()
                 val file = backup().getOrThrow()
                 assertContentEquals(samples, file.section(Loom8File.BANK))
                 assertEquals(listOf(ProjParts.tiny, ProjParts.simA).map { bodyOf(it).take(7) }, file.projects.map { bodyOf(it.parts) })
+                assertEquals(loses, end.losesIn < 0)
                 Triple(now() - from, end.early, end.dropped)
             }
-            val (ahead, early, dropped) = timed(lose = 0)
-            val (oneByOne, earlyThen, _) = timed(lose = 60)
+            val (ahead, early, dropped) = timed(loses = false)
+            val (oneByOne, earlyThen, _) = timed(loses = true)
             val at = "every $turnMs ms: $ahead ms, $early early, $dropped dropped; after a loss $oneByOne ms, $earlyThen early"
             assertEquals(at, 0, dropped)
-            // (on a faster one the answer is there before the next may go)
-            if (turnMs >= 30) assertTrue(at, early > 30 && earlyThen < early / 2 && ahead < oneByOne * 4 / 5)
+            // (on a faster one the answer is there before the next may go; and the second that the lost one is waited for is no reading)
+            if (turnMs >= 30) assertTrue(at, early > 30 && earlyThen < 10 && ahead < (oneByOne - 1_000) * 9 / 10)
         }
     }
 
