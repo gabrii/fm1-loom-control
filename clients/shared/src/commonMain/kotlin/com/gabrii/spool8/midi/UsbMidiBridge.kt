@@ -213,8 +213,6 @@ class UsbMidiBridge(
 
     fun isUsbFm1Connected(): Boolean = usbFm1Device != null && usbFm1In != null
 
-    fun hasAnyUsbMidiConnected(): Boolean = isApcConnected() || isUsbFm1Connected()
-
     fun sendToApcControl(message: ByteArray) {
         apcControlIn?.send(message)
     }

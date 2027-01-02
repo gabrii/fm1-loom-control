@@ -419,8 +419,6 @@ class SpoolSession(
 
     fun isBridgeStopped(): Boolean = bridgeStopped
 
-    fun hasAnyUsbMidiConnected(): Boolean = usbBridge.hasAnyUsbMidiConnected()
-
     /** Where the FM-1's pages come from when it runs another release than the app was built with. [files] keeps the last ones. */
     fun setReleases(feed: ReleaseFeed, files: FileStore) {
         loop.post { engine.mirror.hosted = SiteCores(feed, files, CoroutineScope(loopDispatcher)) }

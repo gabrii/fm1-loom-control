@@ -1,0 +1,5 @@
+SPOOL-8 is LOOM-8, the FM-1 firmware by Charles Vestal, and more. This app shows the FM-1's screens, which the firmware's own code draws.
+
+Both are open source, file by file under the Mozilla Public License, version 2.0. You find all of it at https://github.com/gabrii/SPOOL-8, and the license at https://mozilla.org/MPL/2.0/.
+
+They are built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita (Hügelton Instruments), under the same license.
