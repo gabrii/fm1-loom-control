@@ -33,6 +33,11 @@ if grep -q FAIL build/card/proj.txt; then grep FAIL build/card/proj.txt; exit 1;
 grep -c "  ok" build/card/proj.txt | sed "s/^/proj.xy: /; s/$/ checks ok/"
 grep -q "^SPOOL-8 SD" build/card/ident.txt && grep -q "github.com/gabrii/SPOOL-8" build/card/ident.txt \
     || { echo "FAIL the card's IDENT.TXT"; exit 1; }   # (proj.xy got it)
+# a restore refused or cut off (tests/card/restcut.xy)
+"$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
+app/build/host/loom-card_host tests/card/restcut.xy build/card > build/card/restcut.txt 2>&1 || { cat build/card/restcut.txt; exit 1; }
+if grep -q FAIL build/card/restcut.txt; then grep FAIL build/card/restcut.txt; exit 1; fi
+grep -c "  ok" build/card/restcut.txt | sed "s/^/restcut.xy: /; s/$/ checks ok/"
 "$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
 app/build/host/loom-card_host tests/card/projback.xy build/card > build/card/projback.txt 2>&1 || { cat build/card/projback.txt; exit 1; }
 if grep -q FAIL build/card/projback.txt; then grep FAIL build/card/projback.txt; exit 1; fi
@@ -41,6 +46,21 @@ grep -c "  ok" build/card/projback.txt | sed "s/^/projback.xy: /; s/$/ checks ok
 app/build/host/loom-card_host tests/card/proj16.xy build/card > build/card/proj16.txt 2>&1 || { cat build/card/proj16.txt; exit 1; }
 if grep -q FAIL build/card/proj16.txt; then grep FAIL build/card/proj16.txt; exit 1; fi
 grep -c "  ok" build/card/proj16.txt | sed "s/^/proj16.xy: /; s/$/ checks ok/"
+# the power lost while another project opens (tests/card/projcut.xy)
+"$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
+app/build/host/loom-card_host tests/card/projcut.xy build/card > build/card/projcut.txt 2>&1 || { cat build/card/projcut.txt; exit 1; }
+if grep -q FAIL build/card/projcut.txt; then grep FAIL build/card/projcut.txt; exit 1; fi
+"$PY" -c "import struct, sys
+def left(name):                     # patterns in the flash without their settings (storesave's file)
+    b, n = open(name, 'rb').read(), []
+    while b:
+        n.append(max(struct.unpack_from('<i', b)[0], 0))
+        b = b[4 + n[-1]:]
+    return any(not n[p] and any(n[p + 1:p + 7]) for p in (2, 9, 16))
+half, after = map(left, sys.argv[1:])
+sys.exit(0 if half and not after else 'projcut.xy: patterns left in the flash' if after else 'projcut.xy: not cut half way')" \
+    build/card/cut_half.bin build/card/cut_after.bin
+grep -c "  ok" build/card/projcut.txt | sed "s/^/projcut.xy: /; s/$/ checks ok/"
 # the open project replaced from outside, as the iOS app does (tests/card/openslot.xy)
 "$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
 rm -rf build/card/openslot && mkdir -p build/card/openslot
@@ -230,6 +250,13 @@ app/build/host/loom-card_host tests/card/multi2.xy build/card > build/card/multi
 if grep -q FAIL build/card/multi2.txt; then grep FAIL build/card/multi2.txt; exit 1; fi
 grep -c "  ok" build/card/multi2.txt | sed "s/^/multi2.xy: /; s/$/ checks ok/"
 "$PY" tests/card/check_multi2.py build/card
+# single projects over SysEx (app/projio.c): none lost or mixed, the power or the card gone at any write
+FM1B_HOST_NOR=1 ./build.sh --card --host >/dev/null
+"$PY" tests/host/projects_test.py app/build/host/loom-card_host_nor build/card/projects > build/card/projects.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects.txt; exit 1; }
+grep -c "^  ok" build/card/projects.txt | sed "s/^/projects: /; s/$/ checks ok/"
+"$PY" tests/host/projects_fork_test.py app/build/host/loom-card_host_nor build/card/projects-fork > build/card/projects_fork.txt 2>&1 \
+    || { grep -v "^  ok" build/card/projects_fork.txt; exit 1; }
 # the card samples page in Chrome against this simulator (skipped without Playwright)
 if command -v node >/dev/null; then
     node tests/host/card_samples_page.mjs app/build/host/loom-card_host "$PY" > build/card/page.txt 2>&1 || { cat build/card/page.txt; exit 1; }

@@ -20,6 +20,7 @@
  *                                when it is on the card and the card is out)
  *   cardout, cardin              (the card build) started without the card, then with it again; expect projat P WHERE: 0
  *                                nowhere, 1 the flash, 2 the card, 3 both, 4 out of reach (lproj.c)
+ *   restorecut FILE N            (the card build) a backup's first N objects staged as a restore does, nothing after it
  *   storesave FILE, storeload FILE   the simulated flash's store to a file, and back (an old build's projects)
  *   cores N                      the second core on (1) or off (0): its job then runs in place
  *   chordline                    the Players heading as last drawn
@@ -369,6 +370,14 @@ uint32_t plat_cycles(void)   /* the profiler's clock: nanoseconds / 10 here (LOO
     return render_t0() + plat_host_stall_us() * 100u;   /* (with the card's and the flash's modelled time: plat_host.c) */
 }   /* the profiler's clock: nanoseconds / 10 here */
 
+#if FM1B_HOST_NOR
+/* the FM-1's own store on a simulated flash (fm1-base host/nor_store.c; FM1B_HOST_NOR=1 ./build.sh --host): it keeps the
+ * copy before the current one itself. Its power cuts: nor_cut, nor_fail (storecut is the other store's) */
+static int store_cut, store_cut_fail, store_cut_set, store_prev_len[OBJ_NOBJ];
+int plat_store_revert(uint32_t obj) { store_ready(); return st_revert(obj); }
+int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max) { store_ready(); return st_load_prev(obj, dst, max); }
+int loom_store_save(uint32_t obj, const void *src, uint32_t len) { return plat_store_save(obj, src, len); }
+#else
 /* the store's copy before the current one (storage.c keeps two on the FM-1): kept here beside fm1-base's store */
 static uint8_t store_prev[OBJ_NOBJ][PLAT_STORE_MAX];
 static int store_prev_len[OBJ_NOBJ] = {[0 ... OBJ_NOBJ - 1] = -1};
@@ -422,6 +431,7 @@ int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max)
     memcpy(dst, store_prev[obj], (size_t)n);
     return n;
 }
+#endif
 
 /* the second core, simulated: a job runs at once, in order (the split path, the same sums) */
 #ifndef PLAT_WEB
@@ -1970,7 +1980,7 @@ static step_t *step_or_die(tpat_t *tp, const char *s)
  * A block where notes start or drums hit costs more on the first core (their set-up, in the sequencer's stage:
  * LOAD_HIT a hit, LOAD_NOTE a note). With one core both halves are on the first. */
 static uint32_t st_ms, st_syn, st_drum, st_guard0, st_hi_ms;
-static float st_load, st_load_sum;
+static float st_load_max, st_load_sum;
 #define LOAD_IDLE 9.5f
 #define LOAD_PLAY 1.5f
 #define LOAD_UNIT 1.5f                                      /* a cost unit, % of a block: an ordinary voice is 4 (the
@@ -2064,8 +2074,8 @@ void app_host_ms(void)
         return;
     st_ms++;
     st_load_sum += l;
-    if (l > st_load)
-        st_load = l;
+    if (l > st_load_max)
+        st_load_max = l;
     if (l > 85.0f)
         st_hi_ms++;
     if ((uint32_t)ns > st_syn)
@@ -2077,7 +2087,7 @@ static void stats_print(void)
 {
     printf("stats: %.1f s playing, peak synth voices %u (of %d), peak drum voices %u, guard trips %u; "
            "model load peak %.0f %%, mean %.0f %%, over 85 %% for %u ms\n", st_ms / 1000.0, st_syn, NVOICE, st_drum,
-           (unsigned)(eng_guard_count - st_guard0), st_load, st_ms ? st_load_sum / (float)st_ms : 0.0f, st_hi_ms);
+           (unsigned)(eng_guard_count - st_guard0), st_load_max, st_ms ? st_load_sum / (float)st_ms : 0.0f, st_hi_ms);
     printf("look-ahead: at most %u calls a block, %u found the queue full\n", (unsigned)engine_lookahead_most(),
            (unsigned)engine_lookahead_lost());
 }
@@ -2812,7 +2822,7 @@ static int song_cmd(const char *cmd)
     else if (!strcmp(cmd, "stats")) {
         if (n > 1 && !strcmp(w[1], "reset")) {     /* (quietly) */
             st_ms = st_syn = st_drum = st_hi_ms = 0;
-            st_load = st_load_sum = 0.0f;
+            st_load_max = st_load_sum = 0.0f;
             st_guard0 = eng_guard_count;
             mst_override();
         } else
@@ -3283,6 +3293,22 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             for (int k = PROJ_NOBJ - 1; k >= 0; k--)
                 loom_store_save(OBJ_PROJ(s, k), io_buf, 0);
     }
+    else if (!strcmp(cmd, "restorecut")) {         /* restorecut FILE N: a backup's first N objects as a restore brings
+                                                    * them in, then nothing: refused (then "cardin", as the FM-1 reads
+                                                    * the card again) or the power cut (then "reboot") */
+        static uint8_t im[16 + 24 * (8 + PLAT_STORE_MAX)];
+        FILE *f = fopen(a, "rb");
+        if (!f)
+            host_die("restorecut: cannot read", a);
+        const uint32_t end = (uint32_t)fread(im, 1, sizeof im, f);
+        fclose(f);
+        uint32_t at = 16, len;
+        for (int i = 0; i < atoi(b) && at + 8u < end; i++, at += 8u + len) {
+            len = im[at + 2] | (uint32_t)im[at + 3] << 8;
+            if (app_backup_put(im[at] | (uint32_t)im[at + 1] << 8, im + at + 8, len) < 0)
+                host_die("restorecut: not written", a);
+        }
+    }
 #endif
     else if (!strcmp(cmd, "storesave") || !strcmp(cmd, "storeload")) {   /* storesave FILE / storeload FILE: the
                                                      * simulated flash's store objects to a file and back (an old
@@ -3292,6 +3318,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         if (!f)
             host_die(save ? "storesave: cannot write" : "storeload: cannot read", a);
         store_ready();
+#if FM1B_HOST_NOR
+        store_sync();
+#endif
         for (uint32_t o = 0; o < OBJ_NOBJ; o++) {
             int32_t n = store_len[o];
             if (save) {
@@ -3320,6 +3349,11 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             }
         }
         fclose(f);
+#if FM1B_HOST_NOR
+        for (uint32_t o = 0; o < OBJ_NOBJ && !save; o++)
+            if (plat_store_save(o, store[o], store_len[o] > 0 ? (uint32_t)store_len[o] : 0u))
+                host_die("storeload: not saved", a);
+#endif
     }
     else if (!strcmp(cmd, "projdump")) {           /* projdump FILE: what the state's project hash covers (pats, proj,
                                                      * proj_par), raw: where two copies differ */
