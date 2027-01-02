@@ -463,6 +463,7 @@ const WHY = {
   model: () => "That isn't an FM-1.",
   open: () => `This FM-1 runs M-VAVE's Open firmware, which only takes M-VAVE's own. Put their standard firmware back first, under "Back to the stock firmware" in LOOM-8's installer, linked in step 3.`,
   foreign: () => "This FM-1 is in the update mode of M-VAVE's own firmware. Finish that update with M-VAVE's updater, then come back.",
+  unfinished: () => "This FM-1 still waits for the rest of another install, and this one wouldn't start there, so it was stopped. If you began it with the other edition, choose that one and press Install. If it was another firmware, finish it on that one's page. If it was an older LOOM-8, use that version's file with LOOM-8's command-line installer. Then you can install this one.",
   nofile: (d) => `The firmware didn't download (${d}). Check your connection and press Install again.`,
   badpkg: () => "The firmware arrived damaged. Reload this page and try again.",
   lost: () => `The FM-1 was disconnected. ${AGAIN}`,

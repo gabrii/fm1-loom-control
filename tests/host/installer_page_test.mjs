@@ -36,9 +36,10 @@ check(versionText([0, 45, 0]) === "0.45" && versionText([0, 42, 1]) === "0.42.1"
 
 // ---- an FM-1: id its identity, reads what it asks for in each step
 const HS = "240,0,50,69,0,0,0,64,127,247", HS_FULL = "240,0,50,69,8,0,0,64,0,126,1,247", UPGRADE = "240,34,36,53,127,247";
+const FAST = "240,0,50,69,25,0,0,64,0,0,32,56,7,247";   // (fm1ota.js FAST_HELLO: a loader with the fast install says it back)
 class FakeFM1 {
-  constructor(id, image, { cut = false, home = id, name = "FM-1", res = null } = {}) {
-    Object.assign(this, { id, home, image, cut, res, bad: 0, read: 0 });
+  constructor(id, image, { cut = false, home = id, name = "FM-1", res = null, sectors = 0 } = {}) {
+    Object.assign(this, { id, home, image, cut, res, sectors, bad: 0, read: 0 });   // (sectors: how many a loader with the fast install writes)
     this.input = { name, state: "connected", open: async () => {}, onmidimessage: null, addEventListener() {}, removeEventListener() {} };
     this.output = { name, state: "connected", open: async () => {}, send: (b) => this.rx(Array.from(b)) };
     this.midi = { inputs: new Map([["i", this.input]]), outputs: new Map([["o", this.output]]) };
@@ -58,6 +59,11 @@ class FakeFM1 {
     const ota = this.id.startsWith("ota-");
     if (d.join() === HS) return this.say(ota || this.id.length < 8 ? this.id : this.id.slice(0, 8));
     if (d.join() === HS_FULL) return ota ? null : this.say(this.id);
+    if (d.join() === FAST) return this.sectors ? this.tx(d) : null;
+    if (d.join() === UPGRADE && this.sectors) {
+      this.queue = [[0xD0000400, (this.image.length - 0x400 >> 12) * 6], [0x4400, 4096]];
+      return this.ask();
+    }
     if (d.join() === UPGRADE) {
       this.queue = [];
       const n = ota ? this.image.length : 2048;
@@ -78,6 +84,12 @@ class FakeFM1 {
     const [addr, len] = this.asked, got = unpack7(d.slice(1, -1)).slice(14, 14 + len);
     this.asked = null;
     if (addr === 0xC0000000) return null;
+    if (this.sectors) {                                   // (the table read: how far it compared; after that it only waits)
+      if (addr < 0xD0000000) return null;
+      const u = [0, 0x59, 0x32, 4, 0, 0, 1, 0, this.sectors, 0];
+      this.tx([0xF0, ...pack7([...u, ~u.slice(6).reduce((a, b) => a + b) & 255]), 0xF7]);
+      return this.ask();
+    }
     if (this.got) { this.got.push(...got); return this.ask(); }
     if (addr < 0xE0000000) {
       if (got.join() !== Array.from(this.image.subarray(addr, addr + len)).join()) this.bad++;
@@ -132,6 +144,15 @@ async function cutOff() {
   const found = await look(fm1.midi, "sd");
   const again = await code(install(fm1.midi, image, "FM-1_16004500", found.resume, () => {}, (o) => modes.push(o)));
   check(found.resume && !again && fm1.bad === 0 && same(modes, [true, false]), `pressed again: carried on to the end (${again || "done"})`);
+}
+// the other edition chosen for an install that was cut off (fm1ota.js write; base/tests/installer_fast_test.mjs, the real loader)
+async function another() {
+  const long = new Uint8Array(0x400 + 0xAD000), modes = [];
+  long.set([..."FELUCCA-LOADER-1"].map((c) => c.charCodeAt(0)), 0x200);
+  const fm1 = new FakeFM1("ota-FM-1_900", long, { sectors: 0x93 });
+  const err = await code(install(fm1.midi, long, "FM-1_16004500", true, () => {}, (o) => modes.push(o)));
+  check(err === "unfinished" && fm1.id === "ota-FM-1_900" && !modes.length, `SPOOL-8 SD where the other edition's install waits: stopped, and it still waits (${err})`);
+  check(/^  unfinished: \(\) => "/m.test(readFileSync(path.join(ROOT, "tools/installer_page/index.html"), "utf8")), "and the page says what to do");
 }
 // ---- the resource region after it: a NAME-res.bin (its head: magic, length, CRC, ..., the head's own CRC)
 async function region() {
@@ -252,6 +273,6 @@ print(json.dumps([first(None), first(TEST), first(TEST, m.PLAY_PAGE), m.PLAY_GRO
   check(same(goes("/old/samples/card/?a=1#b"), ["/new/samples/card/?a=1#b", "/new/samples/card/"]) && same(goes("/old/#install"), ["/new/#install", "/new/"]) && !existsSync(path.join(site, "old/gone")),
     "the old addresses: each page's goes on to it, with the rest of the address");
 }
-await Promise.all([whole(), fromStock(), cutOff(), region(), backup()]);   // (side by side: the update's own pauses take most of the time)
+await Promise.all([whole(), fromStock(), cutOff(), another(), region(), backup()]);   // (side by side: the update's own pauses take most of the time)
 console.log(fails ? "INSTALLER PAGE TEST FAILED" : "installer page test passed");
 process.exit(fails ? 1 : 0);
