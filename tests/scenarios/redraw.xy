@@ -21,7 +21,7 @@ forget
 track 2
 tap ARP
 turn K1 1
-turn SELECT 3
+turn SELECT 4
 expect page Hold
 wait 3500
 turn K2 1

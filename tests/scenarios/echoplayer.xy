@@ -15,7 +15,7 @@ expect par2.p2 5
 expect par2.ap3 127
 wait 40
 shot echo_players.png
-turn SELECT 2
+turn SELECT 3
 expect page Players_(More)
 wait 40
 shot echo_players2.png
@@ -43,7 +43,7 @@ expect chordon
 # the harmony: a sound on mono keeps its melody; on poly a third and a fifth of C major are added
 knob 2 player harmony
 expect par2.player 6
-turn SELECT -2
+turn SELECT -3
 expect page Players
 wait 40
 shot harmony_players.png
@@ -59,7 +59,7 @@ wait 40
 expect chordon 62 65 69
 tap PLAY
 wait 300
-turn SELECT 2
+turn SELECT 3
 expect page Players_(More)
 wait 40
 shot harmony_players2.png

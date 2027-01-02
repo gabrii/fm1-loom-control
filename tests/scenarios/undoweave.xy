@@ -6,7 +6,7 @@ tap EDIT
 turn PRESET 1
 wait 500
 tap ARP
-turn SELECT 1
+turn SELECT 2
 expect page Weave
 turn K1 1
 wait 500

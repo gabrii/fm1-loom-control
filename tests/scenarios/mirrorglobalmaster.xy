@@ -315,7 +315,7 @@ wait 3000
 tap PLAY
 wait 2000
 turn SELECT 1
-expect page LFO
+expect page Shared_LFO
 wait 800
 turn K1 1
 wait 800

@@ -53,7 +53,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 8
@@ -69,7 +69,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 1
@@ -85,7 +85,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 31
@@ -105,7 +105,7 @@ wait 750
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 2
@@ -121,7 +121,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 54
@@ -157,7 +157,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 3
@@ -173,7 +173,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 77
@@ -189,7 +189,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 4
@@ -209,7 +209,7 @@ wait 750
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 100
@@ -225,7 +225,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 5
@@ -241,7 +241,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 123
@@ -277,7 +277,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 0
@@ -293,7 +293,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 8
@@ -313,7 +313,7 @@ wait 750
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 1
@@ -329,7 +329,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 31
@@ -345,7 +345,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 2
@@ -361,7 +361,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 54
@@ -397,7 +397,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 3
@@ -417,7 +417,7 @@ wait 750
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 77
@@ -433,7 +433,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 4
@@ -449,7 +449,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 100
@@ -465,7 +465,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 5
@@ -481,7 +481,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 2
 param 2 lspeed 123
@@ -521,7 +521,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 0
@@ -537,7 +537,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 8
@@ -553,7 +553,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 1
@@ -569,7 +569,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 31
@@ -585,7 +585,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 2
@@ -605,7 +605,7 @@ wait 750
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 3
 param 2 lspeed 54
@@ -641,7 +641,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -661,7 +661,7 @@ wait 500
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -677,7 +677,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -693,7 +693,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -709,7 +709,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -729,7 +729,7 @@ wait 500
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -765,7 +765,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -781,7 +781,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -797,7 +797,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -817,7 +817,7 @@ wait 500
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -833,7 +833,7 @@ wait 1200
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -849,7 +849,7 @@ wait 1200
 bpm 120
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 4
 param 2 lspeed 0
@@ -885,7 +885,7 @@ param 2 lamt 20
 bpm 90
 wait 750
 turn SELECT 1
-expect page LFO_2
+expect page LFO_(More)
 wait 900
 param 2 ltype 1
 param 2 lspeed 20
