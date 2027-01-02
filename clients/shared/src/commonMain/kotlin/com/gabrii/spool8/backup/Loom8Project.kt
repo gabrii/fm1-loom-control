@@ -2,6 +2,7 @@ package com.gabrii.spool8.backup
 
 import com.gabrii.spool8.card.CardTables
 import com.gabrii.spool8.link.u16
+import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.projects.ProjectSummary
 import com.gabrii.spool8.projects.projectMark
@@ -24,6 +25,9 @@ class Loom8Project(val slot: Int, val parts: List<ByteArray>, private val tables
     val scenes: Int? get() = settings.u8(SCENES).takeIf { it > 0 }
 
     val bytes: Int get() = parts.sumOf { it.size }
+
+    /** How it is written: a firmware reads those up to its own, and opens nothing for a later one. Null for what is no project. */
+    val format: Int? get() = settings.u32(FORMAT).toInt().takeIf { settings.u32(0) == PROJ_MAGIC }
 
     /** The same for the same project, wherever it is and however often it was saved ([projectMark]). */
     val checksum: Long get() = projectMark(parts.plusElement(tables?.toPart() ?: ByteArray(0)))
@@ -49,6 +53,11 @@ class Loom8Project(val slot: Int, val parts: List<ByteArray>, private val tables
         /** The settings' first bytes, as they are. The tracks follow, packed. */
         internal const val LEAST_SETTINGS = 67
 
+        /** The newest format that the SPOOL-8 of this app's own time reads (app/app.h PROJ_FORMAT). */
+        const val NEWEST_FORMAT = 40
+
+        private const val PROJ_MAGIC = 0x384D4F4CL // ("LOM8")
+        private const val FORMAT = 4
         private const val TEMPO = 20
         private const val SLOT = 32
         private const val NOT_THE_SLOT = 0x0F

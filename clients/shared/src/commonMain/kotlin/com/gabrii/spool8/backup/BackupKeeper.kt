@@ -17,6 +17,7 @@ import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.wallClock
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.UpdateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +44,8 @@ class BackupKeeper(
     private val now: () -> Long,
     /** The updater's: it knows which backups an install still needs. */
     private val update: StateFlow<UpdateState> = MutableStateFlow(UpdateState()),
+    /** Up to which [Loom8Project.format] the FM-1 reads, or null when it doesn't say. */
+    private val newestFormat: suspend (line: Fm1Line) -> Int? = { null },
 ) : LibraryPage(scope, library, exchange, files), BackupsModel {
     private val _state = MutableStateFlow(BackupsState())
     override val state: StateFlow<BackupsState> = _state.asStateFlow()
@@ -135,6 +138,7 @@ class BackupKeeper(
         version = version ?: this.version,
         edition = edition,
         contents = inWords(),
+        format = format,
     )
 
     override fun restore(id: String) {
@@ -157,12 +161,21 @@ class BackupKeeper(
                 val other = library.entries.value.firstOrNull { it.id == waitsFor }
                 listOfNotNull(other?.let { waitsForAnother(it.what.name) }, FROM_ANOTHER.takeIf { !look.isItsOwn }) + look.notes
             } else {
-                files.contentsOf(file).notes // (and a damaged one is told of before anybody is asked)
+                val holds = files.contentsOf(file) // (and a damaged one is told of before anybody is asked)
+                holds.format?.let { refuseNewer(it, entry) }
+                holds.notes
             }
             asked = Asked(entry, file, look)
             _state.update { it.copy(question = entry, questionNotes = notes) }
             null
         }
+    }
+
+    /** The FM-1 takes any project and opens none that is newer than it knows: the person would lose theirs for an empty one. */
+    private suspend fun refuseNewer(format: Int, entry: LibraryEntry) {
+        val runs = fm1.now.value.firmware?.takeIf { it.maker == FirmwareMaker.SPOOL8 } ?: return // (LOOM-8 doesn't say what it reads)
+        val reads = fm1.use(LineUse.BESIDE) { newestFormat(this) } ?: Loom8Project.NEWEST_FORMAT
+        if (format > reads) throw BackupException(tooNew(entry.what, runs))
     }
 
     override fun answer(yes: Boolean) {

@@ -176,6 +176,8 @@ class Loom8FileTest {
         val format19 = backups.contentsOf(vector("format19"))
         assertEquals(1 to 1, format19.presets to format19.kits)
         assertEquals(121f, backups.contentsOf(vector("format38")).projects.single().bpm)
+        assertEquals(38, backups.contentsOf(vector("format38")).format)
+        assertNull(old.format)
     }
 
     /** Before format 19 the presets were sixteen, before the kits in the same part. */

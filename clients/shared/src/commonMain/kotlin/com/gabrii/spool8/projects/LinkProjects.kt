@@ -104,7 +104,7 @@ class LinkProjects(
         val isFromSd = from.section(Loom8File.FROM_SD) != null
         var note: String? = null
         val written = put(line, slot, expected, loseChanges, onProgress) { fm1 ->
-            if (project.parts[0].u32(FORMAT) > fm1.newestFormat) throw ProjRefusal(ProjOp.HELLO, ProjCode.FORMAT)
+            if ((project.format ?: 0) > fm1.newestFormat) throw ProjRefusal(ProjOp.HELLO, ProjCode.FORMAT)
             if (isFromSd != fm1.isSd && project.sounds?.isOwnOnly != true) note = if (isFromSd) FROM_SD else FROM_STANDARD
             from.partsFor(fm1.isSd)
         }
@@ -234,7 +234,6 @@ class LinkProjects(
         private const val BEGINNINGS = 5
 
         /** Where a project's settings say which format they have. */
-        private const val FORMAT = 4
 
         private const val FROM_SD =
             "It comes from $NAME SD, whose samples are files on its card. Choose samples for its tracks again."

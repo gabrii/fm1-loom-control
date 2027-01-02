@@ -100,6 +100,7 @@ class UsbBackup(private val bank: SampleBank, private val card: CardFiles) : Fm1
                     .takeIf { backup.isMissingParts && !backup.isOneProject },
                 "It was saved while $NAME was playing, so changes it hadn't saved yet aren't in it.".takeIf { backup.wasPlaying },
             ),
+            format = backup.projects.mapNotNull { it.format }.maxOrNull(),
         )
     }
 

@@ -1,5 +1,6 @@
 package com.gabrii.spool8.hub
 
+import com.gabrii.spool8.backup.BackupWork
 import com.gabrii.spool8.backup.BackupsModel
 import com.gabrii.spool8.backup.BackupsState
 import com.gabrii.spool8.library.FileExchange
@@ -7,6 +8,7 @@ import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.net.Fetcher
+import com.gabrii.spool8.projects.CopyWork
 import com.gabrii.spool8.projects.ProjectsModel
 import com.gabrii.spool8.projects.ProjectsState
 import com.gabrii.spool8.theme.FmTheme
@@ -14,7 +16,10 @@ import com.gabrii.spool8.theme.ThemesModel
 import com.gabrii.spool8.theme.ThemesState
 import com.gabrii.spool8.update.UpdateModel
 import com.gabrii.spool8.update.UpdateState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** What the app does with an FM-1 besides playing on it. Its screens are there when the platform gives the app one. */
 class SpoolHub(
@@ -23,10 +28,24 @@ class SpoolHub(
     val backups: BackupsModel = NoBackups,
     val themes: ThemesModel = NoThemes,
 ) {
+    /** What the FM-1 asks on its own screen and waits for, up to a minute ([whatItAsks]). Nothing else gets an answer from it then. */
+    val asks: Flow<String?> = combine(projects.state, backups.state) { projects, backups -> whatItAsks(projects.work, backups.work) }
+        .distinctUntilChanged()
+
     companion object {
         /** The screens with nothing behind them. */
         fun empty() = SpoolHub(NoUpdate)
     }
+}
+
+/** For the pages that wait for it meanwhile: null when the FM-1 asks nothing. */
+internal fun whatItAsks(projects: CopyWork?, backups: BackupWork?): String? {
+    val what = when {
+        backups?.isAsking == true -> "to put ${backups.entry?.let { "\"${it.what.name}\"" } ?: "a backup"} back"
+        projects?.isAsking == true -> "to replace project ${projects.slot + 1}"
+        else -> return null
+    }
+    return "The FM-1 asks whether $what. Press SEL on it for yes, or HOME for no."
 }
 
 /** What the platform has for a [SpoolHub]. */

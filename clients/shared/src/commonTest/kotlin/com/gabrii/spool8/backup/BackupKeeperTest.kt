@@ -17,12 +17,14 @@ import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.FileLibrary
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.MemoryStore
+import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.library.TakenFile
 import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.inTurns
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.update.FirmwareMaker
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -102,10 +104,14 @@ class BackupKeeperTest {
         val backup = FakeBackup(access)
         val full = FakeFull(access)
         var nowMs = 1_798_900_000_000L
+
+        /** What the FM-1 says that it reads. */
+        var reads: Int? = 40
         val library = FileLibrary(store, { nowMs }, { sha256Hex(it) })
         val model = BackupKeeper(
             scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup,
             { line, onProgress -> SavedBackup(backup.save(line, onProgress), listOf("It came without a cable.")) }, full, store, { nowMs },
+            newestFormat = { reads },
         )
         val state get() = model.state.value
 
@@ -260,6 +266,52 @@ class BackupKeeperTest {
         access.unplug()
         settle()
         assertEquals(NO_FM1, state.whyNotRestored(entry))
+    }
+
+    /** LOOM-8 and SPOOL-8 count their versions apart: LOOM-8 9.9 may write its projects as SPOOL-8 0.48 does. */
+    @Test
+    fun aLoom8sBackupGoesBackByHowItsProjectsAreWritten() = run {
+        fun saved(format: Int?) = NewEntry(EntryKind.BACKUP, "Before", "LOOM-8", "9.9", MirrorEdition.STANDARD, format = format)
+        val entry = library.add(saved(40), whole)
+        settle()
+        assertNull(state.whyNotRestored(entry))
+        model.restore(entry.id)
+        settle()
+        assertEquals(entry.id, state.question?.id)
+        model.answer(true)
+        settle()
+        assertEquals(1, backup.restored.size)
+
+        files.format = 41
+        for (says in listOf(40, null)) { // (an older SPOOL-8 doesn't say)
+            reads = says
+            model.restore(entry.id)
+            settle()
+            assertNull(state.question)
+            assertContains(state.error!!, "LOOM-8 9.9 saves projects in a newer way than SPOOL-8 0.48 reads. Nothing changed.")
+        }
+        reads = 41
+        model.restore(entry.id)
+        settle()
+        assertEquals(entry.id, state.question?.id)
+    }
+
+    /** A file from elsewhere doesn't say which version made it. */
+    @Test
+    fun aFilesOwnProjectsAreLookedAtToo() = run {
+        files.format = 41
+        val entry = take("Gig.loom8", whole)
+        assertEquals(41, entry.what.format)
+        model.restore(entry.id)
+        settle()
+        assertNull(state.question)
+        assertContains(state.error!!, "Nothing changed.")
+        // (nobody knows what a LOOM-8 reads)
+        access.firmware.value = SPOOL8.copy(maker = FirmwareMaker.FM1_BASE, name = "LOOM-8", version = "0.47")
+        settle()
+        model.restore(entry.id)
+        settle()
+        assertEquals(entry.id, state.question?.id)
     }
 
     @Test

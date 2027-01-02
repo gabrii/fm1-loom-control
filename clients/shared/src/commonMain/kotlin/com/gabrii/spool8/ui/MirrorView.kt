@@ -94,8 +94,7 @@ internal fun MirrorView(
         val gap = 6.dp
         val hintsHeight = min(maxWidth / (MirrorPicture.HINTS_WIDTH / HINTS_PIXELS), if (LocalWindowForm.current.isLarge) 30.dp else 22.dp)
         val rest = maxHeight - hintsHeight - gap * 2
-        // (where the page is as wide as it can be, the knobs get what it leaves)
-        val pageHeight = min((maxWidth - TABS_LEAST - TABS_GAP) / MirrorPicture.SIDE * PAGE_PIXELS, rest - max(rest * 0.3f, 76.dp))
+        val pageHeight = pageHeight(maxWidth, rest)
         val pageWidth = pageHeight / PAGE_PIXELS * MirrorPicture.SIDE
         val knobsHeight = min(rest - pageHeight, rest * 0.4f)
         val space = (maxHeight - pageHeight - knobsHeight - hintsHeight) / 2
@@ -199,6 +198,13 @@ internal fun MirrorMessage(message: MirrorRegion, modifier: Modifier = Modifier)
         Band(MirrorPicture(listOf(message)), 0, message.h, message.w, min(maxWidth / message.w * message.h, 30.dp))
     }
 }
+
+/**
+ * How high the FM-1's page is, with the knobs in [rest] too: where it's as wide as it can be, they get what it leaves. A very low window,
+ * as over the keyboard of a phone on its side, has no room for it: then it's 0, as a lower one would end the app.
+ */
+internal fun pageHeight(width: Dp, rest: Dp): Dp =
+    min((width - TABS_LEAST - TABS_GAP) / MirrorPicture.SIDE * PAGE_PIXELS, rest - max(rest * 0.3f, 76.dp)).coerceAtLeast(0.dp)
 
 private val TABS_GAP = 10.dp
 private val TABS_LEAST = 120.dp
