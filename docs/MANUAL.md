@@ -1341,6 +1341,8 @@ Restoring replaces all of them. LOOM-8 asks on its screen before it starts. Pres
 
 You can also save one project by itself: choose it next to Save. To restore only one, open its file or a whole backup, then pick the project and the slot it goes to. Everything else on the FM-1 stays as it is. A project's file doesn't hold its samples, but the page names the ones it plays. On LOOM-8 SD, this works for projects 1 to 3.
 
+Other apps can list and read your projects over USB or Bluetooth, and replace one at a time while LOOM-8 is stopped ([for whoever writes one](https://github.com/charlesvestal/fm1-loom/blob/main/docs/PROJECT-TRANSFER.md)). LOOM-8 then shows the project's number and REPLACED. If that project is open and has changes you haven't saved, the app must ask you first. Anybody near can connect over Bluetooth: turn BT MIDI off in SETTINGS > BLUETOOTH if you don't want that.
+
 From a terminal, use `python3 base/tools/fm1_backup.py backup FILE --magic LM8B` for projects and presets, and `python3 tools/loom_samples.py backup FILE` for samples. Put `restore` in place of `backup` to send them back.
 
 ## Export a song
