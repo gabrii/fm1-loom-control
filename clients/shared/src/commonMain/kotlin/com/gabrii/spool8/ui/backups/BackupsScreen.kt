@@ -78,6 +78,7 @@ import com.gabrii.spool8.ui.library.sizeInWords
 import com.gabrii.spool8.ui.library.watchesKeyboard
 import com.gabrii.spool8.ui.platformWords
 import com.gabrii.spool8.ui.scrollBar
+import com.gabrii.spool8.update.InstallNeed
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -194,6 +195,7 @@ private fun PuttingBackFully(work: BackupWork, palette: SpoolUiPalette, modifier
 }
 
 private val MUST_NOT = "${platformWords.howToLeave} Don't unplug the cable or switch the FM-1 off."
+private const val CUT_OFF_INSTALL = "It was saved before an install that was cut off. Delete it only if that FM-1 works again."
 private const val HOW_LONG = "It takes a minute or more."
 private const val IF_CUT_OFF = "If it's cut off, the FM-1 doesn't start until it has the rest: the app can go on with it at any time."
 
@@ -296,11 +298,14 @@ private fun Backup(
                         PageButton("Open M-Flasher", palette, { links.openUri(M_FLASHER) }, Modifier.fillMaxWidth())
                     }
                 }
+                val whyKept = state.whyNotRemoved(entry.id)
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                     PageButton("Download", palette, { model.give(entry.id) }, Modifier.weight(1f))
                     PageButton("Rename", palette, { onAsk(EntryQuestion.Rename(entry)) }, Modifier.weight(1f))
-                    PageButton("Delete", palette, { onAsk(EntryQuestion.Delete(entry)) }, Modifier.weight(1f), enabled = state.whyNotRemoved(entry.id) == null)
+                    val warning = CUT_OFF_INSTALL.takeIf { state.installNeeds[entry.id] == InstallNeed.MAY_BE_OVER }
+                    PageButton("Delete", palette, { onAsk(EntryQuestion.Delete(entry, warning)) }, Modifier.weight(1f), enabled = whyKept == null)
                 }
+                if (whyKept != null) RowText(whyKept, palette, isPicked = true)
             }
         }
     }

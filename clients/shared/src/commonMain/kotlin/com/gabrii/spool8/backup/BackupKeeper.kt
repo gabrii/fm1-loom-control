@@ -17,11 +17,14 @@ import com.gabrii.spool8.library.UnitId
 import com.gabrii.spool8.library.wallClock
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.update.UpdateState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -38,6 +41,8 @@ class BackupKeeper(
     /** For a note of its own: which full backups were begun and not finished. */
     private val store: FileStore,
     private val now: () -> Long,
+    /** The updater's: it knows which backups an install still needs. */
+    private val update: StateFlow<UpdateState> = MutableStateFlow(UpdateState()),
 ) : LibraryPage(scope, library, exchange, files), BackupsModel {
     private val _state = MutableStateFlow(BackupsState())
     override val state: StateFlow<BackupsState> = _state.asStateFlow()
@@ -60,6 +65,7 @@ class BackupKeeper(
     init {
         scope.launch { library.entries.collect { show() } }
         scope.launch { fm1.now.collect { show() } }
+        scope.launch { update.map { it.needs }.distinctUntilChanged().collect { show() } }
     }
 
     /** What the library and the FM-1 say now. */
@@ -73,6 +79,7 @@ class BackupKeeper(
             needsBootloader = was.needsBootloader && isSame,
             unfinished = begun.mapNotNull { b -> library.entries.value.firstOrNull { it.id == b.entry } }
                 .map { UnfinishedRestore(it, there.canGoOn, there.isWhole) },
+            installNeeds = update.value.needs,
         )
     }
 
@@ -225,6 +232,7 @@ class BackupKeeper(
     private fun begunOf(line: String) = Begun(line.substringBefore(' '), line.substringAfter(' ', "").takeIf { it.isNotEmpty() }?.let(::UnitId))
 
     override fun remove(id: String) {
+        show() // (an install may have begun this moment)
         val why = _state.value.whyNotRemoved(id)
         if (why != null) fail(why) else super.remove(id)
     }

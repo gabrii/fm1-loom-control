@@ -178,14 +178,16 @@ class RealUpdateTest : RealPrograms() {
         }.forEach { (case, site, app) ->
             val (said, asked) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
             val (all, told) = app.get(120, TimeUnit.SECONDS)
-            // (a loader is first asked where it ends, and one that waited whether it's a full backup's helper: the site leaves
-            // that out. So it's all the site's messages, and those in between)
-            val asks = all.size - asked.size
-            assertTrue(asks in 0..(if (case.isWaiting) 3 + 11 * 5 else 3 * 5), "${case.name}: ${all.size} and ${asked.size}")
+            // (a loader is first asked where it ends, by each in its own way and with its own waits, and by the app one that waited
+            // whether it's a full backup's helper. So the messages are the same but for a few short ones in one place)
             val alike = all.zip(asked).takeWhile { (ours, theirs) -> ours == theirs }.size
-            assertTrue(all.subList(alike, alike + asks).none { it.length > 2 * 1_300 }, case.name)
-            val sent = all.take(alike) + all.drop(alike + asks)
-            asked.zip(sent).forEachIndexed { i, (theirs, ours) -> assertEquals(theirs, ours, "${case.name}: message $i") }
+            val rest = all.drop(alike).asReversed().zip(asked.drop(alike).asReversed()).takeWhile { (ours, theirs) -> ours == theirs }.size
+            for ((by, its) in listOf("site" to asked, "app" to all)) {
+                val asks = its.subList(alike, its.size - rest)
+                val most = if (case.isWaiting) 3 + 11 * 5 else 3 * 5
+                assertTrue(asks.size <= most && asks.none { it.length > 2 * 1_300 }, "${case.name}: ${asks.size} of the $by's ${its.size}: " + asks.joinToString(" ") { it.take(40) })
+            }
+            val sent = all.take(alike) + all.takeLast(rest)
             assertEquals(case.isFast, sent.any { it.length > 2 * 4_096 }, case.name)
             val saidSteps = steps(said.map { it.split(' ').let { (_, step, percent) -> step to percent.toFloat() } })
             if (!case.isMvaves) assertEquals(saidSteps, told, case.name)

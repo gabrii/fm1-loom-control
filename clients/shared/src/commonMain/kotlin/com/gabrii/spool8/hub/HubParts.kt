@@ -81,7 +81,7 @@ class HubParts internal constructor(
     private val fullRestore: Fm1FullRestore? = null
     private val keeper = BackupKeeper(
         scope, work, library, platform.exchange, files, backup, { line, onProgress -> LinkBackup.save(line, bank, onProgress) },
-        fullRestore ?: NoFullRestore, platform.files, platform.now,
+        fullRestore ?: NoFullRestore, platform.files, platform.now, updater.state,
     )
 
     val hub = SpoolHub(updater, projects, if (fullRestore != null) keeper else WithoutFullRestore(keeper, scope))

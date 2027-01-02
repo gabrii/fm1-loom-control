@@ -67,7 +67,23 @@ data class UpdateState(
     /** The site couldn't be asked, and why. */
     val error: String? = null,
     val work: UpdateWork? = null,
+    /** What installs saved that were cut off, also before the app was last closed, by its ids in the library. */
+    val cutOffBackups: Set<String> = emptySet(),
 ) {
+    /** The backups, by their ids, that an install made which isn't over. */
+    val needs: Map<String, InstallNeed>
+        get() {
+            val isRunning = work?.isRunning == true
+            val need = when {
+                isRunning -> InstallNeed.RUNS
+                // (while the install says that it failed, or the FM-1 is asked, [fm1] may be from before)
+                work == null && !isLooking && fm1?.isUpdating == false -> InstallNeed.MAY_BE_OVER
+                else -> InstallNeed.WAITS
+            }
+            val ofThis = if (isRunning) work?.backups.orEmpty().map { it.id } else emptyList()
+            return (cutOffBackups + ofThis).associateWith { need }
+        }
+
     /** What the dashboard says of it, without getting in anybody's way. */
     val sign: UpdateSign?
         get() = when {
@@ -79,6 +95,17 @@ data class UpdateState(
             offer != null -> UpdateSign.NEWER
             else -> null
         }
+}
+
+/** What an install that made a backup still needs it for. */
+enum class InstallNeed {
+    RUNS,
+
+    /** It was cut off, and the FM-1 waits for the rest. */
+    WAITS,
+
+    /** It was cut off, and the FM-1 that is connected works: only the person knows whether it's that one. */
+    MAY_BE_OVER,
 }
 
 enum class UpdateSign { NEWER, NO_SPOOL8, CUT_OFF, WORKING }

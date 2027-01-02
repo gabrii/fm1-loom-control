@@ -1,6 +1,5 @@
 package com.gabrii.spool8.service
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
@@ -21,7 +19,6 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.gabrii.spool8.MainActivity
 import com.gabrii.spool8.R
 import com.gabrii.spool8.SpoolApplication
@@ -170,10 +167,6 @@ class SpoolService : Service() {
 
     fun ensureForegroundStarted() {
         if (bridgeStopped || isForegroundStarted) return
-        if (!canStartConnectedDeviceFgs()) {
-            Log.i(TAG, "Deferring connectedDevice FGS until Bluetooth permission or USB MIDI device is ready")
-            return
-        }
         val notification = buildNotification(notificationSummary(session.dashboardState.value, session.connectionState.value))
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -209,16 +202,6 @@ class SpoolService : Service() {
     // -------------------------------------------------------------------------
     // Internals
     // -------------------------------------------------------------------------
-
-    private fun canStartConnectedDeviceFgs(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
-        val hasConnect = ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasScan = ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasUsb = ::session.isInitialized && session.hasAnyUsbMidiConnected()
-        return hasConnect || hasScan || hasUsb
-    }
 
     private fun updateWakeLock(needed: Boolean) {
         if (needed) {
