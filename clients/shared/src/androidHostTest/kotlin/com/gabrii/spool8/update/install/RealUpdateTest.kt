@@ -91,9 +91,9 @@ class RealUpdateTest : RealPrograms() {
         return found?.appEnd
     }
 
-    /** The last net: a fast loader says how many sectors it goes over, and the first time that isn't the package's it's left. */
+    /** The one that was given the loader isn't always the one that answers after the restart. */
     @Test
-    fun anotherEditionsLoaderIsStoppedAsItComparesAndTheRightPackageStillFinishes() {
+    fun anotherEditionsLoaderAfterTheRestartGetsNothingAndTheRightPackageStillFinishes() {
         needs("cc")
         val standard = Edition("FM-1_10004800", 0x97000, isFast = true)
         val card = Edition("FM-1_16004800", 0xAD000, isFast = true)
@@ -102,11 +102,10 @@ class RealUpdateTest : RealPrograms() {
         val waits = listOf(standard.loader, "run", flash.path)
         // (the firmware took the card's loader, and after the restart there is the standard one's)
         val stopped = give(card.file, listOf(listOf(standard.firmware, flash.path), waits)).exceptionOrNull() as InstallException
-        assertEquals(InstallProblem.OTHER_CUT_OFF, stopped.problem)
-        assertEquals(MirrorEdition.STANDARD, stopped.edition)
+        assertEquals(InstallProblem.ANOTHER_FM1, stopped.problem)
+        // (the firmware's program, which shares the file here, stored the card's loader)
         val now = flash.readBytes()
-        val written = (0x4000 until 0xE0000 step 0x1000).filter { at -> (at until at + 0x1000).any { now[it] != before[it] } }
-        assertTrue(written.size <= 8 && written.all { it < 0x14000 }, "only the first few: $written")
+        assertContentEquals(before.copyOf(0xE0000), now.copyOf(0xE0000), "nothing is written")
         assertEquals(standard.identity, give(standard.file, listOf(waits, listOf(standard.firmware, flash.path))).getOrThrow().identity)
         assertTrue(standard.isIn(flash))
     }
@@ -179,12 +178,13 @@ class RealUpdateTest : RealPrograms() {
         }.forEach { (case, site, app) ->
             val (said, asked) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
             val (all, told) = app.get(120, TimeUnit.SECONDS)
-            // (a waiting loader is first asked whether it's a full backup's helper, and where it ends: the site leaves that out)
-            val first = if (case.isWaiting) 3 + 11 * 5 else 0
-            assertTrue(all.take(first).none { it.length > 2 * 1_300 }, case.name)
-            val sent = if (case.isWaiting) all.take(1) + all.takeLast(asked.size - 1) else all
-            assertTrue(all.size <= asked.size + first, "${case.name}: ${all.size} and ${asked.size}")
-            assertEquals(asked.size, sent.size, case.name)
+            // (a loader is first asked where it ends, and one that waited whether it's a full backup's helper: the site leaves
+            // that out. So it's all the site's messages, and those in between)
+            val asks = all.size - asked.size
+            assertTrue(asks in 0..(if (case.isWaiting) 3 + 11 * 5 else 3 * 5), "${case.name}: ${all.size} and ${asked.size}")
+            val alike = all.zip(asked).takeWhile { (ours, theirs) -> ours == theirs }.size
+            assertTrue(all.subList(alike, alike + asks).none { it.length > 2 * 1_300 }, case.name)
+            val sent = all.take(alike) + all.drop(alike + asks)
             asked.zip(sent).forEachIndexed { i, (theirs, ours) -> assertEquals(theirs, ours, "${case.name}: message $i") }
             assertEquals(case.isFast, sent.any { it.length > 2 * 4_096 }, case.name)
             val saidSteps = steps(said.map { it.split(' ').let { (_, step, percent) -> step to percent.toFloat() } })

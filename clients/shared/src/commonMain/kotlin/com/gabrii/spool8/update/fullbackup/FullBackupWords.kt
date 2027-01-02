@@ -54,6 +54,12 @@ enum class FullBackupProblem(val text: String) {
     OPEN_FIRMWARE("This FM-1 runs M-VAVE's Open firmware, which doesn't let an app copy its memory."),
     UPDATE_MODE("An install on this FM-1 was cut off. Finish it first: there is no full backup in update mode."),
 
+    /** The helper is there, and no whole firmware. With M-VAVE's bootloader it's the last thing that can still write one. */
+    HALF_WRITTEN(
+        "This FM-1's memory is only half written: something that was replacing it was cut off. Leave the FM-1 on, and finish " +
+            "that with what began it, or install SPOOL-8.",
+    ),
+
     // The firmware goes on with what it has
     REFUSED("This FM-1's firmware doesn't let an app copy its memory. Nothing was changed."),
 
@@ -74,4 +80,4 @@ class FullBackupException(
     val problem: FullBackupProblem,
     val detail: String = "",
     val isAway: Boolean = false,
-) : Exception(if (isAway) "${problem.text} ${FullBackup.AWAY}" else problem.text)
+) : Exception(if (isAway && problem != FullBackupProblem.HALF_WRITTEN) "${problem.text} ${FullBackup.AWAY}" else problem.text)

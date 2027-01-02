@@ -87,14 +87,15 @@ class InstallFromOfferTest {
         while (fm1.flash.contentEquals(before)) rig.loop.run(10)
         assertEquals("Writing", updater.state.value.work?.detail)
         fm1.unplug()
-        rig.loop.run(5_000)
+        rig.loop.run(6_000)
         val work = updater.state.value.work!!
         assertEquals(InstallProblem.LOST.text, work.error)
         assertEquals(Updater.WAITS, work.leaves)
         assertFalse(rig.session.fm1.isTaken.value)
 
         fm1.plug()
-        rig.loop.run(10_000)
+        // (an older loader takes longer to say where it ends)
+        rig.loop.run(20_000)
         assertEquals(UpdateSign.CUT_OFF, updater.state.value.sign)
         assertEquals(listOf(MirrorEdition.STANDARD), updater.state.value.editions)
         install(300_000)

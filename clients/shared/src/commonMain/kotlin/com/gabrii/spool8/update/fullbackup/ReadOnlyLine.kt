@@ -6,13 +6,17 @@ import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
+import com.gabrii.spool8.update.install.APP
 import com.gabrii.spool8.update.install.CLASSIC_READ
 import com.gabrii.spool8.update.install.CMD_READ
 import com.gabrii.spool8.update.install.FirmwareIdentity
+import com.gabrii.spool8.update.install.SECTOR
 import com.gabrii.spool8.update.install.STAGED
 import com.gabrii.spool8.update.install.SUCCESS
 import com.gabrii.spool8.update.install.UPGRADE
 import com.gabrii.spool8.update.install.answer
+import com.gabrii.spool8.update.install.crc16
+import com.gabrii.spool8.update.install.deciphered
 
 // M-Flasher's helper and what it's asked: after M-Flasher's web/lib/protocol.js and m-bootloader's docs/SPEC.md (11.6, 11.7),
 // MIT, Copyright (c) 2026 Julius Vitkauskas: files/M-Flasher-MIT.txt.
@@ -91,7 +95,8 @@ private suspend fun Fm1Line.askFlash(cmd: Int, at: Int, size: Int, answers: Int,
  * - to anyone: what are you? ([CMD_IDENTITY])
  * - to a firmware that may take it, the helper that was [offer]ed: the start, and the bytes it asks for
  * - to who says it's [HELPER_IDENTITY]: are you the helper? ([CMD_INFO])
- * - to the helper once it said so: reads and sums inside the flash, and to [LEAVE]
+ * - to the helper once it said so: reads and sums inside the flash, and to [LEAVE] once there is a firmware for that
+ *   ([hasFirmware]): with M-VAVE's bootloader an FM-1 without one doesn't start again
  */
 internal class ReadOnlyLine(private val line: Fm1Line) : Fm1Line by line {
     private var who: FirmwareIdentity? = null
@@ -103,6 +108,16 @@ internal class ReadOnlyLine(private val line: Fm1Line) : Fm1Line by line {
     /** What answered [askHelper], for as long as it's there. */
     var helper: Helper? = null
         private set
+
+    /** As of when this very FM-1 was last asked: it may be another one that answers after a restart. */
+    private var isFirmwareThere = false
+
+    /** Whether the FM-1 has a firmware to go back to. */
+    suspend fun hasFirmware(): Boolean {
+        val asked = helper
+        if (!isFirmwareThere && asked != null) isFirmwareThere = readsFirmware(asked) && helper === asked
+        return isFirmwareThere
+    }
 
     fun offer(helper: HelperPackage) {
         offered = helper
@@ -135,6 +150,7 @@ internal class ReadOnlyLine(private val line: Fm1Line) : Fm1Line by line {
     private fun forgetWho() {
         who = null
         helper = null
+        isFirmwareThere = false
         offered = null
     }
 
@@ -142,7 +158,7 @@ internal class ReadOnlyLine(private val line: Fm1Line) : Fm1Line by line {
         val who = who
         val given = offered?.takeIf { who != null && whyNot(who) == null && it in HelperPackage.forFirmware(who) }
         if (message.contentEquals(UPGRADE)) return given != null
-        if (message.contentEquals(LEAVE)) return helper != null
+        if (message.contentEquals(LEAVE)) return helper != null && isFirmwareThere
         val frame = Fm1Frame.of(message) ?: return false
         val body = frame.body
         return when (frame.cmd) {
@@ -177,3 +193,28 @@ internal class ReadOnlyLine(private val line: Fm1Line) : Fm1Line by line {
         const val MOST_SAID = 128
     }
 }
+
+/** [ReadOnlyLine.hasFirmware] on any line, of the [helper] that answers there. Null when it stopped answering. */
+internal suspend fun Fm1Line.hasFirmware(helper: Helper): Boolean? = try {
+    readsFirmware(helper)
+} catch (_: FullBackupException) {
+    null
+}
+
+/**
+ * Whether the FM-1 has a firmware, by its first sector: what writes one (the helper, too) erases that before the others and writes
+ * it after them, from its start on. So there is none without that start, nor while the end is blank.
+ */
+private suspend fun Fm1Line.readsFirmware(helper: Helper): Boolean {
+    val first = readFlash(APP, MOST_READ)
+    if (!startsFirmware(first, 0, helper.chipKey)) return false
+    val sector = (MOST_READ until SECTOR step MOST_READ).fold(first) { all, at -> all + readFlash(APP + at, MOST_READ) }
+    return sector.indices.step(PAGE).none { page -> (page until page + PAGE).all { sector[it] == (-1).toByte() } }
+}
+
+/** Whether a firmware begins at [at] in [bytes]: its list does, with a line that has its own sum, enciphered with the chip's [key]. */
+internal fun startsFirmware(bytes: ByteArray, at: Int, key: Int): Boolean =
+    deciphered(bytes, at, LINE, key).let { crc16(it, 2) == it.u16(0) }
+
+private const val LINE = 32
+private const val PAGE = 256
