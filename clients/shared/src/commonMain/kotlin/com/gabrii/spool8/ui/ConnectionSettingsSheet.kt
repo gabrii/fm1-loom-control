@@ -57,6 +57,8 @@ import com.gabrii.spool8.engine.UsbMidiDeviceSummary
 import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.ui.backups.BackupsScreen
+import com.gabrii.spool8.ui.library.Tabs
+import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.projects.ProjectsScreen
 import com.gabrii.spool8.ui.theme.Spool8Theme
 
@@ -138,13 +140,15 @@ fun ConnectionSettingsOverlay(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             // Top bar: status + segmented tabs + actions
-            Row(
+            TopBar(
                 modifier = Modifier.fillMaxWidth().absolutePadding(
                     left = max(0.dp, edges.leftOfPanel(edges.panelTop + 14.dp) - 14.dp),
                     right = max(0.dp, edges.rightOfPanel(edges.panelTop + 10.dp, 5.dp) - 14.dp),
                 ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                tabs = { room ->
+                    val tabs = if (hub != null) ControlCenterTab.entries else listOf(ControlCenterTab.DEVICES, ControlCenterTab.SETTINGS)
+                    Tabs(tabs.map { it.label }, tabs.indexOf(activeTab), room, palette) { i -> activeTab = tabs[i]; onSelectTab(tabs[i]) }
+                },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -198,36 +202,6 @@ fun ConnectionSettingsOverlay(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.4.sp,
                         )
-                    }
-                }
-
-                // Segmented tab bar: Devices | Projects | Backups | Settings
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(palette.panel)
-                        .border(1.dp, palette.line, RoundedCornerShape(7.dp))
-                        .padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val tabs = if (hub != null) ControlCenterTab.entries else listOf(ControlCenterTab.DEVICES, ControlCenterTab.SETTINGS)
-                    tabs.forEach { tab ->
-                        val selected = tab == activeTab
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (selected) palette.text else Color.Transparent)
-                                .clickable { activeTab = tab; onSelectTab(tab) }
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                text = tab.label.uppercase(),
-                                color = if (selected) palette.bg else palette.dim,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp,
-                            )
-                        }
                     }
                 }
 

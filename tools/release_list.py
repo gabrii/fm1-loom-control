@@ -20,8 +20,8 @@ next. tools/release_key.py signs the list.
 
 What it says of a release it reads in the packages themselves: their identity, version and edition, and their numbers, which the
 firmware has as the text "SPOOL-8 build 48 interface 1" (from 0.48). The build number goes up with every release; the interface is the
-app's own of the same source (AppInterface.NEWEST). The pages say whose values they draw as "SPOOL-8 pages 03921" (app/mirror.h MIR_ID,
-clients/mirror/core/api.c), and a firmware that says so too has to have the same: an app would fetch them in vain."""
+app's own of the same source (AppInterface.NEWEST). The pages say whose values they draw as "SPOOL-8 pages 03921" (app/mirror.h
+MIR_ID), and a firmware that says so too has to have the same: an app would fetch them in vain."""
 import argparse
 import json
 import re
@@ -150,7 +150,7 @@ def read_files(version, built, pages):
             fail(f"{wasm}: not the FM-1's pages (clients/mirror/core/api.h)")
         its = pages_id(code, wasm)
         if its is None:
-            fail(f"{wasm}: it doesn't say whose values it draws (clients/mirror/core/api.c pages_id)")
+            fail(f"{wasm}: it doesn't say whose values it draws (app/controller.c pages_id)")
         if said[ed]["pages"] is None:
             print(f"{pkg.name} doesn't say which values its pages draw, so that the app's are of the same ones isn't checked")
         elif its != said[ed]["pages"]:

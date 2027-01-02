@@ -13,12 +13,16 @@ import com.gabrii.spool8.link.le32
 fun projectMark(parts: List<ByteArray>): Long {
     require(parts.size == 8)
     if (parts[0].isEmpty()) return 0
-    val settings = parts[0].copyOf()
-    for ((at, kept) in NOT_THE_PROJECTS) {
-        if (at < settings.size) settings[at] = (settings[at].toInt() and kept).toByte()
-    }
+    val settings = projectsOwn(parts[0])
     val sums = parts.drop(1).map { le32(crc32(it)) }
     return crc32(sums.fold(settings, ByteArray::plus)).coerceAtLeast(1)
+}
+
+/** A project's [settings] without what is the FM-1's in them. */
+internal fun projectsOwn(settings: ByteArray): ByteArray = settings.copyOf().also {
+    for ((at, kept) in NOT_THE_PROJECTS) {
+        if (at < it.size) it[at] = (it[at].toInt() and kept).toByte()
+    }
 }
 
 /** Where the settings hold what is the FM-1's (theme, lights, clock, how often it saved, the slot), and the bits there that aren't. */

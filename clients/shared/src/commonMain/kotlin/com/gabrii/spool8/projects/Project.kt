@@ -46,6 +46,13 @@ interface Fm1Projects {
         onAsked: () -> Unit,
         onProgress: (Float) -> Unit,
     ): WrittenProject
+
+    /**
+     * Empties [slot], for whoever has saved what is in it: [expected] is that copy's [ProjectSummary.checksum]. If the slot holds
+     * something else by now, it stays ([ProjectProblem.CHANGED]); if it's empty already, this is done. The open project can't be
+     * removed ([ProjectProblem.NOT_ALLOWED]).
+     */
+    suspend fun clear(line: Fm1Line, slot: Int, expected: Long)
 }
 
 data class WrittenProject(

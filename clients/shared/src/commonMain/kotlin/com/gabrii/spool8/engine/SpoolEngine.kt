@@ -820,6 +820,7 @@ class SpoolEngine(
      */
     fun tick(nowMs: Long) {
         lastTickNowMs = nowMs
+        mirror.onFirmware(firmware.value)
         mirror.tick(nowMs)
         linkedFirmware.tick(nowMs)
 

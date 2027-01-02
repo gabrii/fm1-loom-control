@@ -980,10 +980,6 @@ API void mir_tick(uint32_t n) { ui.frame = n; }      /* (its frames counted as t
 #endif
 API int mir_waits(void) { return state != MIR_RUNNING ? 31 : band_open; }
 API int mir_build(void) { return SPOOL_BUILD; }
-/* MIR_ID as a text in the file, for the tool that makes a release (tools/release_list.py): "SPOOL-8 pages 01234" */
-#define DIGIT(n) (char)('0' + MIR_ID / (n) % 10u)
-__attribute__((used)) static const char pages_id[] = {'S', 'P', 'O', 'O', 'L', '-', '8', ' ', 'p', 'a', 'g', 'e', 's', ' ',
-                                                      DIGIT(10000u), DIGIT(1000u), DIGIT(100u), DIGIT(10u), DIGIT(1u), 0};
 #if defined(MIR_JNI) || defined(MIR_TABLE)            /* (this edition's table) */
 #if LOOM_CARD
 __attribute__((used, visibility("default"))) const mir_core_t mir_card =
