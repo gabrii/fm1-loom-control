@@ -35,4 +35,4 @@ data class BackupContents(
     val notes: List<String> = emptyList(),
 )
 
-class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)

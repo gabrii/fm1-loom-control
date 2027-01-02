@@ -11,6 +11,10 @@ import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.link.unpack7
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.projects.ProjectProblem
+
+/** A [BackupException] that says what [problem] it was. */
+internal class ExchangeException(message: String, val problem: ProjectProblem, cause: Throwable? = null) : BackupException(message, cause)
 
 /**
  * What the FM-1 and the website's backup page say to each other (base/device/backup.c, base/web/backup/index.html), over one
@@ -26,9 +30,9 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
     suspend fun edition(): MirrorEdition = orGone("The FM-1 was disconnected. Plug it in and ${words.saveAgain}.") {
         // (the firmware takes the update's messages from its USB port only)
         if (line.transport == ActiveFm1Transport.BLUETOOTH) {
-            throw BackupException("This works over USB only. Connect the FM-1 with a USB data cable.")
+            throw gone("This works over USB only. Connect the FM-1 with a USB data cable.")
         }
-        val id = identity() ?: throw BackupException(
+        val id = identity() ?: throw gone(
             "$NAME not found. Plug the FM-1 in with a USB data cable, close other apps that use its MIDI, and try again.",
         )
         when {
@@ -49,7 +53,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
         try {
             Loom8File.of(image)
         } catch (e: BackupException) {
-            throw BackupException("The backup arrived damaged (${e.message}). $saveAgain", e)
+            throw gone("The backup arrived damaged (${e.message}). $saveAgain", e)
         }
     }
 
@@ -57,7 +61,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
         val got = Arriving()
         var hasBegun = false
         while (true) {
-            val frame = nextFrame(if (hasBegun) IDLE_MS else FIRST_MS) ?: throw BackupException(
+            val frame = nextFrame(if (hasBegun) IDLE_MS else FIRST_MS) ?: throw gone(
                 if (hasBegun) {
                     "$NAME stopped sending. $saveAgain"
                 } else {
@@ -76,7 +80,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
                     // (one that came twice, or what was still on its way of a backup that was given up: if it was neither, the
                     // whole image's sum at the end is wrong)
                     at + body.size - 4 <= got.size || got.size == 0 -> Unit
-                    else -> throw BackupException("A piece of the backup went missing on the way. $saveAgain")
+                    else -> throw gone("A piece of the backup went missing on the way. $saveAgain")
                 }
             } else if (frame.cmd == SAVED && body.size >= 10) {
                 val status = body.u8(8)
@@ -87,7 +91,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
                 }
                 val image = got.bytes()
                 if (body.u32(0) != image.size.toLong() || body.u32(4) != crc32(image)) {
-                    throw BackupException("The backup arrived damaged. $saveAgain")
+                    throw gone("The backup arrived damaged. $saveAgain")
                 }
                 return image
             }
@@ -106,12 +110,19 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
             line.send(Fm1Frame(RESTORE, le32(bytes.size.toLong()) + le32(crc32(bytes))).toSysEx())
             answerUntilDone(bytes, how, onAsked, onProgress)
         } catch (e: LineLostException) {
-            throw BackupException(
+            throw gone(
                 if (how.isWriting) "The FM-1 was disconnected. $ONLY_A_PART" else "The FM-1 was disconnected. Nothing changed, unless $NAME said RESTORED.",
                 e,
             )
         }
-        if (code != 0) throw BackupException(whyNot(code, image.isMissingParts, how.isWriting))
+        if (code != 0) {
+            val problem = when (code) {
+                PLAYING -> ProjectProblem.PLAYING
+                NO_ROOM -> ProjectProblem.ROOM
+                else -> ProjectProblem.OTHER
+            }
+            throw ExchangeException(whyNot(code, image.isMissingParts, how.isWriting), problem)
+        }
     }
 
     /** How far the FM-1 is. */
@@ -133,7 +144,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
     ): Int {
         var patience = FIRST_MS
         while (true) {
-            val request = nextRequest(patience) ?: throw BackupException(
+            val request = nextRequest(patience) ?: throw gone(
                 when {
                     patience == FIRST_MS -> "$NAME didn't answer. If it's an older $NAME without restore, update it on the Install page."
                     how.isWriting -> "$NAME stopped asking for the file. $ONLY_A_PART"
@@ -221,8 +232,10 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
     private suspend fun <T> orGone(said: String, work: suspend () -> T): T = try {
         work()
     } catch (e: LineLostException) {
-        throw BackupException(said, e)
+        throw gone(said, e)
     }
+
+    private fun gone(said: String, cause: Throwable? = null) = ExchangeException(said, ProjectProblem.LINK, cause)
 
     /** What came of an image, and how much of it that is, by the parts its head says it has. */
     private class Arriving {
@@ -278,6 +291,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
         const val DECLINED = 11
         const val LAST_STEP = 12
         const val NOBODY_ANSWERED = 13
+        const val NO_ROOM = 14
         const val UNKNOWN = 99
 
         const val ONLY_A_PART = "$NAME has only a part of it now. Restore it again to finish it."
@@ -293,7 +307,7 @@ internal class BackupExchange(private val line: Fm1Line, private val words: Word
             8 to "writing $NAME's memory",
             9 to "reading back what was written",
             LAST_STEP to "writing the last step ($NAME finishes it when it's switched on again)",
-            14 to "the room in the FM-1's memory. If your FM-1 has a card, put it in and turn the FM-1 off and on",
+            NO_ROOM to "the room in the FM-1's memory. If your FM-1 has a card, put it in and turn the FM-1 off and on",
         )
 
         val WHO = sysEx(0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F)

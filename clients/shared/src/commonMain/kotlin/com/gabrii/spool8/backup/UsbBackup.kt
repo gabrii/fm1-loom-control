@@ -41,7 +41,7 @@ class UsbBackup(private val bank: SampleBank, private val card: CardFiles) : Fm1
         if (backup.isOneProject) {
             val project = backup.projects.first()
             return try {
-                UsbProjects(bank, card).write(line, project.slot, file, onAsked, onProgress)
+                UsbProjects(bank, card).replace(line, project.slot, file, onAsked, onProgress)
             } catch (e: ProjectException) {
                 throw BackupException(e.message.orEmpty(), e)
             }

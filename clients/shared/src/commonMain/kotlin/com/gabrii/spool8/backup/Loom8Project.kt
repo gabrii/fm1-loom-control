@@ -1,17 +1,16 @@
 package com.gabrii.spool8.backup
 
-import com.gabrii.spool8.link.crc32
-import com.gabrii.spool8.link.le16
-import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
+import com.gabrii.spool8.projects.projectMark
 
 /**
  * One project as a backup holds it: [parts] are its settings and its six parts of patterns, as the firmware saves them. What is
- * read from them is what the website reads (app/web/backup/parts.js; app/app.h's settings_t).
+ * read from them is what the website reads (app/web/backup/parts.js; app/app.h's settings_t). [sampleNames]: which of the card's
+ * files it plays, as [projectMark] takes them. The SD edition keeps those beside it, and a whole backup doesn't have them.
  */
-class Loom8Project(val slot: Int, val parts: List<ByteArray>) {
+class Loom8Project(val slot: Int, val parts: List<ByteArray>, private val sampleNames: ByteArray = ByteArray(0)) {
     private val settings get() = parts[0]
 
     val bpm: Float get() = settings.u16(TEMPO) / 10f
@@ -21,18 +20,10 @@ class Loom8Project(val slot: Int, val parts: List<ByteArray>) {
 
     val bytes: Int get() = parts.sumOf { it.size }
 
-    /**
-     * The same for the same project, wherever it is and however often it was saved: the CRC-32 of every part's length (two
-     * bytes) and CRC-32, the settings' without the slot they are in and how many times they were saved.
-     */
-    val checksum: Long
-        get() {
-            val own = settings.copyOf()
-            own[SLOT] = (own.u8(SLOT) and NOT_THE_SLOT).toByte()
-            own.fill(0, SAVES, SAVES + 4)
-            val sums = (listOf(own) + parts.drop(1)).map { le16(it.size) + le32(crc32(it)) }
-            return crc32(sums.reduce(ByteArray::plus))
-        }
+    /** The same for the same project, wherever it is and however often it was saved ([projectMark]). */
+    val checksum: Long get() = projectMark(parts.plusElement(sampleNames))
+
+    internal fun with(tables: CardTables) = Loom8Project(slot, parts, tables.toPart())
 
     /**
      * The user samples that its tracks and kits play (their places, from 0), or null when another version saved it, which
@@ -64,7 +55,6 @@ class Loom8Project(val slot: Int, val parts: List<ByteArray>) {
         private const val TEMPO = 20
         private const val SLOT = 32
         private const val NOT_THE_SLOT = 0x0F
-        private const val SAVES = 36
         private const val SCENES = 40
 
         private const val READ_FORMAT = 40L

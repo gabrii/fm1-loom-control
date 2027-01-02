@@ -64,9 +64,28 @@ internal class ProjectSamples private constructor(private val all: List<Pair<Int
 
 /** The card's files that say which samples ([tab]) and instruments ([inst]) a slot of the SD edition plays (section LTAB). */
 internal class CardTables(val tab: ByteArray, val inst: ByteArray) {
-    val paths: List<String> get() = pathsIn(tab, 256, 240) + pathsIn(inst, 232, 232)
+    val paths: List<String> get() = (samples + instruments).map { it.path.decodeToString() }
+
+    private val samples get() = filesIn(tab, 256, 239)
+    private val instruments get() = filesIn(inst, 232, 231)
 
     fun toSection(): ByteArray = le32(tab.size.toLong()) + tab + inst
+
+    /**
+     * As one of the project's parts: the numbers in use only, each with its file's size and date (an instrument has none), and
+     * its path after the path's length.
+     */
+    fun toPart(): ByteArray {
+        val records = samples.map { it.toRecord(0, tab.copyOfRange(it.at + 244, it.at + 252)) } +
+            instruments.map { it.toRecord(0x80, ByteArray(8)) }
+        return records.fold(ByteArray(0), ByteArray::plus)
+    }
+
+    /** The file of [number], from 0, whose record begins at [at]. */
+    private class CardFile(val number: Int, val at: Int, val path: ByteArray) {
+        fun toRecord(kind: Int, sizeAndDate: ByteArray): ByteArray =
+            byteArrayOf((kind or number).toByte()) + sizeAndDate + path.size.toByte() + path
+    }
 
     companion object {
         /** Null for a damaged one. */
@@ -76,10 +95,11 @@ internal class CardTables(val tab: ByteArray, val inst: ByteArray) {
             return CardTables(section.copyOfRange(4, at), section.copyOfRange(at, section.size))
         }
 
-        private fun pathsIn(table: ByteArray, record: Int, most: Int): List<String> =
-            (0..table.size - most step record).mapNotNull { at ->
+        private fun filesIn(table: ByteArray, record: Int, most: Int): List<CardFile> =
+            (0 until table.size / record).mapNotNull { number ->
+                val at = number * record
                 val end = (at until at + most).find { table[it] == 0.toByte() } ?: (at + most)
-                if (end == at) null else table.decodeToString(at, end)
+                if (end == at) null else CardFile(number, at, table.copyOfRange(at, end))
             }
     }
 }

@@ -53,6 +53,9 @@ internal class FakeFm1(var image: ByteArray, private val identity: String = STAN
     /** Its flash has no room for the new one beside the old one. */
     var hasNoRoom = false
 
+    /** What it makes of a restored image as it opens its project. */
+    var tidies: (ByteArray) -> ByteArray = { it }
+
     /** From before 2026-12-12: nothing can be left out of what it takes. */
     var isOld = false
 
@@ -203,6 +206,7 @@ internal class FakeFm1(var image: ByteArray, private val identity: String = STAN
         val old = Loom8File.of(image).parts
         val kept = (new as List<*>) + List(24 - count) { ByteArray(0) }
         image = Loom8File.imageOf(kept.mapIndexed { i, part -> part as ByteArray? ?: old[i].data.takeIf { !old[i].isLeftOut } })
+            .let(tidies)
         yield(Ask(0xC0000000L, 8, tryMs))
     }
 
@@ -320,6 +324,7 @@ internal class FakeCard(vararg files: Pair<String, ByteArray>) : CardFiles {
     val files = linkedMapOf(*files)
     val folders = mutableListOf<String>()
     var breaksWith: Exception? = null
+    var breaksWritesWith: Exception? = null
 
     override suspend fun stat(line: Fm1Line, path: String): CardEntry? {
         breaksWith?.let { throw it }
@@ -329,7 +334,7 @@ internal class FakeCard(vararg files: Pair<String, ByteArray>) : CardFiles {
     override suspend fun read(line: Fm1Line, path: String, onProgress: (Float) -> Unit): ByteArray = files.getValue(path)
 
     override suspend fun write(line: Fm1Line, path: String, bytes: ByteArray, onProgress: (Float) -> Unit) {
-        breaksWith?.let { throw it }
+        (breaksWith ?: breaksWritesWith)?.let { throw it }
         check(path.substringBeforeLast('/') in folders) { "No folder for $path" }
         files[path] = bytes
         onProgress(1f)

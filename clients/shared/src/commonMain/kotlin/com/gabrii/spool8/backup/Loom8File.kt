@@ -41,7 +41,8 @@ class Loom8File private constructor(
     fun project(slot: Int): Loom8Project? {
         val own = partsOf(slot)
         if (own.size < PROJECT_PARTS || own.any { it.isLeftOut } || own[0].data.size < Loom8Project.LEAST_SETTINGS) return null
-        return Loom8Project(slot, own.map { it.data })
+        val project = Loom8Project(slot, own.map { it.data })
+        return section(CARD_TABLES)?.let(CardTables::read)?.let(project::with) ?: project
     }
 
     /** False for a project that is out of reach: nothing is known of it. */
