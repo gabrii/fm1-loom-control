@@ -15,7 +15,7 @@ import com.gabrii.spool8.link.unpack7
 
 private fun sysEx(vararg bytes: Int) = ByteArray(bytes.size) { bytes[it].toByte() }
 
-private val HS_QUERY = sysEx(0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7)
+internal val HS_QUERY = sysEx(0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7)
 
 /**
  * The same question with the one-byte body 01: a firmware on felucca-bsp's chip/ota.c answers [HS_QUERY] with its name and
@@ -37,6 +37,9 @@ private const val CMD_OPEN_ARM = 50
 /** A classic read's most, and a fast one's: a sector of the flash. */
 internal const val CLASSIC_READ = 512
 internal const val SECTOR = 4096
+
+/** Where the app's part of the flash begins: before it is the bootloader, which no install touches. */
+internal const val APP = 0x4000
 
 /** Where the loader reads the table of the firmware's sectors, by their place in the image. */
 internal const val TABLE = 0xD0000000L
@@ -60,13 +63,13 @@ internal suspend fun <T : Any> Fm1Line.answer(ms: Long, wanted: (ByteArray) -> T
 
 /**
  * What the FM-1 at the other end says it runs, whole where it tells: [HS_QUERY], and [HS_FULL] after an answer that may be the
- * start of a longer one. Null when it says nothing, [tries] times.
+ * start of a longer one. Null when it says nothing, [tries] times. Whatever else comes goes to [onOther].
  */
-internal suspend fun Fm1Line.askIdentity(tries: Int): FirmwareIdentity? {
+internal suspend fun Fm1Line.askIdentity(tries: Int, onOther: (ByteArray) -> Unit = {}): FirmwareIdentity? {
     forget()
     repeat(tries) {
         send(HS_QUERY)
-        val who = answer(1_000, FirmwareIdentity::of) ?: return@repeat
+        val who = answer(1_000) { message -> FirmwareIdentity.of(message).also { if (it == null) onOther(message) } } ?: return@repeat
         if (who.isLoader || !who.isShort) return who
         return askWholeIdentity(who, 600) ?: who
     }
@@ -101,11 +104,16 @@ internal class ReadRequest private constructor(private val flag: Int, val at: Lo
  */
 internal suspend fun Fm1Line.agreeOnFast(): Boolean {
     forget()
-    send(Fm1Frame(CMD_FAST, byteArrayOf(1) + le16(SECTOR)).toSysEx())
-    return answer(500) { message ->
-        val f = Fm1Frame.of(message)
-        if (f != null && f.cmd == CMD_FAST && f.body.size == 3 && f.body.u8(0) == 1 && f.body.u16(1) >= SECTOR) true else null
-    } ?: false
+    sendFastWord()
+    return answer(500) { message -> true.takeIf { isFastWord(message) } } ?: false
+}
+
+internal fun Fm1Line.sendFastWord() = send(Fm1Frame(CMD_FAST, byteArrayOf(1) + le16(SECTOR)).toSysEx())
+
+/** The loader's answer to it. */
+internal fun isFastWord(message: ByteArray): Boolean {
+    val f = Fm1Frame.of(message)
+    return f != null && f.cmd == CMD_FAST && f.body.size == 3 && f.body.u8(0) == 1 && f.body.u16(1) >= SECTOR
 }
 
 /** For each of [n] sectors of [image] from [at], its CRC-16 and its CRC-32. */

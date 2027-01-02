@@ -64,4 +64,20 @@ class WebMidiPortsTest {
         assertEquals(names.toList(), all.map { it.name })
         assertEquals(listOf("SPOOL-8 FM-1"), all.filter(UsbMidiBridge::isFm1Device).map { it.name })
     }
+
+    /** One device for the app, and how many there are: an install with a second one plugged in could go to either. */
+    @Test
+    fun fm1sAreCountedByTheirFirstPorts() {
+        fun count(vararg names: String) =
+            WebMidiDevice.of(ports(*names, isOutput = true) + ports(*names, isOutput = false)).single { it.key == "fm1" }.describe(0).count
+        assertEquals(1, count("SPOOL-8 FM-1", "Launchpad X LPX DAW"))
+        assertEquals(1, count("SPOOL-8 FM-1", "FM1-112D Bluetooth"))
+        assertEquals(1, count("FM-1", "MIDIIN2 (FM-1)"))
+        assertEquals(1, count("FM-1 MIDI 1", "FM-1 MIDI 2"))
+        assertEquals(1, count("FM-1 Port 1", "FM-1 Port 2"))
+        assertEquals(2, count("SPOOL-8 FM-1", "SPOOL-8 FM-1"))
+        assertEquals(2, count("SPOOL-8 FM-1", "2- SPOOL-8 FM-1"))
+        assertEquals(2, count("SPOOL-8 FM-1 MIDI 1", "SPOOL-8 FM-1 MIDI 1"))
+        assertEquals(2, count("SPOOL-8 SD FM-1", "Felucca Update"))
+    }
 }

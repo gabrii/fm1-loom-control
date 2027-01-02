@@ -1,0 +1,82 @@
+package com.gabrii.spool8.update.install
+
+import com.gabrii.spool8.library.FileStore
+import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.mirror.MirrorEdition
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** The install that an FM-1 in its update mode waits for, as this app began it. */
+@Serializable
+data class BegunInstall(
+    /** "FM-1_10004800". */
+    val identity: String,
+    val edition: MirrorEdition? = null,
+    /** "0.48". */
+    val version: String? = null,
+    /** Only a firmware that ends there too can finish it: [FirmwarePackage.appEnd]. */
+    val appEnd: Int,
+    val sha256: String,
+)
+
+/** Keeps the [BegunInstall] while there is one, also when the app is closed: one, of the FM-1 that was last given an install. */
+interface BegunInstalls {
+    suspend fun read(): BegunInstall?
+
+    /** Null once the new firmware runs. */
+    suspend fun write(begun: BegunInstall?)
+}
+
+/** In a file beside the library's own, which that doesn't list. */
+class BegunInstallFile(private val files: FileStore) : BegunInstalls {
+    override suspend fun read(): BegunInstall? = try {
+        files.read(NAME)?.let { JSON.decodeFromString<BegunInstall>(it.decodeToString()) }
+    } catch (_: IllegalArgumentException) { // (a SerializationException is one)
+        null
+    }
+
+    override suspend fun write(begun: BegunInstall?) =
+        if (begun == null) files.remove(NAME) else files.write(NAME, JSON.encodeToString(begun).encodeToByteArray())
+
+    private companion object {
+        const val NAME = "begun-install.json"
+        val JSON = Json { ignoreUnknownKeys = true }
+    }
+}
+
+/**
+ * What can finish the install that was cut off on an FM-1, for the app to offer that and nothing else.
+ *
+ * @property appEnd null when neither the FM-1 nor this app can tell: then the person has to say which it was ([Installer]).
+ * @property begun as this app began it, if it did and the FM-1 still waits for it.
+ */
+class WaitingInstall(val appEnd: Int?, val begun: BegunInstall?) {
+    /** SPOOL-8's or LOOM-8's. Null for another firmware's, and when it can't be told. */
+    val edition: MirrorEdition? get() = appEnd?.let(::editionEndingAt)
+}
+
+/**
+ * Asks the FM-1 what it waits for, when [identify] found it in its update mode. Null when it's in none. It takes about a second,
+ * and nothing is written. [line] is for this work alone ([com.gabrii.spool8.link.LineUse.ALONE]).
+ */
+suspend fun findWaitingInstall(line: Fm1Line, begun: BegunInstalls? = null): WaitingInstall? {
+    val who = line.askIdentity(tries = 2)?.takeIf { it.isLoader } ?: return null
+    return waitingInstall(line, who, begun)
+}
+
+internal suspend fun waitingInstall(line: Fm1Line, who: FirmwareIdentity, begun: BegunInstalls?): WaitingInstall {
+    val mine = quietly { begun?.read() }
+    // (M-VAVE's own is not asked: nobody knows what it does with a package like these)
+    val end = if (who.isMvavesLoader) null else line.loadersEnd()
+    return WaitingInstall(end ?: mine?.appEnd, mine?.takeIf { end == null || it.appEnd == end })
+}
+
+/** The device may be full, or its files out of reach: what the FM-1 itself says is enough then. */
+internal suspend fun <T> quietly(work: suspend () -> T?): T? = try {
+    work()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Throwable) { // (the browser's own errors are no Exceptions)
+    null
+}
