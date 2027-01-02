@@ -3,9 +3,8 @@
 Each was reproduced in the simulator of `charlesvestal/fm1-loom` itself, at `284d9db2` (2026-12-31), without any of this
 fork's code. Line numbers are of that commit. One file each under `issues/`.
 
-**01 to 20 are in one draft pull request: https://github.com/charlesvestal/fm1-loom/pull/193** (2026-12-31, branch
-`fix/screens-and-undo`, a commit for each kind). It waits for a person to look at it and for its 18 before/after pictures.
-"Open" below: this fork gets the fix with the next merge from upstream. 21 was found after it.
+**All are fixed upstream since v0.48**, and so in this fork: 01 to 20 by pull request
+https://github.com/charlesvestal/fm1-loom/pull/193, and 21 by the players that kits have now (its text is gone).
 
 | | What one sees | Fix | In this fork |
 |---|---|---|---|
@@ -13,14 +12,14 @@ fork's code. Line numbers are of that commit. One file each under `issues/`.
 | 02 | Players: the keys for the notes 31, 63, 95 and 127 don't light, or stay lit | tried on upstream, works | fixed |
 | 03 | Lanes (the MOD track): with a pattern of 256 steps the playhead moves on every second step only | tried on upstream, works | fixed |
 | 04 | Hold: KEYS turned to "chords", the line above still says how notes play | tried on upstream, works | fixed |
-| 05 | "LOOKING FOR HEADPHONES OR SPEAKERS" doesn't fit the header | needs shorter words | open |
-| 06 | "NO SAMPLES PUT WAVS IN /SAMPLES ON THE CARD" doesn't fit the header (SD card edition) | needs shorter words | open |
+| 05 | "LOOKING FOR HEADPHONES OR SPEAKERS" doesn't fit the header | shorter words | fixed |
+| 06 | "NO SAMPLES PUT WAVS IN /SAMPLES ON THE CARD" doesn't fit the header (SD card edition) | shorter words | fixed |
 | 07 | Debug page: the voices and the peak load can stay at an old number (development builds only) | tried on upstream, works | fixed |
 | 08 | Engine: jacquard on a user table keeps its old picture when another bank is loaded | tried in this fork, works | fixed |
 | 09 | Engine: tartan on "cond" keeps the picture of the conductor's chord before | tried in this fork, works | fixed |
 | 10 | Slices: from one missing sample to another, the old one's name stays | tried in this fork, works | fixed |
-| 11 | Kit, Sound page: "tambourine" is cut to "tambouri" | needs a shorter word | open |
-| 12 | Multisample: a number with no instrument says "reading" for ever (SD card edition) | not tried | open |
+| 11 | Kit, Sound page: "tambourine" is cut to "tambouri" | a shorter word | fixed |
+| 12 | Multisample: a number with no instrument says "reading" for ever (SD card edition) | done upstream | fixed |
 | **13** | **Undo of a sound whose track weaves: the firmware hangs** (in the simulator; not tried on a real FM-1) | tried on upstream, works | fixed |
 | 14 | Header: the page keeps the name of the engine or player before | tried on upstream, works | fixed |
 | 15 | WEAVE track: the pattern's number stays when another empty one is chosen | tried on upstream, works | fixed |
@@ -29,7 +28,7 @@ fork's code. Line numbers are of that commit. One file each under `issues/`.
 | 18 | Slices: a knob's bar stays after an undo | tried on upstream, works | fixed |
 | 19 | Steps: only looking at a step's chord takes 64 steps of pattern memory | tried on upstream, works | fixed |
 | 20 | LFO on "pump": opened again just after a hit, the curve has a dip that wasn't so long | tried on upstream, works | fixed |
-| 21 | Players on a kit track (NEW PROJECT with the page open): the full stop of "Kits play sounds, not notes, so they have no player." is cut off | needs a shorter text | open |
+| 21 | Players on a kit track (NEW PROJECT with the page open): the full stop of "Kits play sounds, not notes, so they have no player." is cut off | its text is gone | fixed |
 
 13 matters most: it takes nothing but the buttons, and what isn't saved is lost.
 

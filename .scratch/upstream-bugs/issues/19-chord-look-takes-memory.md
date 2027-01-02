@@ -1,7 +1,7 @@
 # Steps: only looking at a step's chord takes 64 steps of pattern memory
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** a new project, T2, hold the step 4, SEQ (its chord), let go, SEQ. Nothing was written.
 **Seen:** the free pages of steps go from 80 to 79, and stay there.

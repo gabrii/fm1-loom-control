@@ -1,7 +1,7 @@
 # A faster sound: handoff (2027-01-01)
 
 For the next agent. The aim was a lower CPU load with the same sound to the bit, from `main` 0.47 (`284d9db2`), for at most
-10 KB of flash, better 5. It is merged into `loom-control` and proposed upstream as drafts (last section).
+10 KB of flash, better 5. It is merged into `loom-control`, and upstream since v0.48 (last section).
 
 ## What it gives
 
@@ -129,16 +129,10 @@ Seen in the code or in the simulator, not on an FM-1. **1, 2, 3, 8 and the delay
 
 ## Left to do
 
-1. **Upstream: three drafts, to be reviewed by Gab before they are marked ready.** The bug fixes
-   ([fm1-loom 194](https://github.com/charlesvestal/fm1-loom/pull/194)), the base ([fm1-base 163](https://github.com/tidelands/fm1-base/pull/163)) and the speed
-   ([fm1-loom 195](https://github.com/charlesvestal/fm1-loom/pull/195)), which needs both others: on upstream's present base its build stops for too little free SRAM.
-   - They are on upstream's newest `main` (`9f9eb569`, five commits after 0.47) and `fm1-base` `30ec737`, and were measured on the
-     FM-1 there: three dense songs 67.7 to 44.0 %, nine panel songs 57.7 to 40.6 %, and the deep run.
-   - They differ from `loom-control` in three places. Upstream's echoes now count and fire apart (`echo_fire`), so the sequencer's
-     shortcut counts them in `count()`; lush rounds a cut only when at rest (`lu_cut`); and the user presets' names stay in the
-     normal RAM. Bring these along at the next sync: take the branch's side.
-   - If upstream changes the sound's code first, the branch has to follow: `same_sound.sh`, `seq_same.sh` and `fuzz_voices.sh` say
-     in minutes whether it still sounds the same.
+1. **Upstream has it all since v0.48:** the bug fixes ([fm1-loom 194](https://github.com/charlesvestal/fm1-loom/pull/194)), the
+   base ([fm1-base 163](https://github.com/tidelands/fm1-base/pull/163)) and the speed ([fm1-loom 195](https://github.com/charlesvestal/fm1-loom/pull/195)).
+   This fork has upstream's version of it. Where either side changes the sound's code, `same_sound.sh`, `seq_same.sh` and
+   `fuzz_voices.sh` say in minutes whether it still sounds the same.
 2. **The smaller faults above that are open:** 4's other effects, 5, 6, 7 and 9.
 3. **The SD Card build on an FM-1,** above all the sampler (m-app): its stack was moved.
 4. **Speed that was left out for its bytes,** to choose from: the last table of `2026-12-31-flash-ideas.md`. The best are the drums'
