@@ -1395,6 +1395,30 @@ def test_clip_paste_aux():
     print("  ok   CLIP_PASTE on WEAVE: bars, its 4-bar limit, undo, kinds")
 
 
+def test_clip_paste_conductor():
+    """A synth's pattern and bar onto the conductor and back: the notes, without locks; a kit and THROW refused."""
+    P = lambda req, *a: sx(CMD_CLIP_PASTE, req, *a)
+    _, msgs = run_scenario([
+        "wait 100", "notes 2 1 1 4 100 60 64 67", "notes 2 1 5 4 100 57 60 64", "notes 9 1 2 1 100 62 65 69",
+        "lock 9 1 2 e2 5", sx(CMD_HELLO, 1, 0x3F, 1, 50), "wait 200",
+        P(2, 0, 1, 0, 0, 8, 1, 0, 0), "wait 60",           # T2 P1 -> COND P2
+        "expect noteat 9 2 1 3 67", "expect noteat 9 2 5 1 57",
+        "lock 2 1 1 e2 7",
+        P(3, 1, 1, 0, 0, 8, 0, 1, 1), "wait 60",           # T2 P1 bar 1 -> COND P1 bar 2
+        "expect noteat 9 1 17 2 64", "expect lock 9 1 17 e2 255", "expect lock 9 1 2 e2 5", "expect plen9 32",
+        sx(CMD_UI_NAV, 4, 18), "wait 60", "expect note 9 1 17 0", "expect plen9 16",
+        P(5, 0, 8, 0, 0, 2, 0, 0, 1), "wait 40",           # COND P1 -> T3 P1 (empty)
+        "expect noteat 3 1 2 3 69", "expect lane 3 1 e2 0",
+        P(6, 0, 8, 0, 0, 1, 0, 0, 1), "wait 40",           # T2 P1 in use: asks for the overwrite bit
+        P(7, 0, 8, 0, 0, 0, 1, 0, 1), "wait 40",           # onto the kit
+        P(8, 0, 8, 0, 0, 9, 1, 0, 1), "wait 40",           # onto THROW
+        P(9, 1, 0, 0, 0, 8, 0, 0, 1), "wait 40",           # a kit's bar onto COND
+    ])
+    a = acks_of(msgs)
+    assert [a[r] for r in (2, 3, 4, 5, 6, 7, 8, 9)] == [0, 7, 0, 7, 3, 6, 6, 6], a
+    print("  ok   CLIP_PASTE between a synth and COND: notes, no locks, undo, kinds")
+
+
 def test_clip_paste_mod():
     """MOD's lanes: a bar within a 64-step page, onto another page (a new lane) and a whole pattern."""
     G = lambda req, pg: sx(CMD_TRACK_STEPS_GET, req, 13, pg)
@@ -2141,6 +2165,7 @@ def main():
     test_clip_paste_patterns_and_undo()
     test_clip_paste_bars_and_length()
     test_clip_paste_aux()
+    test_clip_paste_conductor()
     test_clip_paste_mod()
     test_clip_paste_scenes()
     test_menu_mirror()
