@@ -338,6 +338,10 @@ void engine_punch(int fx, int on, int target_trk)
 {
     cq_put(C_PUNCH, (uint32_t)fx, (uint32_t)(on != 0), (uint32_t)(target_trk < 0 ? 0xFF : target_trk));
 }
+void engine_scale_key(int trk, int note, int on)
+{
+    cq_put(C_KEY, (uint32_t)trk, (uint32_t)note, 0x400u | (on ? 0x80u : 0u));
+}
 void engine_brain_key(int note, int on) { cq_put(C_BRAIN_KEY, (uint32_t)note, (uint32_t)(on != 0), 0); }
 void engine_chord(int trk, const uint8_t *nt, int n, int on)
 {
@@ -761,7 +765,7 @@ static void s_bend(void *x, int trk, int cents)
 /* the live FX state: per track, its group's mask (drum tracks the drum FX, the rest the melodic) into
  * the track's performance state (a slice track takes the drums': seq.c is_perc). Both masks arrive as bits PX_*
  * (the sequencer shifts the melodic octave down; eng_punch_mel is the same). Here: mute, wobble (drums: the high-pass and a wobble on what is long;
- * melodic: a short vibrato), pan (the pan LFO), ring (the drums' tails). Stutter, repeat, echo, the fills,
+ * melodic: a short vibrato), pan (the pan LFO), ring (the drums' tails). Stutter, repeat, fade, the fills,
  * octave and the note lengths are the sequencer's own (but a slice track's octave up, here: its pitch). */
 static uint32_t punch_d, punch_m;
 static void s_punch(void *x, uint32_t drum_mask, uint32_t mel_mask)
@@ -1304,7 +1308,12 @@ static __attribute__((noinline)) void drain_run(void)
         switch (type) {
         case C_PARAM: apply_param((int)a, (int)(b | (v >> 8 & 1u) << 8), (int)(v & 0xFFu)); break;
         case C_ALL: apply_all((int)a); break;
-        case C_KEY: seq_key(&seq, (int)a, (int)b, (int)(v >> 7 & 7u), (int)(v & 0x7Fu)); break;   /* (seq.h KEY_*) */
+        case C_KEY:
+            if (v & 0x400u) {                    /* (engine_scale_key; the bits under it: seq.h KEY_*) */
+                seq_scale_key(&seq, (int)a, (int)b, (int)((v >> 7) & 1u));
+                break;
+            }
+            seq_key(&seq, (int)a, (int)b, (int)(v >> 7 & 7u), (int)(v & 0x7Fu)); break;
         case C_KEYS_OFF: seq_keys_let_go(&seq, (int)a); break;   /* (the keys let go: a held arp plays on) */
         case C_PUNCH: seq_punch_key(&seq, (int)a, (int)b, v == 0xFFu ? -1 : (int)v); break;
         case C_BRAIN_KEY: seq_brain_key(&seq, (int)a, (int)b); break;

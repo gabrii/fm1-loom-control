@@ -23,6 +23,7 @@
  * models (Copyright 2012 Emilie Gillet, MIT), ported in dsp/braids.h (MIT), included below. acid is X0X's TB-303
  * (dsp/bass303.c, GPL-3.0-only: its own unit, so a LOOM-8 built with it is GPL-3.0 as a whole). */
 #include "../seq/chords.h"
+#include "../seq/pattern.h"
 #include "synth.h"
 #include "../diag.h"
 #include "efx.h"
@@ -117,7 +118,7 @@ NAMES(MRUN_N, NLD, "per note", "free", "free", "free", "free", "free", "free", "
 NAMES(DUCK_N, DUCK_KICK + 1, "track 1", "track 2", "track 3", "track 4", "track 5", "track 6", "track 7",
                              "track 8", "cond", "throws", "metro", "kicks");   /* ("cond": as ALGORITHM's COND;
                                        * "conductor" did not fit the knob) */
-NAMES(PLAYER_N, NPL, "off", "arp", "strum", "hold", "random");
+NAMES(PLAYER_N, NPL, "off", "arp", "strum", "hold", "random", "echo", "harmony");
 NAMES(ARPSPD_N, NARPSPD, "1/4D", "1/4", "1/8D", "1/4T", "1/8", "1/16D", "1/8T", "1/16", "1/16T", "1/32",
                          "1/32T", "1/64");
 NAMES(ARPPAT_N, 8, "up", "down", "bounce", "bounce+", "played", "random", "converge", "diverge");
@@ -503,7 +504,7 @@ static inline int P2(const synth_t *s, int trk, int p)     /* P for one past the
 /* P and P2 with the track's locks and knobs at hand: the loops over the tracks each stretch, about 25 reads a
  * track (nl: 0xFF passes the locks by, a kit's in the engine's copy; else 0). A macro: tools/size_fns.py gives a helper
  * of its cold functions a copy of its own, called */
-#define LP_AT(p) ((p) < NTP_LOCK ? (p) : NTP_LOCK + (p) - TP_O2FINE)
+#define LP_AT(p) ((int)(p) < (int)NTP_LOCK ? (int)(p) : NTP_LOCK + (int)(p) - TP_O2FINE)
 #define LP(lk, par, p, nl) (((lk)[LP_AT(p)] | (nl)) != LOCK_NONE ? (lk)[LP_AT(p)] : (par)[p])
 /* ----------------------------------------------------------- the engines --- */
 /* each: eng_prep() turns c.e[] / c.ek[] and c.freq into c.ex[] once a chunk (or after a steal);
@@ -4623,9 +4624,10 @@ void synth_note_on(synth_t *s, int trk, int note, int vel, int glide_ms, uint32_
     {   /* mono / legato: one voice, a stack of held notes */
         int k = 0;
         voice_t *v = t->mono_voice >= 0 ? &s->v[t->mono_voice] : 0;
-        while (mode == VM_NOTES && tag >> 16 && t->mono_n && (tag ^ t->mono_tag[t->mono_n - 1]) >> 4)
+        while (mode == VM_NOTES && (tag & 1u << 16) && t->mono_n && ((tag ^ t->mono_tag[t->mono_n - 1]) & 0xFFFF0u))
             synth_note_off(s, trk, t->mono_tag[t->mono_n - 1]);   /* (a step's chord never joins another step's, long notes
-                                                  * or not: seq.c TAG_STEP, 1 << 16, 16 tags a step) */
+                                                  * or not: seq.c TAG_STEP, 1 << 16, 16 tags a step; the harmony's notes,
+                                                  * TAG_HARM, 1 << 20 and up, are their own chord's) */
         while (k < t->mono_n && t->mono_tag[k] != tag)
             k++;
         if (k < 8) {                             /* (one off ends a tag: struck again it is this note's now) */
@@ -5828,7 +5830,7 @@ static void voice_chunk(synth_t *s, voice_t *v, chunks_t *ch)
         ch->todo |= CK_ENVS;
 #endif
     uint32_t todo = ch->todo & CK_ALL, next = 0;   /* (CK_*: this chunk's parts, and those the next has to do whatever moves) */
-    float lenv = 1.0f, off, lg, mpitch = 0.0f, was;
+    float lenv = 1.0f, off = 0.0f, lg, mpitch = 0.0f, was;   /* (off: read only with work in todo; set for gcc) */
     const uint8_t *lk = t->lock;                 /* the locks this voice reads (P, P2, pf below): the track's, or with a mod
                                                   * envelope running theirs and its values (me_chunk) */
     uint8_t mlk[NTP_LOCK + NTP_LOCK2];
@@ -7629,6 +7631,15 @@ static const tp_info_t RAND_P[8] = {
     {NM(length), 1, 64, RAND_LENGTH_DEF, PK_NUM, 0},    /* AP2: the generator cycle in grid steps */
     {NM(vel), 0, 127, 0, PK_PCT, 0},    /* AP3: chance the velocity is scaled */
     {NM(gate), 0, 127, 0, PK_PCT, 0}};  /* AP4: chance the gate is scaled */
+NAMES(EVERY_N, NEC_EVERY, "1/32", "1/16T", "1/16", "1/8T", "1/16.", "1/8", "1/4T", "1/8.", "1/4", "1/4.", "1/2");
+NAMES(HARM_N, NHARM, "off", "-octave", "-6th", "-5th", "-4th", "-3rd", "3rd", "4th", "5th", "6th", "7th", "octave", "9th", "10th");
+static const tp_info_t ECHO_P[8] = {
+    {NM(times), 1, EC_TIMES, EC_TIMES_DEF, PK_NUM, 0}, {NM(every), 0, NEC_EVERY - 1, EC_EVERY_DEF, PK_NAMES, EVERY_N},
+    {NM(fade), 0, EC_FADE_MAX, EC_FADE_DEF, PK_PCT, 0}, {NM(pitch), 64 - 24, 64 + 24, 64, PK_BIPST, 0},
+    {NM(speed), 64 - 50, 64 + 50, 64, PK_BIP, 0}, {NM(gate), 6, 127, 64, PK_PCT, 0},
+    {NM(chance), 0, 127, 127, PK_PCT, 0}, {NM_NONE, 0, 0, 0, PK_NUM, 0}};
+static const tp_info_t HARM_P[4] = {{NM(note_1), 0, NHARM - 1, HARM_3RD, PK_NAMES, HARM_N}, {NM(note_2), 0, NHARM - 1, HARM_5TH, PK_NAMES, HARM_N},
+                                    {NM(note_3), 0, NHARM - 1, 0, PK_NAMES, HARM_N}, {NM(level), 0, 127, HARM_LEVEL_DEF, PK_PCT, 0}};
 /* the LFO's knobs per type (synth.h): speed / amount / dest / x / x2 */
 static const tp_info_t LFO_SPEED_DUCK = {NM(source), 0, DUCK_KICK, 0, PK_NAMES, DUCK_N};
 static const tp_info_t LFO_AMT[NLT] = {{NM_NONE, 0, 0, 0, PK_NUM, 0}, {NM(amount), 0, 127, 64, PK_BIP, 0},
@@ -8017,6 +8028,10 @@ const tp_info_t *tp_player_info(int p, int player)
         return &STRUM_P[p - TP_P1];
     if (player == PL_RAND)
         return &RAND_P[p - TP_P1];
+    if (player == PL_ECHO)
+        return &ECHO_P[p - TP_P1];
+    if (player == PL_HARM && p <= TP_P4)
+        return &HARM_P[p - TP_P1];
     return &NONE_P;
 }
 
@@ -8052,6 +8067,11 @@ int tp_lfo_base(const uint8_t *par, int p, int type)
     const int old = par[TP_LTYPE], v = par[p], engine = par[TP_ENGINE];
     if (old == type || (p == TP_LX && tp_lfo_aims(old) && tp_lfo_aims(type)))
         return v;
+    if (p == TP_LX2 && ((old == LT_WAVE && type == LT_WOBBLE) || (old == LT_WOBBLE && type == LT_WAVE))) {
+        /* the shape of the same name (VSHAPE_N, TSHAPE_N list them in different orders); none: sine (#201) */
+        static const uint8_t TO_WOBBLE[5] = {3, 0, 0, 1, 0}, TO_WAVE[5] = {1, 3, 1, 0, 1};
+        return (old == LT_WAVE ? TO_WOBBLE : TO_WAVE)[v < 5 ? v : 4];   /* (4: sine) */
+    }
     const tp_info_t *from = lfo_info(p, engine, old), *to = lfo_info(p, engine, type);
 #if __has_include("names_at.h")
     const int same = from->name == to->name;

@@ -279,7 +279,10 @@ static void set_tp(int trk, int p, int v)
     was_rand = !is_aux(trk) && !is_drum(trk) && par[TP_PLAYER] % NPL == PL_RAND;
     if (p == TP_LTYPE && !is_aux(trk)) {         /* another LFO type: keep knobs with the same name, default the rest */
         static const uint8_t LQ[5] = {TP_LSPEED, TP_LAMT, TP_LDEST, TP_LX, TP_LX2};
+        const int sh = tp_lfo_base(par, TP_LX2, v);   /* (a shape stays the same shape) */
         tp_keep_names(trk, LQ, 5, p, v, 1);
+        par[TP_LX2] = (uint8_t)sh;
+        engine_set(trk, TP_LX2, sh);
         mark_dirty();
         return;
     }
@@ -628,7 +631,8 @@ static int lanes_get(int trk, int pt, lane_t *out, int max)   /* a pattern's lan
 {
     int n = 0;
     for (int k = 0; k < NLANE; k++)
-        if (pats.lane[k].used && pats.lane[k].trk == trk && pats.lane[k].pat == pt) {
+        if (pats.lane[k].used && pats.lane[k].trk == trk && (pats.lane[k].pat == pt || pats.lane[k].param == LANE_KPL)) {      /* (a kit's
+                                                      * players are the track's: kept with any of its patterns) */
             if (n < max)
                 out[n] = pats.lane[k];
             n++;
@@ -638,7 +642,7 @@ static int lanes_get(int trk, int pt, lane_t *out, int max)   /* a pattern's lan
 static void lanes_set(int trk, int pt, const lane_t *src, int n)   /* a pattern's lanes become these */
 {
     for (int k = 0; k < NLANE; k++)
-        if (pats.lane[k].used && pats.lane[k].trk == trk && pats.lane[k].pat == pt) {
+        if (pats.lane[k].used && pats.lane[k].trk == trk && (pats.lane[k].pat == pt || pats.lane[k].param == LANE_KPL)) {
             int keep = 0;
             for (int i = 0; i < n; i++)
                 keep |= src[i].param == pats.lane[k].param && lane_page(&src[i]) == lane_page(&pats.lane[k]);
@@ -646,7 +650,7 @@ static void lanes_set(int trk, int pt, const lane_t *src, int n)   /* a pattern'
                 lclear(k);
         }
     for (int i = 0; i < n; i++) {
-        int k = lalloc(trk, pt, src[i].param, lane_page(&src[i]) * PAGE_STEPS);
+        int k = lalloc(trk, src[i].param == LANE_KPL ? (int)KP_PAT : pt, src[i].param, lane_page(&src[i]) * PAGE_STEPS);
         if (k >= 0)
             memcpy(pats.lane[k].val, src[i].val, PAGE_STEPS);
     }
@@ -978,7 +982,7 @@ static __attribute__((noinline)) void do_undo(int redo)
             engine_set_all(tr);
             if (is_aux(tr))
                 apply_aux(tr);
-            weave_apply(tr);                     /* (its weave is of its sound: else a track without one still wove) */
+            weave_apply(tr);                     /* (its weave is in what came back) */
         }
         apply_brain();
         if (grp_index(ui.page) < 0)              /* (a kit has a page more under ENV: off it, back to the first) */
@@ -1113,8 +1117,10 @@ static void play_press(void)
         engine_scene(pats.song.slot[from].scene % NSCENE, 0);
     } else if (!twice)
         seq.song_on = 0;
-    if (rec_down) {                              /* REC + PLAY stopped: live recording from step 1, at once */
-        ui.btn_used |= 1u << B_REC;
+    if (rec_down || ui.rec_armed) {              /* REC + PLAY stopped, or REC tapped, then PLAY: live recording from
+                                                  * step 1, at once */
+        if (rec_down)
+            ui.btn_used |= 1u << B_REC;
         ui.rec_armed = 0;
         ui.rec_latched = 1;
         seq.count_in = (uint8_t)(count_in() == CIN_NOTE ? 0 : count_in());
@@ -1125,14 +1131,6 @@ static void play_press(void)
             say_bb(seq.count_in ? S_COUNT_IN_2 : S_RECORDING, seq.count_in ? S_THEN_RECORDING : S_PRESS_REC_TO_STOP);
         engine_transport(3);
         return;
-    }
-    if (ui.rec_armed) {
-        ui.rec_armed = 0;
-        if (count_in()) {
-            seq.count_in = (uint8_t)(count_in() == CIN_NOTE ? 0 : count_in());
-            rec_begin();
-            ui.rec_latched = 1;
-        }
     }
     if ((ui.btn >> B_SEQ & 1u) && steps_page(ui.page) && is_seqt(sel_trk()) && ui.bar && !seq.rec && !seq.rec_wait) {
         char t[8];                               /* SEQ + PLAY: from the bar on screen (each track where it would be) */
@@ -1897,6 +1895,17 @@ static int step_lock_clear(int trk, int pt, int p, int s, int ln, int type)
     return 1;
 }
 
+/* step s's own player settings off */
+static void step_player_off(int trk, int pt, int s)
+{
+    for (int k = 0; k < NLANE; k++) {
+        lane_t *l = &pats.lane[k];
+        if (l->trk == trk && l->pat == pt && lane_on(l, s) && l->val[LV(s)] != LOCK_NONE && tp_is_player_control(l->param)) {
+            l->val[LV(s)] = LOCK_NONE;
+            lane_drop_empty(k);
+        }
+    }
+}
 static void lock_knob(int k, int32_t e)
 {
     int trk = sel_trk(), pt = cur_pat(trk), pg = ui.lockpg - 1, step = step_shown(ui.held_first), ln;
@@ -1964,6 +1973,11 @@ static void lock_knob(int k, int32_t e)
             }
             if (v == LOCK_NONE)
                 v = base;
+            if (p == TP_PLAYER) {                  /* (to or from the echo or the harmony: another's settings mean nothing there) */
+                const int to = clampi(v + e, in->lo, in->hi);
+                if (to != v && (to >= PL_ECHO || v >= PL_ECHO))
+                    step_player_off(trk, pt, s);
+            }
             if (p == TP_AP1 && player == PL_ARP && v < ARP_GATE_LO)
                 v = ARP_GATE_LO;
             if (aim) {                             /* (the LFO's target: its module's lock with it) */
@@ -2560,7 +2574,7 @@ static int key_free(int k)
     }
     if (p == P_MIX)
         return b >= 0 || (w >= 0 && mix_kit_hold() >= 0) ? KM_NONE : KM_PLAY;
-    if (p < P_MASTER && ((trk == AUX_BRAIN && (p == P_PLAY || p == P_SUB)) || (w >= 0 && kit_edit_steps())))
+    if (p < P_MASTER && ((trk == AUX_BRAIN && (p == P_PLAY || p == P_SUB) && b >= 0) || (w >= 0 && kit_edit_steps())))
         return KM_NONE;
     return KM_PLAY;
 }
@@ -3139,18 +3153,16 @@ static void key_down(int k)
         keyboard_down(k);
         return;
     }
-    if (trk == AUX_BRAIN && p == P_PLAY) {       /* the brain's routing page: black keys toggle the followers */
-        if (b >= 0 && b < NTRK) {
-            ui.kmode[k] = KM_ROUTE;
+    if (trk == AUX_BRAIN && (p == P_PLAY || p == P_SUB) && b >= 0) {   /* Routing and Follow: black keys 1-8 choose tracks
+                                                  * (the white keys play the conductor's chords, as on its first page) */
+        if (b >= NTRK)
+            return;
+        ui.kmode[k] = KM_ROUTE;
+        if (p == P_PLAY) {                       /* Routing: those that follow */
             set_tp(b, TP_BRAIN, proj.trk[b].par[TP_BRAIN] ? 0 : 1);
             say_sb(nm_at(TRACK_NAME, b), proj.trk[b].par[TP_BRAIN] ? S_FOLLOWS_CONDUCTOR : S_NOT_FOLLOWING);
-        }
-        return;
-    }
-    if (trk == AUX_BRAIN && p == P_SUB) {        /* the Follow page: a black key picks the chords' track (again: off) */
-        if (b >= 0 && b < NTRK) {
+        } else {                                 /* Follow: the one the chords come from (again: off) */
             int src = proj.trk[AUX_BRAIN].par[TP_E1] % 9u == (unsigned)b + 1u ? 0 : b + 1;
-            ui.kmode[k] = KM_ROUTE;
             set_tp(AUX_BRAIN, TP_E1, src);
             say_bs(S_FOLLOW, src ? nm_at(TRACK_NAME, b) : T(off));
         }
@@ -3786,6 +3798,31 @@ static void eu_put(int trk, int f, int v)
     if (!step_val_put(trk, cur_pat(trk), LANE_EUC, f == EU_NOTE ? EU_NOTE : EU_AT(eu_entry(trk)) + f, v ? v : LOCK_NONE))
         say_no_bb(S_NO_LANE_LEFT, S_CLEAR_LOCKS_FIRST);
 }
+/* a kit's Players page: KNOB 1 the key shown's player, 2..4 its settings (e 0: back to new) */
+static void kp_knob(int k, int32_t e)
+{
+    const int trk = sel_trk(), snd = ui.dsound % NDRUM, n = (int)e;
+    kp_t p, d;
+    int f = KP_TYPE;
+    kp_get(pats.lane, trk, snd, &p);
+    kp_get(pats.lane, NALLTRK, snd, &d);             /* (no lane: as new) */
+#define KP_TURN(x, top) (p.x = (uint8_t)(n ? clampi(p.x + n, 0, top) : d.x))
+    if (k == 0)
+        KP_TURN(type, NKP - 1);
+    else if (p.type == KP_GHOST) {
+        f = k == 1 ? KP_AMOUNT : KP_LEVEL;
+        if (k == 1) KP_TURN(amount, 20); else if (k == 2) KP_TURN(level, 19); else KP_TURN(where, NGW - 1);
+    } else if (p.type == KP_FILL) {
+        f = k == 3 ? KP_DENSITY : KP_EVERY;
+        if (k == 1) KP_TURN(every, NKF - 1); else if (k == 2) KP_TURN(len, 3); else KP_TURN(density, 20);
+    } else
+        return;
+#undef KP_TURN
+    undo_keep();
+    if (!step_val_put(trk, KP_PAT, LANE_KPL, KP_AT(snd) + f, kp_byte(&p, f) == KP_OFF && f == KP_TYPE ? LOCK_NONE : kp_byte(&p, f)))
+        say_no_bb(S_NO_LANE_LEFT, S_CLEAR_LOCKS_FIRST);
+    mark_dirty();
+}
 static void eu_knob(int k, int32_t e)
 {
     const int trk = sel_trk();
@@ -4069,6 +4106,54 @@ static void debug_knob(int k, int32_t e)         /* Debug: KNOB 1 the cores */
     plat_cpu2_set(!proj.one_core);
     mark_dirty();
 }
+/* the conductor's KEY or SCALE knob at rest: its scale heard once, up an octave from the key, on HEAR's track (SETTINGS >
+ * PLAYING's AUDITION says when, as for a sample). Another turn, a key, PLAY or leaving COND ends it */
+#define SCALE_REST_MS 200u                       /* the knob's rest before it */
+#define SCALE_NOTE_MS 170u                       /* a note */
+static struct { uint8_t on, trk, base, note; int8_t semi; uint32_t t; } scl;
+static void scale_stop(void)
+{
+    if (scl.note)
+        engine_scale_key(scl.trk, scl.note, 0);
+    scl.note = scl.on = 0;
+}
+static void scale_soon(void)
+{
+    const uint8_t *p = proj.trk[AUX_BRAIN].par;
+    const int link = p[TP_E4] % 9;
+    scale_stop();
+    if (!link || is_drum(link - 1))
+        return;
+    scl.on = 1;
+    scl.trk = (uint8_t)(link - 1);
+    scl.base = (uint8_t)(60 + p[TP_E2] % 12);
+    scl.semi = -1;
+    scl.t = plat_ms() + SCALE_REST_MS;
+}
+static void scale_tick(void)
+{
+    if (!scl.on)
+        return;
+    if (ui.keys || audition() <= playing() || sel_trk() != AUX_BRAIN) {
+        scale_stop();
+        return;
+    }
+    if ((int32_t)(plat_ms() - scl.t) < 0)
+        return;
+    if (scl.note)
+        engine_scale_key(scl.trk, scl.note, 0);
+    scl.note = 0;
+    do
+        scl.semi++;
+    while (scl.semi < 12 && !(BRAIN_SCALE[proj.trk[AUX_BRAIN].par[TP_E3] % NBS] >> scl.semi & 1u));
+    if (scl.semi > 12) {                         /* (the octave was the last) */
+        scl.on = 0;
+        return;
+    }
+    scl.note = (uint8_t)(scl.base + scl.semi);
+    engine_scale_key(scl.trk, scl.note, 1);
+    scl.t += SCALE_NOTE_MS;
+}
 static void aux_knob(int trk, int k, int32_t e)
 {
     const uint8_t *par = proj.trk[trk].par;
@@ -4079,7 +4164,10 @@ static void aux_knob(int trk, int k, int32_t e)
         hi = p == TP_E2 ? 11 : p == TP_E3 ? NBS - 1 : p == TP_BSNAP ? 1 : 8;   /* key, scale, snap; link and FOLLOW: off, T1-T8 */
     else if (trk == AUX_PUNCH || trk == AUX_WEAVE)
         hi = 1;
+    const int was = par[p];
     set_tp(trk, p, clampi(par[p] + e, 0, hi));
+    if (trk == AUX_BRAIN && (p == TP_E2 || p == TP_E3) && par[p] != was)
+        scale_soon();
 }
 /* ---------------------------------------------------------- the MOD track --- */
 static int mod_row_lane(void)                    /* the SEL list's row picked: which of the pattern's lanes */
@@ -4707,9 +4795,9 @@ static void fb_open(int trk, int p)
     }
     if (!cfb.n) {
         if (cfb.sfz)
-            say_no_bb(S_NO_INSTRUMENTS, S_PUT_SFZ_FILES_IN_SAMPLES_ON_THE_CARD);
+            say_no_bb(S_NO_INSTRUMENTS, S_SFZ_IN_SAMPLES);
         else
-            say_no_bb(S_NO_SAMPLES, S_PUT_WAVS_IN_SAMPLES_ON_THE_CARD);
+            say_no_bb(S_NO_SAMPLES, S_WAVS_GO_IN_SAMPLES);
         return;
     }
     fb_pick_pos(at < 0 ? 0xFFFFFFFFu : (uint32_t)at);
@@ -4887,7 +4975,9 @@ static __attribute__((noinline)) int knob_reset(int k)
     if (sl_page()) {
         if (!sl_reset(k))
             return 1;
-    } else if (slot_pg(pg) >= 0 || (pg == P_ENGINE && is_fx(trk))) {   /* a slot's three knobs and its mix */
+    } else if (kp_page(trk, pg))
+        kp_knob(k, 0);
+    else if (slot_pg(pg) >= 0 || (pg == P_ENGINE && is_fx(trk))) {   /* a slot's three knobs and its mix */
         uint8_t mp[NTP];
         int st, q, v;
         const int sp = slot_pg(pg) >= 0 ? pg : fx_pg(trk), j = k == 3 ? SL_MIX : SL_K1 + k;
@@ -4977,6 +5067,10 @@ static void knob_do(int k, int32_t e)
     }
     if (slot_pg(ui.page) >= 0 || (ui.page == P_ENGINE && is_fx(trk))) {   /* a slot's knobs: its three, its mix */
         slot_turn(slot_pg(ui.page) >= 0 ? ui.page : fx_pg(trk), k == 3 ? SL_MIX : SL_K1 + k, e);
+        return;
+    }
+    if (kp_page(trk, ui.page) && !drum_held()) {
+        kp_knob(k, k == 0 ? (e > 0) - (e < 0) : e);
         return;
     }
     if (k == 1 && drum_held()) {                 /* a kit's black key held: its length */
@@ -5325,6 +5419,7 @@ static void list_back(void)
 static const uint8_t EG_ORDER[NENGINE] = {EG_KNIT, EG_RAYON, EG_JACQUARD, EG_BELLOWS, EG_TARTAN, EG_CANE,
                                           EG_LACE, EG_VOILE, EG_SAMPLE, EG_SLICE, EG_TULLE, EG_MULTI, EG_DRUMLINE,
                                           EG_ACID, EG_MIDI};
+#define EG_MULTI_AT 11                           /* multi's place in it */
 static int eg_step(int e, int d)
 {
     int i = 0;
@@ -5336,6 +5431,21 @@ static int eg_step(int e, int d)
         i = clampi(i + (d < 0 ? -1 : 1), 0, NENGINE - 1);
 #endif
     return EG_ORDER[i];
+}
+static void say_engine(int eg)                   /* "ENGINE 3/14 jacquard": where it is in the picker (#204), as an effect's */
+{
+    char t[24];
+    int i = 0;
+    while (i < NENGINE - 1 && EG_ORDER[i] != eg)
+        i++;
+#if LOOM_CARD
+    i++;
+#else
+    i += i < EG_MULTI_AT;                        /* (multi, the card build's, is not counted) */
+#endif
+    s_num_s(s_cat(num_s((uint32_t)i, t), "/"), NENGINE - !LOOM_CARD, " ");
+    s_cat(t + s_len(t), nm_at(EG_NAME, eg));
+    say_bs(S_ENGINE, t);
 }
 static void list_open(void)
 {
@@ -7323,7 +7433,7 @@ static void action_run(int a)
                 set_tp(trk, q, tp_info(q, ui.pick_engine)->def);
         if (ui.pick_engine == EG_SLICE)          /* its notes pick slices: the conductor's chords would move them */
             set_tp(trk, TP_BRAIN, 0);
-        say_bs(S_ENGINE, nm_at(EG_NAME, ui.pick_engine % NENGINE));
+        say_engine(ui.pick_engine % NENGINE);
         break;
     }
     case A_EFFECT: {                             /* a slot list's effect: its row's (no memory there: refused) */
@@ -7394,7 +7504,7 @@ static void action_run(int a)
             BTA(hangup)();                       /* (looking ends the link: the radio does one or the other) */
         BTA(on)(1);
         BTA(scan)(1);
-        say_bb(S_LOOKING_2, S_FOR_HEADPHONES_OR_SPEAKERS);
+        say_bb(S_LOOKING_2, S_FOR_AUDIO_DEVICES);
         return;
     case A_BT_FORGET: {
         char q[32], nm[17];
@@ -8288,6 +8398,11 @@ static void sp_main(void)
             sp_cat_b(S_SPREAD_ACROSS_YOUR_PATTERN);
         } else
             sp_cat_b(S_OFF_TURN_PULSES_TO_ADD_HITS);
+    } else if (kp_page(trk, ui.page)) {
+        kp_t p;
+        kp_get(pats.lane, trk, ui.dsound % NDRUM, &p);
+        sp_cat2(nm_at(DL_SOUND_NAME, ui.dsound % DL_NSOUND), ": ");
+        sp_cat(nm_at(KP_NAME, p.type));
     } else if (steps_page(ui.page) && pat_none(trk)) {  /* (as its page says: "No pattern", why, what to do) */
         sp_cat2(TXT(S_NO_PATTERN_DOT), nm_at(TRACK_NAME, trk));
         sp_cat_b(S_IS_STOPPED_IN_THIS_SCENE);
@@ -8932,6 +9047,7 @@ void ui_frame(void)
     prep_tick();
 #endif
     hear_tick();
+    scale_tick();
     kit_tick();
     sl_tick();
     tk_predict();
