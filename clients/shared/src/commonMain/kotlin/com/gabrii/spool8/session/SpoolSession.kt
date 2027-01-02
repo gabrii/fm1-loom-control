@@ -14,6 +14,7 @@ import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.engine.MidiTransportSink
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
+import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.link.Fm1Access
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineBusyException
@@ -24,11 +25,16 @@ import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.midi.BleMidiLink
 import com.gabrii.spool8.midi.MidiSystem
 import com.gabrii.spool8.midi.UsbMidiBridge
+import com.gabrii.spool8.mirror.MirrorFacts
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
+import com.gabrii.spool8.mirror.SiteCores
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.update.Fm1Firmware
+import com.gabrii.spool8.update.ReleaseFeed
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,7 +58,7 @@ class SpoolSession(
         /** The bridge is in use: keep it alive with the screen off, where the platform can. */
         fun keepRunning()
 
-        /** A device came or went: is any of them linked? */
+        /** A device came or went: is any of them linked, or work under way that waits for the FM-1? */
         fun onLinksChanged(anyLinked: Boolean)
 
         fun onDashboardChanged(dashboard: SpoolDashboardState)
@@ -128,16 +134,26 @@ class SpoolSession(
         if (use == LineUse.ALONE) {
             engine.sendByeIfReady()
             engine.onFm1TransportDisconnected(FM1_TAKEN)
-            // (it restarts, and is opened again however the cable's use is set)
-            if (usbBridge.isUsbFm1Connected()) usbBridge.setAutoConnectFm1(true)
         }
-        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1)
+        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1, usbBridge::findRestarted, usbBridge::countFm1s)
         line = opened
         if (isAway) {
+            keepLinkOf(opened)
             _isFm1Taken.value = true
+            linksChanged()
             publishDashboardImmediately()
         }
         return opened
+    }
+
+    /**
+     * The link that [work] began on is opened again, however its use is set: the FM-1 restarts, and Bluetooth goes by itself. A cable
+     * that is plugged in cuts off nothing over Bluetooth: it waits until the work is done, or Bluetooth is lost.
+     */
+    private fun keepLinkOf(work: SessionLine) {
+        if (work.openedOn == ActiveFm1Transport.USB) return usbBridge.setAutoConnectFm1(true)
+        bleClient.setAutoReconnect(true)
+        usbBridge.setAutoConnectFm1(fm1Now() == ActiveFm1Transport.NONE && shouldAutoConnectUsbFm1(_config.value))
     }
 
     private fun closeLine(opened: SessionLine) {
@@ -147,6 +163,7 @@ class SpoolSession(
         if (!wasAway) return
         _isFm1Taken.value = false
         if (bridgeStopped) return
+        bleClient.setAutoReconnect(shouldAutoReconnectBle(_config.value))
         usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(_config.value))
         if (fm1Now() != ActiveFm1Transport.NONE) {
             engine.onFm1TransportConnected(loop.nowMs())
@@ -154,10 +171,14 @@ class SpoolSession(
             engine.onFm1TransportDisconnected("FM-1 disconnected")
             reconnectRememberedBle()
         }
+        linksChanged()
         updateSearch()
         publishDashboardImmediately()
         host.onDashboardChanged(_dashboardState.value)
     }
+
+    /** For what opens or closes a link: it would cut off the work that has the FM-1 to itself, so it does nothing meanwhile. */
+    private fun postUnlessAway(action: () -> Unit) = loop.post { if (!isAway) action() }
 
     private fun fm1Now(): ActiveFm1Transport =
         computeActiveFm1Transport(usbBridge.isUsbFm1Connected(), bleClient.isConnectedAndReady())
@@ -195,6 +216,12 @@ class SpoolSession(
         initialConfig = _config.value,
         initialReqId = initialReqId,
     )
+
+    /**
+     * What the linked FM-1 runs: SPOOL-8 for certain, and null while none is linked or it hasn't told yet. An install takes the
+     * FM-1 from the session ([fm1]), and this is null then: look before.
+     */
+    val firmware: StateFlow<Fm1Firmware?> get() = engine.firmware
 
     /** The FM-1's screen, told only while the app shows it: see [setMirrorShown]. */
     val mirrorPicture: StateFlow<MirrorPicture> get() = engine.mirror.picture
@@ -378,6 +405,7 @@ class SpoolSession(
         val on = fm1Now()
         _fm1Transport.value = on
         line?.onLinkChanged()
+        line?.takeIf { isAway && !bridgeStopped }?.let(::keepLinkOf)
     }
 
     /** In Auto mode, gracefully fall back to remembered BLE FM-1 if configured */
@@ -402,7 +430,18 @@ class SpoolSession(
 
     fun isBridgeStopped(): Boolean = bridgeStopped
 
-    fun hasAnyUsbMidiConnected(): Boolean = usbBridge.hasAnyUsbMidiConnected()
+    /** Where the FM-1's pages come from when it runs another release than the app was built with. [files] keeps the last ones. */
+    fun setReleases(feed: ReleaseFeed, files: FileStore) {
+        loop.post { engine.mirror.hosted = SiteCores(feed, files, CoroutineScope(loopDispatcher)) }
+    }
+
+    /** The FM-1's pages couldn't be fetched, and the person asks for them once more. */
+    fun tryMirrorAgain() {
+        loop.post { engine.mirror.tryAgain() }
+    }
+
+    /** How long the FM-1's pages take to draw on this device. */
+    suspend fun mirrorFacts(): MirrorFacts = withContext(loopDispatcher) { engine.mirror.facts() }
 
     /** The FM-1's screen on this one, or not any more. */
     fun setMirrorShown(shown: Boolean) {
@@ -444,9 +483,7 @@ class SpoolSession(
             )
         }
         host.keepRunning()
-        loop.post {
-            startBridgeInternal(_config.value)
-        }
+        postUnlessAway { startBridgeInternal(_config.value) }
     }
 
     /** The Devices screen is open (and Bluetooth allowed), or not any more. */
@@ -522,7 +559,7 @@ class SpoolSession(
     fun connectBle(address: String, name: String) {
         if (bridgeStopped) startOrRestartBridge()
         host.keepRunning()
-        loop.post {
+        postUnlessAway {
             // If currently on USB FM-1, send BYE first so FM-1 clears TO_USB cleanly
             if (usbBridge.isUsbFm1Connected()) {
                 engine.sendByeIfReady()
@@ -537,7 +574,7 @@ class SpoolSession(
     }
 
     fun disconnectBle() {
-        loop.post {
+        postUnlessAway {
             if (bleClient.isConnectedAndReady()) {
                 engine.sendByeIfReady()
                 engine.onFm1TransportDisconnected("FM-1 Bluetooth disconnected")
@@ -550,7 +587,7 @@ class SpoolSession(
     fun connectUsbFm1(deviceId: Int) {
         if (bridgeStopped) startOrRestartBridge()
         host.keepRunning()
-        loop.post {
+        postUnlessAway {
             if (bleClient.isConnectedAndReady()) {
                 engine.sendByeIfReady()
                 bleClient.disconnect(clearTarget = false)
@@ -560,7 +597,7 @@ class SpoolSession(
     }
 
     fun disconnectUsbFm1() {
-        loop.post {
+        postUnlessAway {
             if (usbBridge.isUsbFm1Connected()) {
                 engine.sendByeIfReady()
             }
@@ -609,7 +646,7 @@ class SpoolSession(
 
     fun setFm1TransportPreference(pref: Fm1TransportPreference) {
         if (bridgeStopped) startOrRestartBridge()
-        loop.post {
+        postUnlessAway {
             val prev = _config.value.fm1TransportPreference
             val updated = _config.value.copy(fm1TransportPreference = pref)
             _config.value = updated
@@ -676,7 +713,7 @@ class SpoolSession(
 
     fun refreshUsbDevices() {
         if (bridgeStopped) startOrRestartBridge()
-        loop.post { usbBridge.refreshDevices() }
+        postUnlessAway { usbBridge.refreshDevices() }
     }
 
     fun updateConfig(transform: (SpoolConfig) -> SpoolConfig) {
@@ -685,9 +722,11 @@ class SpoolSession(
             val updated = transform(prev)
             _config.value = updated
             configStore.save(updated)
-            bleClient.setAutoReconnect(shouldAutoReconnectBle(updated))
             usbBridge.setSwapApcPorts(updated.swapApcPorts)
-            usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(updated))
+            if (!isAway) {
+                bleClient.setAutoReconnect(shouldAutoReconnectBle(updated))
+                usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(updated))
+            }
             engine.updateConfig(updated, loop.nowMs())
             publishDashboardImmediately()
         }
@@ -708,8 +747,9 @@ class SpoolSession(
         }
     }
 
-    /** Lets go of both links until [startOrRestartBridge]. */
-    fun stopBridge() {
+    /** Lets go of both links until [startOrRestartBridge]. False while work has the FM-1 to itself: it goes on. */
+    fun stopBridge(): Boolean {
+        if (fm1.isTaken.value) return false
         bridgeStopped = true
         loop.cancel(tick)
         loop.post {
@@ -739,6 +779,7 @@ class SpoolSession(
                 bleScanning = false,
             )
         }
+        return true
     }
 
     /** The end: says goodbye to the FM-1, darkens the APC and closes everything, then calls [onDone] on the loop. */
@@ -854,9 +895,10 @@ class SpoolSession(
     }
 
     private fun linksChanged() {
+        // (an install restarts the FM-1, and has to see it come back)
         host.onLinksChanged(
             !bridgeStopped &&
-                (bleClient.isConnectedAndReady() || usbBridge.isUsbFm1Connected() || usbBridge.isApcConnected()),
+                (isAway || bleClient.isConnectedAndReady() || usbBridge.isUsbFm1Connected() || usbBridge.isApcConnected()),
         )
     }
 

@@ -14,18 +14,22 @@ internal class SessionLine(
     val use: LineUse,
     private val now: () -> ActiveFm1Transport,
     private val write: (ByteArray) -> Unit,
+    /** Looks for the FM-1 again: one that couldn't be opened as it came back isn't told of twice. */
+    private val look: () -> Unit = {},
+    private val count: () -> Int = { 1 },
 ) : Fm1Line {
     private val heard = ArrayDeque<ByteArray>()
     private var waiting: CancellableContinuation<Unit>? = null
 
     /** A restart comes back on the link the work began on, or not at all. */
-    private val openedOn = now()
+    val openedOn = now()
 
     /** That link went since the line was opened: what was asked on it gets no answer. */
     private var isLost = false
     private var isClosed = false
 
     override val transport: ActiveFm1Transport get() = now()
+    override val fm1s: Int get() = count()
     override fun nowMs(): Long = loop.nowMs()
 
     override fun send(message: ByteArray) {
@@ -54,7 +58,10 @@ internal class SessionLine(
         val end = loop.nowMs() + timeoutMs
         while (!isLost || transport != openedOn) {
             if (isClosed) throw LineLostException()
-            if (!sleepUntil(end)) return false
+            // (a cable has taken the place of the Bluetooth that went: whoever asked begins again there)
+            if (isLost && openedOn == ActiveFm1Transport.BLUETOOTH && transport == ActiveFm1Transport.USB) return false
+            if (!sleepUntil(minOf(end, loop.nowMs() + LOOKS_EVERY))) return false
+            if (isLost && transport != openedOn && !isClosed) look()
         }
         isLost = false
         heard.clear()
@@ -62,7 +69,8 @@ internal class SessionLine(
     }
 
     fun hear(message: ByteArray) {
-        if (message.firstOrNull() != SYSEX || isSessions(message)) return
+        // (with the FM-1 to itself, this work may ask what it runs: LinkedFirmware's question)
+        if (message.firstOrNull() != SYSEX || (use == LineUse.BESIDE && isSessions(message))) return
         if (heard.size == MOST_HEARD) heard.removeFirst() // (nobody is listening)
         heard.addLast(message)
         wake()
@@ -107,6 +115,7 @@ internal class SessionLine(
     private companion object {
         const val SYSEX = 0xF0.toByte()
         const val MOST_HEARD = 512
+        const val LOOKS_EVERY = 1_000L
 
         /** An LCP message: what the session talks with the FM-1 about, and none of this work's. */
         fun isSessions(m: ByteArray): Boolean = m.size > 3 &&

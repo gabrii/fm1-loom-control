@@ -24,7 +24,9 @@ static struct { uint16_t peak[NALLTRK - NTRK]; uint8_t ghost[NTRK]; } mir_loud, 
 #define MIR_PEAK (eng_peak + NTRK)
 #define MIR_GHOST eng_ghost
 #define MIR_LOAD status_load
+#define MIR_THEME &mir_th
 #else
+#define MIR_THEME 0                                  /* (ui.th, wherever it is: mir_at) */
 #define MIR_LOAD (LOOM_DEBUGPG ? (void *)status_load : (void *)&mir_lv)   /* (no Debug page, no such values: any place will do) */
 #define MIR_PEAK mir_loud.peak
 #define MIR_GHOST mir_loud.ghost
@@ -129,6 +131,7 @@ static const char mir_ver[12] = APP_VERSION;        /* (cut: what Setup shows) *
     R(LFOP, &lfo_run, sizeof lfo_run) \
     R(PICF, &pic_at, 4) \
     R(MVSUS, &mv_sus, 4) \
+    R(THEME, MIR_THEME, sizeof(theme_t)) \
     MIR_CARD_RUNS(R)
 
 #define MIR_CHUNKS(n) (((uint32_t)(n) + MIR_CH - 1u) / MIR_CH)
@@ -218,7 +221,11 @@ static uint32_t mir_at(uint32_t i, uint8_t **p)
     while (i < r->at)
         r--;
     const uint32_t o = (i - r->at) * MIR_CH, left = r->n - o;
+#ifdef MIR_CORE
     *p = (uint8_t *)r->p + o;
+#else
+    *p = (uint8_t *)(r->p ? r->p : ui.th) + o;
+#endif
     return left < MIR_CH ? left : MIR_CH;
 }
 
@@ -229,3 +236,8 @@ static uint32_t mir_at(uint32_t i, uint8_t **p)
 #define MIR_IDR(id, p, n) + (MC_##id + 1u) * (uint32_t)(n) * 7u
 #define MIR_ID (((0u MIR_RUNS(MIR_IDR)) + ((MIR_N * 31u + (uint32_t)sizeof proj) * 31u + PROJ_FORMAT) * 31u + \
                  (uint32_t)sizeof BPE_TEXT * 5u + NPAGES * 64u + NEF * 8u + NENGINE + MIR_REV * 131u) % 16381u)
+/* as a text in the image (controller.c), and so in the app's core of these pages: the tool that makes a release
+ * (tools/release_list.py) compares the two. "SPOOL-8 pages 03921" */
+#define MIR_ID_DIGIT(n) (char)('0' + MIR_ID / (n) % 10u)
+#define MIR_ID_TEXT {'S', 'P', 'O', 'O', 'L', '-', '8', ' ', 'p', 'a', 'g', 'e', 's', ' ', MIR_ID_DIGIT(10000u), \
+                     MIR_ID_DIGIT(1000u), MIR_ID_DIGIT(100u), MIR_ID_DIGIT(10u), MIR_ID_DIGIT(1u), 0}

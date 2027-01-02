@@ -23,6 +23,7 @@ uint8_t *mir_io(void);                               /* 256 bytes of the core's 
 int mir_left(void);                                  /* in a browser, where a frame that is left halfway (guard.h) ends as a
                                                       * RuntimeError: to be called then, for mir_frame's answer */
 int mir_waits(void);                                 /* a bit each band still waiting for its values */
+int mir_build(void);                                 /* the build number of the firmware these pages are of (app.h SPOOL_BUILD) */
 
 /* the same as a table: an app has the firmware's two editions (mir_std, mir_card), whose functions are called the same */
 typedef struct {
@@ -32,5 +33,6 @@ typedef struct {
     const int16_t *(*list)(void);
     int (*ask)(uint8_t *out);
     int (*waits)(void);
+    int build;
 } mir_core_t;
 extern const mir_core_t mir_std, mir_card;

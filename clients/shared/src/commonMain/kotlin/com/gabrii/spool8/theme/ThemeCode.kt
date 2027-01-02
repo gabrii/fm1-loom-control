@@ -1,0 +1,50 @@
+package com.gabrii.spool8.theme
+
+import com.gabrii.spool8.link.crc32
+import com.gabrii.spool8.link.u16
+import kotlin.io.encoding.Base64
+
+/**
+ * A theme as a line of text, to copy, send and paste: [MARK], the version of what follows, "-", then 68 letters. Those are the
+ * theme's 48 bytes ([FmTheme.toBytes]) and the lowest three of their CRC-32, in base64url.
+ */
+object ThemeCode {
+    sealed interface Read {
+        data class Theme(val theme: FmTheme) : Read
+
+        /** Some other text. */
+        data object NotATheme : Read
+
+        /** From an app newer than this one. */
+        data object Newer : Read
+
+        /** Cut short or mistyped. */
+        data object Damaged : Read
+    }
+
+    fun write(theme: FmTheme): String {
+        val bytes = theme.toBytes()
+        return "$MARK$VERSION-" + Base64.UrlSafe.encode(bytes + checkOf(bytes))
+    }
+
+    /** [text] as it was pasted: spaces and new lines around the code, and where a mail broke it, don't matter. */
+    fun read(text: String): Read {
+        val line = text.filterNot { it.isWhitespace() }
+        val parts = SHAPE.matchEntire(line) ?: return Read.NotATheme
+        val (version, code) = parts.destructured
+        if (version != VERSION) return Read.Newer
+        if (code.length != LETTERS) return Read.Damaged
+        val all = runCatching { Base64.UrlSafe.decode(code) }.getOrNull() ?: return Read.Damaged
+        val bytes = all.copyOf(BYTES)
+        if (!checkOf(bytes).contentEquals(all.copyOfRange(BYTES, all.size))) return Read.Damaged
+        return FmTheme.of(List(FmTheme.WORDS) { bytes.u16(2 * it) })?.let { Read.Theme(it) } ?: Read.Damaged
+    }
+
+    private fun checkOf(bytes: ByteArray): ByteArray = crc32(bytes).let { c -> ByteArray(3) { (c shr (8 * it)).toByte() } }
+
+    private const val MARK = "spool8-theme"
+    private const val VERSION = "1"
+    private const val BYTES = FmTheme.WORDS * 2
+    private const val LETTERS = (BYTES + 3) / 3 * 4
+    private val SHAPE = Regex("$MARK(\\d+)-(.*)")
+}

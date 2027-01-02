@@ -7,8 +7,11 @@
 #   tools/publish_installer.sh 0.45 0.45-2      the firmware 0.45 with the apps of the release spool-0.45-2
 # Run ./build.sh --release VERSION, ./build.sh --card --release VERSION and clients/web/build.sh first, and publish the release spool-VERSION with
 # its APK: the page links to it.
-# SITE_REPO and SITE_DIR put it elsewhere: another repository that is there already, and the folder in it. OLD_DIR is the folder that goes
-# on to it, none when it's empty.
+# The release goes into the list that the apps read, releases/ (tools/release_list.py), and that list is signed once there is a key
+# (tools/release_key.py). A new one needs NOTES=FILE, what is new in it for who updates from the app, a sentence a line. What releases/ has from before is kept as it is, out of
+# the repository that the site is in: nothing else has those files.
+# SITE_REPO and SITE_DIR put it elsewhere: another repository that is there already (a folder's path for one on this computer), and the folder
+# in it. OLD_DIR is the folder that goes on to it, none when it's empty. The apps know releases/ at gabrii.com/spool/ only: it can't move.
 set -e
 cd "$(dirname "$0")/.."
 V="${1:?usage: tools/publish_installer.sh VERSION [RELEASE]}"
@@ -19,6 +22,7 @@ OLD_DIR="${OLD_DIR-loom}"
 case "$SITE_DIR" in ""|.*|/*|*..*) echo "SITE_DIR is a folder in $SITE_REPO, not '$SITE_DIR'"; exit 1;; esac
 case "$OLD_DIR" in .*|*/*|"$SITE_DIR") echo "OLD_DIR is another folder in $SITE_REPO, not '$OLD_DIR'"; exit 1;; esac
 PY="${PYTHON:-python3}"
+[ -z "$NOTES" ] || [ -f "$NOTES" ] || { echo "no $NOTES"; exit 1; }
 PKG="app/build/loom-$V.fwsc"
 CARD="app/build/loom-card-$V.fwsc"
 [ -f "$PKG" ] || { echo "no $PKG: run ./build.sh --release $V first"; exit 1; }
@@ -36,8 +40,18 @@ printf '%s\n' "$REL" | grep -qxF -e "spool-8-$R.apk" -e "loom-control-$R.apk" ||
 "$PY" tools/make_installer_pages.py "$PKG" "$V" build/installer_pages "$CARD" "$(printf '%s\n' "$REL" | head -1)" "$R"
 SHA="$(git rev-parse --short HEAD)"
 
-rm -rf build/site_repo
-gh repo clone "$SITE_REPO" build/site_repo -- -q --depth 1
+rm -rf build/site_repo build/site_releases build/site_releases_before
+case "$SITE_REPO" in
+    /*) git clone -q "$SITE_REPO" build/site_repo;;
+    *) gh repo clone "$SITE_REPO" build/site_repo -- -q --depth 1;;
+esac
+mkdir -p build/site_releases
+[ ! -d "build/site_repo/$SITE_DIR/releases" ] || cp -R "build/site_repo/$SITE_DIR/releases/." build/site_releases/
+cp -R build/site_releases build/site_releases_before
+"$PY" tools/release_key.py apps build/site_releases/releases.json      # (the one for a browser goes out with the site)
+"$PY" tools/release_list.py add build/site_releases "$V" ${NOTES:+--notes "$NOTES"} --date "$(printf '%s\n' "$REL" | head -1)" --tag "$T"
+"$PY" tools/release_key.py sign build/site_releases/releases.json
+"$PY" tools/release_list.py check build/site_releases --before build/site_releases_before
 cd build/site_repo
 # (as whoever made the site's last commit: this computer's address may be one for something else)
 git config user.name "$(git log -1 --format=%an)"
@@ -46,6 +60,7 @@ rm -rf "./$SITE_DIR"
 mkdir -p "$SITE_DIR"
 cp -R ../installer_pages/. "$SITE_DIR/"
 cp -R "../../$APP" "$SITE_DIR/app"                      # (the app in a browser, its button on the page)
+cp -R ../site_releases "$SITE_DIR/releases"
 rm -f "$SITE_DIR/.nojekyll"                              # (it counts only at the top)
 touch .nojekyll
 [ -z "$OLD_DIR" ] || "$PY" ../../tools/forward_site.py . "$SITE_DIR" "$OLD_DIR"

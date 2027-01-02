@@ -9,6 +9,7 @@ set -e
 cd "$(dirname "$0")"
 WORK="$PWD/build/testflight"
 grep -q '^DEVELOPMENT_TEAM *= *[A-Z0-9]' Local.xcconfig 2>/dev/null || { echo "no team in Local.xcconfig (README.md, Build)"; exit 1; }
+"${PYTHON:-python3}" ../../tools/release_key.py apps     # (the releases that this app will take)
 rm -rf "$WORK"
 mkdir -p "$WORK"
 

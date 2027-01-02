@@ -1,0 +1,55 @@
+# a theme made in the app (LCP_CMD_THEME): its 24 words, three a message, kept in the slot shown; another background, let go;
+# then kept in a slot that is not shown, and that one picked
+wait 300
+sysex F0 7D 4C 50 01 01 05 07 00 3C F7
+wait 100
+tapkey b0
+tapkey w0
+tapkey w4
+wait 500
+sysex F0 7D 4C 50 01 22 05 00 1D 6F 03 7A 4D 03 36 1C 03 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 03 75 0B 03 30 49 02 49 45 01 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 06 43 31 00 0E 18 02 23 12 03 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 09 6A 06 00 4C 61 02 2D 07 00 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 0C 40 26 02 57 34 00 00 75 02 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 0F 25 27 00 57 53 01 25 05 02 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 12 04 10 00 70 42 01 70 4A 01 F7
+wait 60
+sysex F0 7D 4C 50 01 22 05 15 72 00 00 00 00 00 00 00 00 F7
+wait 60
+wait 300
+sysex F0 7D 4C 50 01 22 05 42 F7
+wait 300
+tap ENV
+wait 600
+tap GLO
+wait 600
+sysex F0 7D 4C 50 01 22 05 00 1F 00 00 F7
+wait 500
+sysex F0 7D 4C 50 01 22 05 50 F7
+wait 500
+tap SEQ
+wait 600
+sysex F0 7D 4C 50 01 22 05 00 1F 00 00 F7
+wait 300
+sysex F0 7D 4C 50 01 22 05 40 F7
+wait 500
+expect theme 2
+tap GLO
+wait 300
+tap SEL
+row THEME
+wait 500
+turn ALGO 1
+wait 600
+tap GLO
+wait 600
+expect theme 0
+tap SEQ
+wait 600

@@ -47,6 +47,8 @@ CMD_CLIP_PASTE = 0x1D
 CMD_PATTERN_LEN = 0x1E
 CMD_MENU_ROW = 0x1F
 CMD_WATCH = 0x20
+CMD_VERSION = 0x21
+CMD_THEME = 0x22
 
 # Messages
 MSG_HELLO_REPLY = 0x40
@@ -73,6 +75,8 @@ MSG_MENU_ROW = 0x55
 MSG_MENU_OPTS = 0x56
 MSG_CHUNK = 0x57
 MSG_MIRROR_INFO = 0x58
+MSG_VERSION = 0x59
+MSG_THEME = 0x5A
 
 
 def s7(v: int) -> int:
@@ -195,17 +199,24 @@ def decode_lcp(frame: bytes) -> dict | None:
         out.update(gen=d[0], row=d[1], n=d[2], cur=d[3], start=d[4], names=names)
         if not d[2]:                                                    # an amount: its last place, its place
             out.update(hi=d[o] | (d[o + 1] << 7), val=d[o + 2] | (d[o + 3] << 7))
+    elif msg == MSG_VERSION:
+        v = 6 + d[5]
+        out.update(req=d[0], build=d[1] | (d[2] << 7), interface=d[3], card=d[4], name=d[6 : v].decode("ascii"),
+                   version=d[v + 1 : v + 1 + d[v]].decode("ascii"), rest=d[v + 1 + d[v]:])
+    elif msg == MSG_THEME:
+        assert len(d) == 73, len(d)
+        out.update(slot=d[0], words=[d[i] | d[i + 1] << 7 | d[i + 2] << 14 for i in range(1, 73, 3)])
     return out
 
 
-def run_scenario(script_lines: list[str], keep: dict | None = None) -> tuple[str, list[dict]]:
+def run_scenario(script_lines: list[str], keep: dict | None = None, env: dict | None = None) -> tuple[str, list[dict]]:
     with tempfile.TemporaryDirectory(prefix="spool_ctl_") as td:
         td_path = Path(td)
         syx_path = td_path / "out.syx"
         xy_path = td_path / "test.xy"
         lines = [f"sysex_log {syx_path}", *script_lines]
         xy_path.write_text("\n".join(lines) + "\n")
-        r = subprocess.run([str(HOST), str(xy_path), str(td_path)], capture_output=True, text=True)
+        r = subprocess.run([str(HOST), str(xy_path), str(td_path)], capture_output=True, text=True, env={**os.environ, **(env or {})})
         if r.returncode != 0:
             raise AssertionError(f"loom_host failed (rc={r.returncode}):\n{r.stdout}\n{r.stderr}")
         raw = syx_path.read_bytes() if syx_path.exists() else b""
@@ -2022,6 +2033,48 @@ def test_app_names():
     print("  ok   the app's names for pages, tracks, engines and drums are the firmware's")
 
 
+def test_version():
+    """The firmware's name, version, build, edition and interface number, and an app from before they could be asked for."""
+    import re
+    fw = (ROOT / "app/app.h").read_text()
+    build, interface = (int(re.search(r"#define %s (\d+)" % n, fw).group(1)) for n in ("SPOOL_BUILD", "SPOOL_INTERFACE"))
+    kt = (ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Release.kt").read_text()
+    assert int(re.search(r"const val NEWEST = (\d+)", kt).group(1)) == interface, "the app built here knows this firmware"
+    told = lambda msgs: [m for m in msgs if m["msg"] == MSG_VERSION]
+    hellos = lambda msgs: [m["raw"] for m in msgs if m["msg"] == MSG_HELLO_REPLY]
+    want = dict(build=build, interface=interface, card=int("card" in HOST.name), name="SPOOL-8", version="DEV", rest=b"")
+
+    def is_told(m, req):
+        assert {k: m[k] for k in want} == want and m["req"] == req, m
+
+    # an app from before: its HELLO's reply as it always was, byte for byte, and nothing it does not know
+    old = ["wait 40", sx(CMD_HELLO, 1, 0x1F, 0x00, 50), "wait 250", sx(CMD_HELLO, 2, 0x17, 0x03, 50), "wait 100", sx(CMD_HELLO, 3), "wait 250"]
+    _, msgs = run_scenario(old)
+    was = [bytes([r, 1, 0, 48, 0x1F, 0x03, 8, 32, 36]) for r in (1, 2, 3)]
+    assert [h[:9] for h in hellos(msgs)] == was and all(len(h) == 12 for h in hellos(msgs)) and not told(msgs), hellos(msgs)
+    # one that asks: the reply has the bit and is the same otherwise
+    _, new = run_scenario([*old[:1], sx(CMD_HELLO, 1, 0x1F, 0x04, 50), "wait 250", sx(CMD_VERSION, 2), "wait 40"])
+    assert hellos(new)[0] == was[0][:5] + b"\x07" + hellos(msgs)[0][6:], hellos(new)
+    assert len(told(new)) == 1 and not acks_of(new)
+    is_told(told(new)[0], 2)
+    # without a session it is answered too, and starts none
+    _, msgs = run_scenario(["wait 40", sx(CMD_VERSION, 7), "wait 40", "tap PLAY", "wait 100", "tap PLAY", "wait 40"])
+    assert [m["msg"] for m in msgs] == [MSG_VERSION], msgs
+    is_told(msgs[0], 7)
+    # the reply that had to wait has the bit if its HELLO had it
+    for hi in (0x00, 0x04):
+        _, msgs = run_scenario(["wait 100", sx(CMD_HELLO, 9, 0x3F, 0x00, 50), "wait 200", "usb stall", sx(CMD_GET_STATE, 11, 0x7F), "wait 100",
+                                sx(CMD_HELLO, 10, 0x3F, hi, 50), "wait 40", "usb read", "wait 300"])
+        late = [h for h in hellos(msgs) if h[0] == 10]
+        assert [h[5] for h in late] == [0x03 | hi], (hi, late)
+    # over Bluetooth, to the one that asked
+    ble = lambda cmd, req, *a: "blesx " + lcp_hex(cmd, req, *a).replace(" ", "")
+    _, msgs = run_scenario(["wait 1100", "ble connect", "wait 40", ble(CMD_HELLO, 1, 0x1F, 0x04, 50), "wait 250", ble(CMD_VERSION, 5), "wait 60"])
+    assert hellos(msgs)[0][5] == 0x07 and len(told(msgs)) == 1, msgs
+    is_told(told(msgs)[0], 5)
+    print(f"  ok   Name, version, build {build}, edition and interface {interface} (0x21); an older app's HELLO_REPLY unchanged")
+
+
 def test_engine_pick():
     """The track's engine (0x48): its names asked for on any page, one picked; none on an aux track."""
     pre = ["wait 100", sx(CMD_HELLO, 1, 0x7F, 1, 50), "wait 200", sx(CMD_SELECT_TRACK, 2, 1), "wait 100"]
@@ -2166,6 +2219,108 @@ def test_screen_mirror():
     print("  ok   The screen mirror's link (0x20): off until asked, chunks now and on change, its clock, bad slots and chunks, unplugged")
 
 
+def theme_words(at, words):
+    """LCP_CMD_THEME's words from word at on, three a message (requests 60 on)"""
+    out = []
+    for i in range(0, len(words), 3):
+        out += [sx(CMD_THEME, 60 + i, at + i, *(b for w in words[i:i + 3] for b in (w & 0x7F, w >> 7 & 0x7F, w >> 14))), "wait 5"]
+    return out
+
+
+def test_themes():
+    """The theme slots (0x22): a theme changed from the app, seen at once, kept, dropped, read; what is refused; the calibration
+    it is kept behind; the power cut in the middle. Pictures are compared whole: the screen's file, byte for byte"""
+    hello = [sx(CMD_HELLO, 1, 0, 8), "wait 60"]
+    keep, drop, read = (lambda k, r=50: [sx(CMD_THEME, r, 0x40 + k), "wait 40"]), [sx(CMD_THEME, 51, 0x50), "wait 40"], \
+        (lambda k: [sx(CMD_THEME, 52, 0x60 + k), "wait 20"])
+    pages = lambda *names: [x for n in names for x in ("tap SEQ", "wait 1500", f"shot {n}_seq.png", "tap ENV", "wait 1500", f"shot {n}_env.png")]
+    look = lambda files, n: (files[f"{n}_seq.png"], files[f"{n}_env.png"])
+    themes = lambda msgs: [(m["slot"], m["words"]) for m in msgs if m["msg"] == MSG_THEME]
+    name = lambda w: b"".join(x.to_bytes(2, "little") for x in w[19:]).rstrip(b"\0").decode()
+
+    # the capability is told to an app that asks for it in its HELLO: any other gets the reply it always got
+    _, msgs = run_scenario(["wait 40", sx(CMD_HELLO, 1, 0, 0), "wait 60", sx(CMD_HELLO, 2), "wait 200", sx(CMD_HELLO, 3, 0x7F, 7), "wait 200", sx(CMD_HELLO, 4, 0, 8),
+                            "wait 60", "usb stall", sx(CMD_GET_STATE, 11, 0x7F), "wait 100", sx(CMD_HELLO, 5, 0, 8), "wait 40", "usb read", "wait 200"])
+    assert {m["req"]: m["caps"] >> 10 for m in msgs if m["msg"] == MSG_HELLO_REPLY} == {1: 0, 2: 0, 3: 0, 4: 1, 5: 1}
+
+    # the presets as they are read, and the looks to compare with
+    want = {}
+    for n in range(3):
+        got = {f"{x}_{p}.png": b"" for x in ("a",) for p in ("seq", "env")}
+        _, msgs = run_scenario(["wait 40", *hello, *pages("a"), *read(0), *read(1), *read(2)], got, {"LOOM_THEME": str(n)})
+        want[n] = look(got, "a")
+    first = dict(themes(msgs))
+    assert [name(first[k]) for k in range(3)] == ["tape deck", "blueprint", "b/w"], first
+    assert first[2][0] == 0 and first[1][18] == 7 | 11 << 8 and len({want[0], want[1], want[2]}) == 3
+    assert not [m for m in msgs if m["msg"] == MSG_ACK and m["status"]]
+    blue, deck, bw = first[1], first[0], first[2]
+
+    def shows(script, like, then=()):                # script, then the pages: as in theme like, or after the script like
+        def of(script, then=()):
+            got = {"a_seq.png": b"", "a_env.png": b""}
+            _, msgs = run_scenario(["wait 40", *hello, *script, *pages("a"), *then], got)
+            return look(got, "a"), msgs
+        seen, msgs = of(script, then)
+        assert seen == (want[like] if isinstance(like, int) else of(like)[0]), f"not {like}'s picture after {script}"
+        return msgs
+
+    # drawn at once (three words a message, or one), kept nowhere; b/w is the one picked
+    shows(theme_words(0, blue), 1)
+    msgs = shows([x for i, w in enumerate(blue) for x in theme_words(i, [w])], 1, then=read(2))
+    assert themes(msgs) == [(2, bw)], "kept before it was asked to"
+    # until it is dropped, the app says BYE, is unplugged, or another theme is picked
+    shows([*theme_words(0, blue), *drop], 2)
+    shows([*theme_words(0, blue), sx(CMD_BYE, 9), "wait 60"], 2)
+    shows([*theme_words(0, blue), "usb unplug", "wait 60", "usb plug", "wait 60"], 2)
+    pick = lambda *at: ["tap GLO", "tap SEL", "row THEME", *(x for n in at for x in ("turn ALGO 1", "wait 40", f"expect theme {n}")), "tap GLO"]
+    shows([*theme_words(0, blue), *pick(0, 1, 2)], pick(0, 1, 2))
+    # an app's HELLO again (it says it is there so), another one's BYE: the changes stay
+    over_ble = lambda lines: ["blesx " + x[6:].replace(" ", "") if x.startswith("sysex ") else x for x in lines]
+    ble, bye = ["wait 1100", "ble connect", "wait 40", *over_ble(hello)], over_ble([sx(CMD_BYE, 8), "wait 60"])
+    shows([*theme_words(0, blue), *hello, *ble, *bye], 1)
+    shows([*ble, *theme_words(0, deck), *over_ble(theme_words(0, blue)), sx(CMD_BYE, 9), "wait 60"], 1)
+    shows([*ble, *over_ble(theme_words(0, blue)), "ble disconnect", "wait 60"], 2)
+
+    # kept in the slot shown: there after a restart, the calibration with it, the other two as they were
+    again = ["tap SAVE", "wait 3000", "reboot", "wait 500", *hello]
+    msgs = shows(["panelput 7", *theme_words(0, blue), *keep(2), *drop, *again], 1, then=[*read(0), *read(1), *read(2), "expect panel 7"])
+    assert themes(msgs) == [(0, deck), (1, blue), (2, blue)] and not any(acks_of(msgs).values()), (themes(msgs), acks_of(msgs))
+    # two slots after each other, the second while the first is shown; a third time over the first
+    msgs = shows([*theme_words(0, blue), *keep(2), *theme_words(0, deck), *keep(1), *again], 1, then=[*read(0), *read(1), *read(2)])
+    assert themes(msgs) == [(0, deck), (1, deck), (2, blue)], themes(msgs)
+    msgs = shows([*theme_words(0, blue), *keep(2), *keep(1), *theme_words(0, bw), *keep(2), *again], 2, then=[*read(0), *read(1), *read(2)])
+    assert themes(msgs) == [(0, deck), (1, blue), (2, bw)], themes(msgs)
+    # kept in a slot that is not shown: the one shown is drawn again, and the other when it is picked
+    msgs = shows([*theme_words(0, blue), *keep(0)], 2, then=[*read(0), *read(2)])
+    assert themes(msgs) == [(0, blue), (2, bw)], themes(msgs)
+    shows([*theme_words(0, blue), *keep(0), *pick(0)], pick(0, 1))
+    # its name, ten letters of it, where the FM-1 and the app list the themes
+    ten = list(blue[:19]) + [int.from_bytes(b"paper white"[i:i + 2], "little") for i in range(0, 10, 2)]
+    _, msgs = run_scenario(["wait 40", *hello, *theme_words(0, ten), *keep(1), "tap GLO", "tap GLO", "wait 100", "tap SEL", "row THEME", "wait 100", *read(1)])
+    assert themes(msgs) == [(1, ten)] and name(ten) == "paper whit"
+
+    # the flash refuses it, or the power goes in the middle: the slot and the calibration as they were, and the app is told
+    msgs = shows(["panelput 7", *theme_words(0, blue), "storecut 0 fail", *keep(2), *read(2)], 1, then=["expect panel 7"])
+    assert acks_of(msgs)[50] == 3 and themes(msgs) == [(2, bw)], (acks_of(msgs), themes(msgs))
+    msgs = shows(["panelput 7", *theme_words(0, blue), *keep(0), *theme_words(0, deck), "storecut 0", *keep(0, 53), "storecut -1", "reboot", "wait 500", *hello], 2,
+                    then=[*read(0), *read(1), "expect panel 7"])
+    assert acks_of(msgs)[50] == 0 and themes(msgs) == [(0, blue), (1, blue)], themes(msgs)
+
+    # refused, and nothing of it taken: a slot or a word that is not there, a share over 16, a letter that is none, half a word,
+    # no name to keep it by, no HELLO before it
+    bad = [(3, 0x43), (1, 0x63), (1, 0x58), (1, 0x18, 0, 0, 0), (1, 0x7F), (5, 0), (5, 0, 1, 2), (5, 0, 1, 2, 3, 4), (1, 0, 0, 0, 4), (1, 0, 0, 0, 0x7F),
+           (1, 23, 0, 0, 0, 0, 0, 0), (1, 18, 17, 0, 0), (1, 18, 0, 0x22, 0), (1, 19, 0x1F, 0, 0), (1, 19, 0x7F, 0, 0), (1, 19, 0x41, 0, 2)]
+    for want_rc, *a in [(1, *b[1:]) if b[0] == 3 else b for b in bad]:
+        _, msgs = run_scenario(["wait 40", *hello, sx(CMD_THEME, 9, *a), "wait 20", *keep(1), *read(1), sx(CMD_THEME, 10), "wait 20"])
+        assert acks_of(msgs)[9] == want_rc and acks_of(msgs)[10] == 5 and themes(msgs) == [(1, bw)], (a, acks_of(msgs), themes(msgs))
+    _, msgs = run_scenario(["wait 40", *hello, *theme_words(19, [0] * 5), *keep(1), *read(1)])
+    assert acks_of(msgs)[50] == 4 and themes(msgs) == [(1, blue)], acks_of(msgs)
+    got = {"a_seq.png": b"", "a_env.png": b""}
+    _, msgs = run_scenario(["wait 40", *theme_words(0, blue), *read(0), *pages("a")], got)
+    assert {acks_of(msgs)[60 + i] for i in range(0, 24, 3)} == {3} and themes(msgs) == [(0, deck)] and look(got, "a") == want[2]
+    print("  ok   Theme slots (0x22): drawn at once, kept over a restart, dropped with its app, read, a cut and a full flash, bad words")
+
+
 def main():
     assert HOST.exists(), f"missing {HOST}: run ./build.sh --host first"
     test_silent_before_hello()
@@ -2205,7 +2360,9 @@ def main():
     test_engine_pick()
     test_sound_pick()
     test_app_names()
+    test_version()
     test_screen_mirror()
+    test_themes()
     print("ALL LCP HOST TESTS PASSED")
 
 

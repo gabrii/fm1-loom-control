@@ -15,12 +15,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** What the app does with an FM-1 besides playing on it. Its screens are there when the platform gives the app one. */
 class SpoolHub(
     val update: UpdateModel,
-    val projects: ProjectsModel,
-    val backups: BackupsModel,
+    val projects: ProjectsModel = NoProjects,
+    val backups: BackupsModel = NoBackups,
 ) {
     companion object {
         /** The screens with nothing behind them. */
-        fun empty() = SpoolHub(NoUpdate, NoProjects, NoBackups)
+        fun empty() = SpoolHub(NoUpdate)
     }
 }
 
@@ -37,6 +37,9 @@ private object NoUpdate : UpdateModel {
     override val state = MutableStateFlow(UpdateState())
     override fun check() = Unit
     override fun install(edition: MirrorEdition) = Unit
+    override fun answer(yes: Boolean) = Unit
+    override fun saveCopy(id: String) = Unit
+    override fun cancel() = Unit
     override fun later() = Unit
     override fun dismiss() = Unit
 }
@@ -44,13 +47,17 @@ private object NoUpdate : UpdateModel {
 private object NoProjects : ProjectsModel {
     override val state = MutableStateFlow(ProjectsState())
     override fun setShown(shown: Boolean) = Unit
+    override fun look() = Unit
     override fun saveHere(slot: Int) = Unit
+    override fun moveHere(slot: Int) = Unit
     override fun putOnFm1(id: String, slot: Int) = Unit
     override fun answer(yes: Boolean) = Unit
     override fun rename(id: String, name: String) = Unit
     override fun remove(id: String) = Unit
     override fun give(id: String) = Unit
     override fun take() = Unit
+    override fun bring(slots: Set<Int>) = Unit
+    override fun tryAgain() = Unit
     override fun dismiss() = Unit
 }
 
@@ -59,6 +66,7 @@ private object NoBackups : BackupsModel {
     override fun save() = Unit
     override fun restore(id: String) = Unit
     override fun answer(yes: Boolean) = Unit
+    override fun forget(id: String) = Unit
     override fun rename(id: String, name: String) = Unit
     override fun remove(id: String) = Unit
     override fun give(id: String) = Unit

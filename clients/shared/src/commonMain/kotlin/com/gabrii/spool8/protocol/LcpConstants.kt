@@ -30,6 +30,8 @@ object LcpConstants {
     const val CAP_PRESETCAT = 1 shl 6
     const val CAP_MENU = 1 shl 7 // SEL lists mirrored; the same firmware has CLIP_PASTE, PATTERN_LEN and undo
     const val CAP_MIRROR = 1 shl 8 // its screen's values can be watched: CMD_WATCH
+    const val CAP_VERSION = 1 shl 9 // it answers CMD_VERSION; it says so only to an app whose HELLO has this too
+    const val CAP_THEME = 1 shl 10 // its theme slots can be read and written over: CMD_THEME; said as CAP_VERSION is
 
     // Controller -> Firmware commands (0x01..0x3F)
     const val CMD_HELLO = 0x01
@@ -63,6 +65,9 @@ object LcpConstants {
     const val CMD_PATTERN_LEN = 0x1E // trk, len lo, len hi
     const val CMD_MENU_ROW = 0x1F // gen, row, delta (0 = SEL on it)[, opt: MENU_OPTS_ASK, or the value to turn it to[, amount lo, hi]]
     const val CMD_WATCH = 0x20 // 1 or 0: the screen mirror on or off; or slot, then up to 3 runs of chunks: n, lo, hi (ScreenMirror)
+    const val CMD_VERSION = 0x21 // what it runs: MSG_VERSION
+    const val CMD_THEME = 0x22 // a word of the theme on screen, a slot kept, the changes dropped, or THEME_READ + slot: MSG_THEME
+    const val THEME_READ = 0x60
     const val MENU_OPTS_ASK = 0x7F
     const val ROW_KNOB = 0x40 // a knob (its pid added) asked about as a row is, list or no list
     const val ROW_PAGES = ROW_KNOB + 1 // (SELECT's)
@@ -145,6 +150,8 @@ object LcpConstants {
     const val MSG_MENU_OPTS = 0x56 // gen, row, n, cur, from, count, names; n 0: least and most as text, then hi14, val14
     const val MSG_CHUNK = 0x57 // the screen mirror's: as many chunks as fit, each its number and its bytes that are not 0
     const val MSG_MIRROR_INFO = 0x58 // id lo, hi, slots (0: off), the FM-1's clock and its edition, sums of what it sent
+    const val MSG_VERSION = 0x59 // req, build lo, hi, interface, edition (1: SD Card), name, version (each after its length)
+    const val MSG_THEME = 0x5A // slot, then the theme's 24 words (FmTheme), 7, 7 and 2 bits each
 
     // MENU flags; MENU_ROW type (low 3 bits) & flags
     const val MF_OPEN = 1 shl 0
@@ -247,10 +254,10 @@ object LcpConstants {
         uiTrack1 in 1..8 && eng == 12 && wirePage == 7 -> "Exciter"
         uiTrack1 in 1..8 && eng == 13 && wirePage == 7 -> "Voices"
         uiTrack1 in 1..8 && eng == 13 && wirePage == 9 -> "Morph"
-        else -> PAGE_NAMES[wirePage] ?: "Amp Env"
+        else -> PAGE_NAMES[wirePage] ?: "Page $wirePage" // (of a firmware from after this app)
     }
 
-    /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`). */
+    /** Exact FM-1 header section button tag (`BTN_LABEL[PAGE_BTN[page_group(p)].btn]`), or "" for a page this app doesn't know. */
     fun sectionFor(wirePage: Int, uiTrack1: Int = 1): String = when {
         wirePage == 21 && uiTrack1 == AUX_PUNCH + 1 -> "EDIT"
         wirePage == 0 || wirePage == 1 -> "HOME"
@@ -262,7 +269,7 @@ object LcpConstants {
         wirePage in 24..27 || wirePage == 42 -> "ARP"
         wirePage == 19 || wirePage == 20 || wirePage in 28..36 -> "GLO"
         wirePage == 39 -> "REC"
-        else -> "ENV"
+        else -> ""
     }
 
     const val PAGE_STEP_EDIT = 40
@@ -317,10 +324,13 @@ object LcpConstants {
     data class Rgb8(val r: Int, val g: Int, val b: Int) {
         fun toArgb(): Int = (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
 
-        /** Black reads better on it than white (WCAG's relative luminance). */
-        fun isLight(): Boolean {
+        /** Black reads better on it than white. */
+        fun isLight(): Boolean = luminance() > 0.179
+
+        /** WCAG's relative luminance, 0 to 1. */
+        fun luminance(): Double {
             fun lin(c: Int): Double = (c / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
-            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.179
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
         }
     }
 
@@ -343,93 +353,9 @@ object LcpConstants {
         ApcPaletteEntry(60, 255, 21, 0), ApcPaletteEntry(96, 255, 127, 0),
     )
 
-    data class FmThemePalette(
-        val id: Int,
-        val name: String,
-        val bg: Rgb8,
-        val panel: Rgb8,
-        val panel2: Rgb8,
-        val line: Rgb8,
-        val faint: Rgb8,
-        val dim: Rgb8,
-        val text: Rgb8,
-        val rec: Rgb8,
-        val aux: Rgb8,
-        val ink: List<Rgb8>,
-        val apc: IntArray,
-    )
-
-    val FM_THEMES: List<FmThemePalette> = listOf(
-        // 0: tape deck
-        FmThemePalette(
-            id = 0,
-            name = "Tape Deck",
-            bg = Rgb8(24, 18, 14),
-            panel = Rgb8(44, 34, 26),
-            panel2 = Rgb8(70, 56, 42),
-            line = Rgb8(74, 60, 46),
-            faint = Rgb8(120, 100, 80),
-            dim = Rgb8(190, 170, 140),
-            text = Rgb8(244, 230, 200),
-            rec = Rgb8(230, 70, 40),
-            aux = Rgb8(150, 250, 40),
-            ink = listOf(
-                Rgb8(230, 180, 50), Rgb8(214, 96, 48), Rgb8(160, 170, 70), Rgb8(70, 170, 160),
-                Rgb8(110, 150, 200), Rgb8(180, 110, 150), Rgb8(210, 170, 120), Rgb8(150, 190, 150),
-            ),
-            apc = intArrayOf(13, 9, 16, 36, 40, 56, 8, 20),
-        ),
-        // 1: blueprint
-        FmThemePalette(
-            id = 1,
-            name = "Blueprint",
-            bg = Rgb8(16, 48, 104),
-            panel = Rgb8(24, 62, 128),
-            panel2 = Rgb8(40, 84, 156),
-            line = Rgb8(60, 100, 170),
-            faint = Rgb8(110, 140, 200),
-            dim = Rgb8(170, 195, 235),
-            text = Rgb8(240, 246, 255),
-            rec = Rgb8(255, 110, 90),
-            aux = Rgb8(240, 110, 255),
-            ink = listOf(
-                Rgb8(255, 150, 190), Rgb8(120, 240, 230), Rgb8(255, 200, 80), Rgb8(180, 240, 120),
-                Rgb8(255, 170, 110), Rgb8(210, 180, 255), Rgb8(240, 120, 120), Rgb8(200, 230, 200),
-            ),
-            apc = intArrayOf(56, 32, 12, 16, 9, 48, 4, 28),
-        ),
-        // 2: b/w (the default theme)
-        FmThemePalette(
-            id = 2,
-            name = "B/W",
-            bg = Rgb8(0, 0, 0),
-            panel = Rgb8(30, 30, 34),
-            panel2 = Rgb8(58, 58, 64),
-            line = Rgb8(60, 60, 66),
-            faint = Rgb8(96, 96, 102),
-            dim = Rgb8(150, 150, 156),
-            text = Rgb8(235, 235, 238),
-            rec = Rgb8(232, 44, 38),
-            aux = Rgb8(150, 250, 40),
-            ink = listOf(
-                Rgb8(255, 92, 170),   // T1 pink
-                Rgb8(40, 204, 192),   // T2 teal
-                Rgb8(244, 200, 60),   // T3 yellow
-                Rgb8(104, 152, 255),  // T4 blue
-                Rgb8(255, 136, 64),   // T5 orange
-                Rgb8(40, 175, 80),    // T6 green
-                Rgb8(178, 136, 255),  // T7 violet
-                Rgb8(214, 176, 136),  // T8 tan
-            ),
-            apc = intArrayOf(56, 36, 13, 41, 9, 21, 48, 8),
-        ),
-    )
-
     val STATUS_OK = Rgb8(64, 210, 145)
     val STATUS_WARN = Rgb8(244, 184, 52)
     val STATUS_ERR = Rgb8(232, 44, 38)
-
-    fun themeAt(index: Int): FmThemePalette = FM_THEMES.getOrElse(index) { FM_THEMES[2] }
 
     fun nearestApcColor(r: Double, g: Double, b: Double): Int {
         var bestC = PAD_WHITE
@@ -445,24 +371,6 @@ object LcpConstants {
             }
         }
         return bestC
-    }
-
-    /** Matches TouchOSC v0.9 rgbToApc(r7, g7, b7, trkIdx0) where trkIdx0 is 0..7. */
-    fun rgbToApc(r7: Int, g7: Int, b7: Int, trkIdx0: Int, themeIx: Int): Int {
-        val th = themeAt(themeIx)
-        val r = r7 * 2.0
-        val g = g7 * 2.0
-        val b = b7 * 2.0
-        if (trkIdx0 in th.ink.indices) {
-            val ti = th.ink[trkIdx0]
-            val dr = r - ti.r
-            val dg = g - ti.g
-            val db = b - ti.b
-            if (dr * dr + dg * dg + db * db < 1200.0) {
-                return th.apc[trkIdx0]
-            }
-        }
-        return nearestApcColor(r, g, b)
     }
 
     fun rgb7ToRgb8(r7: Int, g7: Int, b7: Int): Rgb8 = Rgb8(

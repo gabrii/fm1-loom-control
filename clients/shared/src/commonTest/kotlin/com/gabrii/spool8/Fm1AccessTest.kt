@@ -1,12 +1,14 @@
 package com.gabrii.spool8
 
 import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.engine.Fm1TransportPreference
 import com.gabrii.spool8.engine.LinkStatus
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineBusyException
 import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
+import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.protocol.LcpConstants
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +123,26 @@ class Fm1AccessTest {
     }
 
     @Test
+    fun whileItIsAwayItIsLookedForEverySecond() {
+        var transport = ActiveFm1Transport.USB
+        var looks = 0
+        val line = SessionLine(rig.loop, LineUse.ALONE, { transport }, {}, { looks++ })
+        var isBack: Boolean? = null
+        CoroutineScope(LoopDispatcher(rig.loop)).launch { isBack = line.awaitRestart(30_000) }
+        rig.loop.run(5_000)
+        assertEquals("not before it went", 0, looks)
+        transport = ActiveFm1Transport.NONE
+        line.onLinkChanged()
+        rig.loop.run(4_500)
+        assertTrue(looks in 4..5)
+        assertNull(isBack)
+        transport = ActiveFm1Transport.USB
+        line.onLinkChanged()
+        rig.loop.run()
+        assertEquals(true, isBack)
+    }
+
+    @Test
     fun theCablePulledOutEndsTheWork() {
         rig.usb.plug(FakeUsb.FM1)
         work(LineUse.BESIDE) { next(60_000) }
@@ -139,6 +161,58 @@ class Fm1AccessTest {
         assertTrue(ended!!.exceptionOrNull() is LineLostException)
     }
 
+    /** Bluetooth goes by itself: what has the FM-1 to itself waits for it, also where the person wants no reconnecting. */
+    @Test
+    fun bluetoothThatGoesIsOpenedAgainForTheWorkAlone() {
+        rig.session.updateConfig { it.copy(autoReconnectBle = false) }
+        rig.linkBle()
+        assertEquals(false, rig.ble.reconnects)
+        work(LineUse.ALONE) {
+            val isBack = awaitRestart(30_000)
+            send(question)
+            isBack
+        }
+        rig.session.updateConfig { it.copy(keepScreenOn = false) }
+        rig.loop.run()
+        rig.loop.post { rig.ble.lose() }
+        rig.loop.run(2_500)
+        assertNull(ended)
+        assertEquals(true, rig.ble.reconnects)
+        rig.linkBle()
+        assertEquals(Result.success(true), ended)
+        assertTrue(question.toList() in rig.wire.log.filter { it.first == "ble" }.map { it.second.toList() })
+        assertEquals("as it was set", false, rig.ble.reconnects)
+    }
+
+    @Test
+    fun aCablePutInWaitsForTheWorkAloneOverBluetooth() {
+        rig.linkBle()
+        work(LineUse.ALONE) {
+            pause(5_000)
+            transport
+        }
+        rig.usb.plug(FakeUsb.FM1)
+        rig.loop.run(4_999)
+        assertNull(ended)
+        assertEquals(ActiveFm1Transport.BLUETOOTH, rig.session.fm1.transport.value)
+        rig.loop.run(1)
+        assertEquals(Result.success(ActiveFm1Transport.BLUETOOTH), ended)
+        assertEquals("then it is the FM-1's link", ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+    }
+
+    /** Whoever reaches for the cable because Bluetooth is poor doesn't wait for a minute. */
+    @Test
+    fun aCableInThePlaceOfBluetoothThatWentEndsTheWorkAtOnce() {
+        rig.linkBle()
+        work(LineUse.ALONE) { awaitRestart(60_000) }
+        rig.loop.post { rig.ble.lose() }
+        rig.loop.run(1_000)
+        assertNull(ended)
+        rig.usb.plug(FakeUsb.FM1)
+        assertEquals(Result.success(false), ended)
+        assertEquals(ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+    }
+
     @Test
     fun oneWorkAtATime() {
         rig.usb.plug(FakeUsb.FM1)
@@ -155,13 +229,54 @@ class Fm1AccessTest {
     @Test
     fun theBridgeStoppedEndsTheWork() {
         rig.usb.plug(FakeUsb.FM1)
-        work(LineUse.ALONE) { next(60_000) }
-        rig.session.stopBridge()
+        work(LineUse.BESIDE) { next(60_000) }
+        assertTrue(rig.session.stopBridge())
         rig.loop.run()
         assertTrue(ended!!.exceptionOrNull() is LineLostException)
         rig.session.startOrRestartBridge()
         rig.wire.log.clear()
         rig.loop.run()
         assertEquals(LcpConstants.CMD_HELLO, rig.wire.lcp("usb").first())
+    }
+
+    /** An install cut off there leaves an FM-1 that plays nothing until it's finished. */
+    @Test
+    fun nothingTappedMeanwhileEndsTheWorkAlone() {
+        rig.usb.plug(FakeUsb.FM1)
+        work(LineUse.ALONE) {
+            val isBack = awaitRestart(30_000)
+            pause(1_000)
+            isBack
+        }
+        fun tapEverything() {
+            assertEquals(false, rig.session.stopBridge())
+            rig.session.connectBle(FakeBle.ADDRESS, "FM-1")
+            rig.session.disconnectBle()
+            rig.session.disconnectUsbFm1()
+            rig.session.setFm1TransportPreference(Fm1TransportPreference.BLUETOOTH)
+            rig.session.updateConfig { it.copy(fm1TransportPreference = Fm1TransportPreference.BLUETOOTH) }
+            rig.session.startOrRestartBridge()
+            rig.loop.run()
+        }
+        tapEverything()
+        assertEquals(ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+        rig.usb.unplug(FakeUsb.FM1)
+        assertEquals("kept awake until it's back", true, rig.linked)
+        tapEverything()
+        rig.usb.plug(FakeUsb.FM1)
+        assertEquals("opened again, though the setting says Bluetooth now", ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+        rig.loop.run(1_000)
+        assertEquals(Result.success(true), ended)
+        assertTrue(rig.session.stopBridge())
+    }
+
+    @Test
+    fun aSecondFm1IsCounted() {
+        rig.usb.plug(FakeUsb.FM1)
+        work(LineUse.ALONE) { fm1s }
+        assertEquals(Result.success(1), ended)
+        rig.usb.plug(FakeUsb.FM1.copy(id = 7))
+        work(LineUse.ALONE) { fm1s }
+        assertEquals(Result.success(2), ended)
     }
 }
