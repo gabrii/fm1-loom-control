@@ -29,9 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +106,8 @@ fun ConnectionSettingsOverlay(
     /** Null where the app only plays: then there are no projects, backups or firmware here. */
     hub: SpoolHub? = null,
     onOpenUpdate: () -> Unit = {},
+    /** An install or a copy has the FM-1 to itself: what would cut it off is off meanwhile. */
+    isFm1Busy: Boolean = false,
 ) {
     val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
     val accent = remember(dashboard.themeIx) { LcpConstants.themeAt(dashboard.themeIx).ink[1].toComposeColor() }
@@ -164,6 +170,7 @@ fun ConnectionSettingsOverlay(
                     )
                     val badgeText = when {
                         connection.bridgeStopped -> "STOPPED"
+                        isFm1Busy -> "FM-1 BUSY"
                         dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.USB ->
                             "${dashboard.fwVersion.ifEmpty { "FM-1" }} · USB"
                         dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH ->
@@ -173,7 +180,7 @@ fun ConnectionSettingsOverlay(
                         else -> "OFFLINE"
                     }
                     val badgeColor = when {
-                        connection.bridgeStopped -> palette.warn
+                        connection.bridgeStopped || isFm1Busy -> palette.warn
                         dashboard.linkStatus == LinkStatus.LINKED -> palette.ok
                         else -> palette.dim
                     }
@@ -261,6 +268,7 @@ fun ConnectionSettingsOverlay(
                     config = config,
                     palette = palette,
                     accent = accent,
+                    isFm1Busy = isFm1Busy,
                     hasBluetoothPermissions = hasBluetoothPermissions,
                     initialShowApcHelp = initialShowApcHelp,
                     onRequestPermissions = onRequestPermissions,
@@ -303,6 +311,7 @@ private fun DevicesTabContent(
     config: SpoolConfig,
     palette: SpoolUiPalette,
     accent: Color,
+    isFm1Busy: Boolean,
     hasBluetoothPermissions: Boolean,
     initialShowApcHelp: Boolean,
     onRequestPermissions: () -> Unit,
@@ -365,6 +374,23 @@ private fun DevicesTabContent(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
+        if (isFm1Busy) {
+            Text(
+                text = "FM-1 busy: installing or copying",
+                color = palette.text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.panel2)
+                    .border(1.dp, palette.warn.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -385,6 +411,7 @@ private fun DevicesTabContent(
                     config = config,
                     palette = palette,
                     accent = accent,
+                    isFm1Busy = isFm1Busy,
                     hasBluetoothPermissions = hasBluetoothPermissions,
                     onRequestPermissions = onRequestPermissions,
                     onSetFm1TransportPreference = onSetFm1TransportPreference,
@@ -413,6 +440,7 @@ private fun DevicesTabContent(
                     config = config,
                     palette = palette,
                     accent = accent,
+                    isFm1Busy = isFm1Busy,
                     initialShowApcHelp = initialShowApcHelp,
                     onRefreshUsb = onRefreshUsb,
                     onSelectUsbApc = onSelectUsbApc,
@@ -422,6 +450,7 @@ private fun DevicesTabContent(
                 BackgroundServiceCard(
                     connection = connection,
                     palette = palette,
+                    isFm1Busy = isFm1Busy,
                     onStartBackgroundService = onStartBackgroundService,
                     onStopBackgroundService = onStopBackgroundService,
                 )
@@ -480,6 +509,7 @@ private fun Fm1DeviceCard(
     config: SpoolConfig,
     palette: SpoolUiPalette,
     accent: Color,
+    isFm1Busy: Boolean,
     hasBluetoothPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onSetFm1TransportPreference: (Fm1TransportPreference) -> Unit,
@@ -505,6 +535,7 @@ private fun Fm1DeviceCard(
         trailing = {
             val statusPillText = when {
                 connection.bridgeStopped -> "PAUSED"
+                isFm1Busy -> "BUSY"
                 dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.USB -> "LINKED · USB"
                 dashboard.linkStatus == LinkStatus.LINKED && connection.activeFm1Transport == ActiveFm1Transport.BLUETOOTH -> "LINKED · BLE"
                 connection.activeFm1Transport != ActiveFm1Transport.NONE -> "SYNCING"
@@ -548,9 +579,10 @@ private fun Fm1DeviceCard(
                     val selected = config.fm1TransportPreference == pref
                     Box(
                         modifier = Modifier
+                            .alpha(if (isFm1Busy) OFF_ALPHA else 1f)
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (selected) accent else Color.Transparent)
-                            .clickable { onSetFm1TransportPreference(pref) }
+                            .clickable(enabled = !isFm1Busy) { onSetFm1TransportPreference(pref) }
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     ) {
                         Text(
@@ -605,6 +637,7 @@ private fun Fm1DeviceCard(
                             bg = palette.bg,
                             fg = palette.rec,
                             border = palette.line,
+                            isEnabled = !isFm1Busy,
                             onClick = onDisconnectUsbFm1,
                         )
                     } else if (fm1UsbCandidates.isNotEmpty()) {
@@ -612,6 +645,7 @@ private fun Fm1DeviceCard(
                             label = "CONNECT USB",
                             bg = palette.ok,
                             fg = palette.bg,
+                            isEnabled = !isFm1Busy,
                             onClick = { onConnectUsbFm1(fm1UsbCandidates.first().id) },
                         )
                     } else {
@@ -620,6 +654,7 @@ private fun Fm1DeviceCard(
                             bg = palette.bg,
                             fg = palette.text,
                             border = palette.line,
+                            isEnabled = !isFm1Busy,
                             onClick = onRefreshUsb,
                         )
                     }
@@ -659,6 +694,7 @@ private fun Fm1DeviceCard(
                                 label = "USE AS FM-1",
                                 bg = palette.panel2,
                                 fg = palette.text,
+                                isEnabled = !isFm1Busy,
                                 onClick = { onConnectUsbFm1(dev.id) },
                             )
                         }
@@ -747,6 +783,7 @@ private fun Fm1DeviceCard(
                                 bg = palette.bg,
                                 fg = palette.rec,
                                 border = palette.line,
+                                isEnabled = !isFm1Busy,
                                 onClick = onDisconnectBle,
                             )
                         } else {
@@ -755,6 +792,7 @@ private fun Fm1DeviceCard(
                                 bg = palette.bg,
                                 fg = palette.text,
                                 border = palette.line,
+                                isEnabled = !isFm1Busy,
                                 onClick = if (connection.bleScanning) onStopBleScan else onStartBleScan,
                             )
                         }
@@ -797,6 +835,7 @@ private fun Fm1DeviceCard(
                                 label = "CONNECT",
                                 bg = palette.panel2,
                                 fg = palette.ok,
+                                isEnabled = !isFm1Busy,
                                 onClick = { onConnectBle(lastAddr, lastName ?: "FM-1") },
                             )
                         }
@@ -812,6 +851,7 @@ private fun Fm1DeviceCard(
                                     isActive = dev.address == connection.bleDeviceAddress &&
                                         connection.bleState == BleConnectionState.CONNECTED,
                                     palette = palette,
+                                    isEnabled = !isFm1Busy,
                                     onConnect = { onConnectBle(dev.address, dev.name) },
                                 )
                             }
@@ -841,6 +881,7 @@ private fun Fm1DeviceCard(
                     label = "RE-SYNC FM-1",
                     bg = palette.panel2,
                     fg = palette.text,
+                    isEnabled = !isFm1Busy,
                     onClick = onResync,
                 )
                 ActionChip(
@@ -860,6 +901,7 @@ private fun ApcDeviceCard(
     config: SpoolConfig,
     palette: SpoolUiPalette,
     accent: Color,
+    isFm1Busy: Boolean,
     initialShowApcHelp: Boolean,
     onRefreshUsb: () -> Unit,
     onSelectUsbApc: (deviceId: Int) -> Unit,
@@ -886,6 +928,7 @@ private fun ApcDeviceCard(
                     label = "RESCAN",
                     bg = palette.panel2,
                     fg = palette.text,
+                    isEnabled = !isFm1Busy,
                     onClick = onRefreshUsb,
                 )
             }
@@ -1121,6 +1164,7 @@ private fun TroubleshootingStepRow(
 private fun BackgroundServiceCard(
     connection: ConnectionState,
     palette: SpoolUiPalette,
+    isFm1Busy: Boolean,
     onStartBackgroundService: () -> Unit,
     onStopBackgroundService: () -> Unit,
 ) {
@@ -1192,6 +1236,7 @@ private fun BackgroundServiceCard(
                     bg = palette.panel2,
                     fg = palette.rec,
                     border = palette.rec.copy(alpha = 0.5f),
+                    isEnabled = !isFm1Busy,
                     onClick = onStopBackgroundService,
                 )
             }
@@ -1437,6 +1482,7 @@ private fun BleDeviceRow(
     device: DiscoveredBleDevice,
     isActive: Boolean,
     palette: SpoolUiPalette,
+    isEnabled: Boolean,
     onConnect: () -> Unit,
 ) {
     Row(
@@ -1444,7 +1490,7 @@ private fun BleDeviceRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .background(palette.bg)
-            .clickable(onClick = onConnect)
+            .clickable(enabled = isEnabled, onClick = onConnect)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -1471,6 +1517,7 @@ private fun BleDeviceRow(
             label = if (isActive) "CONNECTED" else "CONNECT",
             bg = palette.panel2,
             fg = if (isActive) palette.ok else palette.text,
+            isEnabled = isEnabled,
             onClick = onConnect,
         )
     }
@@ -1509,21 +1556,26 @@ private fun ConfigCycleRow(
     }
 }
 
+/** How much is left of a control that is off for now. */
+private const val OFF_ALPHA = 0.4f
+
 @Composable
 private fun ActionChip(
     label: String,
     bg: Color,
     fg: Color,
     border: Color? = null,
+    isEnabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
+            .alpha(if (isEnabled) 1f else OFF_ALPHA)
             .clip(shape)
             .background(bg)
             .then(if (border != null) Modifier.border(1.dp, border, shape) else Modifier)
-            .clickable(onClick = onClick)
+            .clickable(enabled = isEnabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
