@@ -106,6 +106,7 @@ private fun SpoolScreens(
         onDispose { if (isApcShown) svc?.setApcShown(false) }
     }
 
+    // (while a full backup goes back, its page takes this and does nothing: PuttingBackFully)
     BackHandler(enabled = app.showGuide || app.showUpdate || app.activeOverlayTab != null) {
         if (app.showGuide) {
             app.showGuide = false
