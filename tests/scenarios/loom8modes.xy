@@ -1,0 +1,25 @@
+# a project saved here, then opened and saved by LOOM-8 (upstream main, ceddf7d4), which has no FOLLOWS "chord" and no
+# tartan "notes" and saves "diatonic" and "major" in their place: they are back here (project.c own_modes). What was
+# changed there stays changed: T1's E2, T5's CHORD. In it: T2 and T4 "chord", T3 and T5 "notes"; T5 follows by "transpose"
+storeload tests/fixtures/store_loom8_modes.bin
+reboot
+wait 350
+master 0
+expect par1.e2 33
+expect par1.brain 0
+expect par2.brain 5
+expect par3.e1 18
+expect par4.brain 5
+expect par4.e1 8
+expect par5.brain 2
+expect par5.e1 4
+# turned off here, they stay off
+param 2 brain 1
+param 3 e1 6
+tap SAVE
+wait 300
+reboot
+wait 350
+expect par2.brain 1
+expect par3.e1 6
+expect par4.brain 5

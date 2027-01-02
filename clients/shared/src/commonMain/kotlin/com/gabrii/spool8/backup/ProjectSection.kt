@@ -31,16 +31,19 @@ internal object ProjectSection {
      * The bank's samples that it names. Null for a section that can't be read: what the project plays isn't known then. The
      * card's files are in the file's tables, with the numbers they are for.
      */
-    fun samplesIn(section: ByteArray): List<ProjectSample>? {
-        val said = try {
-            Json.parseToJsonElement(section.decodeToString()) as? JsonObject
-        } catch (_: SerializationException) {
-            null
-        }
-        return (said?.get("samples") as? JsonArray)?.mapNotNull { one ->
-            val place = ((one as? JsonArray)?.getOrNull(0) as? JsonPrimitive)?.intOrNull
-            val name = ((one as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.contentOrNull
-            if (place != null && name != null) ProjectSample(SoundKind.USER, place + 1, name) else null
-        }
+    fun samplesIn(section: ByteArray): List<ProjectSample>? = (saidIn(section)?.get("samples") as? JsonArray)?.mapNotNull { one ->
+        val place = ((one as? JsonArray)?.getOrNull(0) as? JsonPrimitive)?.intOrNull
+        val name = ((one as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.contentOrNull
+        if (place != null && name != null) ProjectSample(SoundKind.USER, place + 1, name) else null
+    }
+
+    /** The slot it was in, from 0: the file has no place of their own for slots 4 to 16. Null when it doesn't say. */
+    fun slotIn(section: ByteArray): Int? =
+        (saidIn(section)?.get("from") as? JsonPrimitive)?.intOrNull?.minus(1)?.takeIf { it >= 0 }
+
+    private fun saidIn(section: ByteArray): JsonObject? = try {
+        Json.parseToJsonElement(section.decodeToString()) as? JsonObject
+    } catch (_: SerializationException) {
+        null
     }
 }

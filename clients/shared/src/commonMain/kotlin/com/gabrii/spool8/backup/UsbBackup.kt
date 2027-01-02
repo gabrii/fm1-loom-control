@@ -162,7 +162,10 @@ internal val Loom8File.isOneProject: Boolean
     get() = section(Loom8File.ONE_PROJECT) != null && projects.isNotEmpty()
 
 /** The projects in it. [bank]: the samples of the FM-1 it comes from, or of the file. */
-internal fun Loom8File.summaries(bank: List<BankSample>): List<ProjectSummary> = projects.map { it.summary(needsOf(it, bank)) }
+internal fun Loom8File.summaries(bank: List<BankSample>): List<ProjectSummary> {
+    val slot = section(Loom8File.ONE_PROJECT)?.let(ProjectSection::slotIn)
+    return projects.map { it.summary(needsOf(it, bank)).copy(slot = slot ?: it.slot) }
+}
 
 /** What [project], one of its own, needs on an FM-1, by what the file says of it or else by [bank]. */
 internal fun Loom8File.needsOf(project: Loom8Project, bank: List<BankSample>): List<ProjectSample> =

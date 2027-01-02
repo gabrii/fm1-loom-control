@@ -57,13 +57,13 @@ class Loom8File private constructor(
      * An image with the project of slot [from] alone, in slot [to]. Everything else is marked as left out, which a restore
      * leaves as it is.
      */
-    fun imageOf(from: Int, to: Int = from): ByteArray {
-        val at = FIRST_PROJECT + to * PROJECT_PARTS
-        val kept = partsOf(from).mapIndexed { i, part ->
-            if (i == 0 && !part.isLeftOut) Part(part.id, Loom8Project.settingsFor(part.data, from, to), false) else part
-        }
-        return imageOf(List(PARTS) { i -> kept.getOrNull(i - at)?.takeIf { !it.isLeftOut }?.data }, wasPlaying)
-    }
+    fun imageOf(from: Int, to: Int = from): ByteArray = imageOf(
+        to,
+        partsOf(from).mapIndexed { i, part ->
+            if (part.isLeftOut) null else if (i == 0) Loom8Project.settingsFor(part.data, from, to) else part.data
+        },
+        wasPlaying,
+    )
 
     companion object {
         /** The projects that a backup holds. The SD edition has more, which stay on its card. */
@@ -142,6 +142,12 @@ class Loom8File private constructor(
             }
             put(le32(crc32(out, 0, at)))
             return out
+        }
+
+        /** The same with one project alone, in [slot]: [own] are its parts as they are, null for one left out. */
+        internal fun imageOf(slot: Int, own: List<ByteArray?>, wasPlaying: Boolean): ByteArray {
+            val at = FIRST_PROJECT + slot * PROJECT_PARTS
+            return imageOf(List(PARTS) { own.getOrNull(it - at) }, wasPlaying)
         }
 
         private fun endOfImage(file: ByteArray): Int {
