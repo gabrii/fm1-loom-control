@@ -33,6 +33,9 @@ interface ThemesModel {
 
     fun remove(id: String)
 
+    /** The app is shown in the theme [id] from now on, or with null in the FM-1's, whichever that is. */
+    fun useInApp(id: String?)
+
     /** A theme from outside: from its line of text. */
     fun add(theme: FmTheme)
 
@@ -53,6 +56,8 @@ data class ThemesState(
     val fm1: Fm1Themes = Fm1Themes(),
     /** The person's own first, the originals last. */
     val here: List<AppTheme> = Themes.shipped,
+    /** The one that the app is shown in whatever the FM-1 shows, by its id, or null while it follows the FM-1. */
+    val inApp: String? = null,
     /** What is being written to the FM-1. */
     val work: ThemeWork? = null,
     /** What was done, until it's read. */

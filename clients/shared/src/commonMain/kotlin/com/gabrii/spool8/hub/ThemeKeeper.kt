@@ -40,6 +40,7 @@ internal class ThemeKeeper(
 
     init {
         scope.launch { fm1.slots.collect { slots -> _state.update { it.copy(fm1 = slots) } } }
+        scope.launch { fm1.display.collect { shown -> _state.update { it.copy(inApp = shown?.id) } } }
         scope.launch { library.themes.collect { all -> if (all != null) _state.update { it.copy(here = all) } } }
         // The theme that the app is colored by, when that one was edited here, or removed
         scope.launch {
@@ -145,6 +146,11 @@ internal class ThemeKeeper(
 
     override fun remove(id: String) {
         scope.launch { trying { library.remove(id) } }
+    }
+
+    override fun useInApp(id: String?) {
+        val its = now.here.firstOrNull { it.id == id }
+        if (id == null || its != null) fm1.setDisplay(its)
     }
 
     override fun give(id: String) {

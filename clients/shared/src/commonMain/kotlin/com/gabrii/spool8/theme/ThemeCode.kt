@@ -18,7 +18,10 @@ object ThemeCode {
         /** From an app newer than this one. */
         data object Newer : Read
 
-        /** Cut short or mistyped. */
+        /** Its end isn't there. */
+        data object CutShort : Read
+
+        /** Mistyped, or something of it was lost on the way. */
         data object Damaged : Read
     }
 
@@ -29,11 +32,11 @@ object ThemeCode {
 
     /** [text] as it was pasted: a whole message with the code in it, or the code broken over lines by a mail. */
     fun read(text: String): Read {
-        val line = text.filterNot { it.isWhitespace() }
-        val mark = SHAPE.find(line) ?: return Read.NotATheme
+        val line = text.filterNot(::isBetween)
+        val mark = SHAPE.find(line) ?: return if (CUT.containsMatchIn(line)) Read.CutShort else Read.NotATheme
         if (mark.groupValues[1] != VERSION) return Read.Newer
         val from = mark.range.last + 1
-        if (line.length < from + LETTERS) return Read.Damaged
+        if (line.length < from + LETTERS) return Read.CutShort
         // (a letter right after it: one too many, unless a space was between them)
         if (isLetter(text.after(from + LETTERS))) return Read.Damaged
         val code = line.substring(from, from + LETTERS)
@@ -45,10 +48,13 @@ object ThemeCode {
 
     private fun isLetter(c: Char?) = c != null && (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '-' || c == '_')
 
-    /** What follows the first [n] that are no spaces. */
+    /** What a mail or a chat puts into a long line: spaces, new lines, the marks of a quote, and letters that nobody sees. */
+    private fun isBetween(c: Char) = c.isWhitespace() || c == '>' || c == '\u200b' || c == '\u2060' || c == '\ufeff' || c == '\u00ad'
+
+    /** What follows the first [n] of its letters. */
     private fun String.after(n: Int): Char? {
         var left = n
-        return firstOrNull { c -> left == 0 || false.also { if (!c.isWhitespace()) left-- } }
+        return firstOrNull { c -> left == 0 || false.also { if (!isBetween(c)) left-- } }
     }
 
     private fun checkOf(bytes: ByteArray): ByteArray = crc32(bytes).let { c -> ByteArray(3) { (c shr (8 * it)).toByte() } }
@@ -58,4 +64,5 @@ object ThemeCode {
     private const val BYTES = FmTheme.WORDS * 2
     private const val LETTERS = (BYTES + 3) / 3 * 4
     private val SHAPE = Regex("$MARK(\\d+)-")
+    private val CUT = Regex("$MARK\\d*$")
 }

@@ -51,9 +51,18 @@ class ThemeCodeTest {
         assertEquals<Read>(Read.Damaged, ThemeCode.read("here's mine: ${code.dropLast(4)} enjoy!"))
     }
 
+    /** What mail programs and chats do to a long line. */
+    @Test
+    fun whatAMessagePutsBetweenDoesNotMatter() {
+        val lines = code.chunked(30)
+        for (between in listOf("\n> ", "\r\n>> ", "\u200b", "\u00ad", "\u2060\n", "\ufeff", " ")) {
+            assertEquals(Read.Theme(theme), ThemeCode.read("Hi!$between" + lines.joinToString(between) + "${between}Bye"), between)
+        }
+    }
+
     @Test
     fun otherTextIsNone() {
-        for (text in listOf("", " ", "hello", "spool8-theme", "spool8-theme1", "spool8-theme-AAAA", code.drop(1), "https://example.com/", "LOOMTHEME1 #000000")) {
+        for (text in listOf("", " ", "hello", "spool8-theme-AAAA", code.drop(1), "https://example.com/", "LOOMTHEME1 #000000")) {
             assertEquals<Read>(Read.NotATheme, ThemeCode.read(text), text)
         }
     }
@@ -69,7 +78,7 @@ class ThemeCodeTest {
     @Test
     fun aCutOneIsRefused() {
         val from = "spool8-theme1-".length
-        for (n in from until code.length) assertEquals<Read>(Read.Damaged, ThemeCode.read(code.take(n)), "$n")
+        for (n in "spool8-theme".length until code.length) assertEquals<Read>(Read.CutShort, ThemeCode.read(code.take(n)), "$n")
         assertEquals<Read>(Read.Damaged, ThemeCode.read(code + "A"))
         assertEquals<Read>(Read.Damaged, ThemeCode.read(code + code.drop(from)))
     }

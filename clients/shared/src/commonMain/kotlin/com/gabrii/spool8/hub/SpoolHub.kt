@@ -90,6 +90,7 @@ private object NoThemes : ThemesModel {
     override fun saveEdit() = Unit
     override fun cancelEdit() = Unit
     override fun remove(id: String) = Unit
+    override fun useInApp(id: String?) = Unit
     override fun add(theme: FmTheme) = Unit
     override fun give(id: String) = Unit
     override fun take() = Unit

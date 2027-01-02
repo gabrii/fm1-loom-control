@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -121,6 +122,7 @@ internal fun ThemeEditor(edit: ThemeEdit, state: ThemesState, model: ThemesModel
     val says: @Composable () -> Unit = {
         state.error?.let { Said(it, isError = true, palette, model::dismiss) }
         if (state.fm1.status == Fm1Themes.Status.READY) RowText("The FM-1 shows it too, until you save or cancel.", palette, maxLines = 3)
+        if (FmTheme.nameFrom(name.text.toString()).isEmpty()) RowText("Give it a name to save it.", palette, maxLines = 2)
         edit.copyOf?.let { RowText("A new theme, from \"$it\".", palette, maxLines = 2) }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -239,6 +241,7 @@ private fun Preview(draft: FmTheme, model: ThemesModel, page: Int, onPage: (Int)
 
 /** In the order of the core's sample pages. */
 private val PAGES = listOf("Steps", "Mix", "Sound")
+private const val TINTS = "How tracks are tinted"
 private const val STEPS = 0
 private const val MIX = 1
 private const val PICTURE_RATIO = MirrorPicture.SIDE.toFloat() / (MirrorPicture.PAGE_BOTTOM - MirrorPicture.PAGE_TOP)
@@ -252,14 +255,19 @@ private fun Colors(draft: FmTheme, picked: Int, columns: Int, palette: SpoolUiPa
         words.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
                 row.forEach { word ->
-                    ColorChip(colorName(word), listOf(draft.color(word).toComposeColor()), word == picked, word in hard, palette, Modifier.weight(1f)) { onPick(word) }
+                    val color = draft.color(word)
+                    val spoken = "${colorName(word)}, ${color.inHex()}"
+                    ColorChip(colorName(word), spoken, listOf(color.toComposeColor()), word == picked, word in hard, palette, Modifier.weight(1f)) {
+                        onPick(word)
+                    }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
     val tints = listOf(draft.tint, draft.mid).map { mixed(draft, it) }
-    ColorChip("How tracks are tinted", tints, picked == FmTheme.SHARES, false, palette, Modifier.fillMaxWidth()) { onPick(FmTheme.SHARES) }
+    val spoken = "$TINTS, weak ${draft.tint} and strong ${draft.mid} of ${FmTheme.MOST_SHARE}"
+    ColorChip(TINTS, spoken, tints, picked == FmTheme.SHARES, false, palette, Modifier.fillMaxWidth()) { onPick(FmTheme.SHARES) }
 }
 
 /** Track 1's ink, [share] of 16 over the background, as the FM-1 mixes it. */
@@ -273,6 +281,7 @@ private fun mixed(theme: FmTheme, share: Int): Color {
 @Composable
 private fun ColorChip(
     name: String,
+    spoken: String,
     colors: List<Color>,
     isPicked: Boolean,
     isHard: Boolean,
@@ -289,8 +298,9 @@ private fun ColorChip(
             .then(if (isPicked) Modifier.border(2.dp, palette.text, BUTTON_SHAPE) else Modifier)
             .focusRing(source, palette, shape = BUTTON_SHAPE)
             .selectable(isPicked, source, ripple(), role = Role.RadioButton, onClick = onPick)
-            .semantics { if (isHard) stateDescription = "Has a hint" }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .semantics { contentDescription = if (isHard) "$spoken, has a warning" else spoken }
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .clearAndSetSemantics {},
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -349,12 +359,14 @@ private fun Picking(draft: FmTheme, word: Int, palette: SpoolUiPalette, onDraft:
             HexField(draft, word, palette, onDraft)
         }
         val hues = List(7) { Hsv(it * 60f, 1f, 1f).toRgb().toComposeColor() }
-        Amount("Hue", hsv.hue / 360f, hues, "${hsv.hue.roundToInt()} degrees", palette) { pick(hsv.copy(hue = (it * 360f).coerceAtMost(359.9f))) }
+        Amount("Hue", colorName(word), hsv.hue / 360f, hues, "${hsv.hue.roundToInt()} degrees", palette) {
+            pick(hsv.copy(hue = (it * 360f).coerceAtMost(359.9f)))
+        }
         val weak = hsv.copy(strength = 0f).toRgb().toComposeColor()
         val strong = hsv.copy(strength = 1f).toRgb().toComposeColor()
-        Amount("Color", hsv.strength, listOf(weak, strong), percent(hsv.strength), palette) { pick(hsv.copy(strength = it)) }
+        Amount("Color", colorName(word), hsv.strength, listOf(weak, strong), percent(hsv.strength), palette) { pick(hsv.copy(strength = it)) }
         val light = hsv.copy(light = 1f).toRgb().toComposeColor()
-        Amount("Light", hsv.light, listOf(Color.Black, light), percent(hsv.light), palette) { pick(hsv.copy(light = it)) }
+        Amount("Light", colorName(word), hsv.light, listOf(Color.Black, light), percent(hsv.light), palette) { pick(hsv.copy(light = it)) }
     }
 }
 
@@ -363,7 +375,7 @@ private fun percent(part: Float) = "${(part * 100).roundToInt()} %"
 @Composable
 private fun Share(name: String, value: Int, draft: FmTheme, palette: SpoolUiPalette, onPick: (Int) -> Unit) {
     val most = FmTheme.MOST_SHARE
-    Amount(name, value.toFloat() / most, listOf(mixed(draft, 0), mixed(draft, most)), "$value of $most", palette, steps = most - 1) {
+    Amount(name, TINTS, value.toFloat() / most, listOf(mixed(draft, 0), mixed(draft, most)), "$value of $most", palette, steps = most - 1) {
         onPick((it * most).roundToInt())
     }
 }
@@ -393,6 +405,7 @@ private val HEX = InputTransformation { if (length > 7) revertAllChanges() }
 @Composable
 private fun Amount(
     name: String,
+    of: String,
     value: Float,
     colors: List<Color>,
     says: String,
@@ -405,7 +418,7 @@ private fun Amount(
         val slider = remember(steps) { SliderState(value, steps) }
         slider.value = value
         Slider(
-            slider, onPick, Modifier.weight(1f).semantics { contentDescription = name; stateDescription = says },
+            slider, onPick, Modifier.weight(1f).semantics { contentDescription = "$of, ${name.lowercase()}"; stateDescription = says },
             thumb = {
                 Canvas(Modifier.size(20.dp, 34.dp)) {
                     val round = CornerRadius(6.dp.toPx())

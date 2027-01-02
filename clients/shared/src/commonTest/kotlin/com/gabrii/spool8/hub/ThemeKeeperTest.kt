@@ -243,4 +243,17 @@ class ThemeKeeperTest {
         assertEquals("tape dec 2", freeName("tape deck", listOf("tape deck")))
         assertEquals("80 2", freeName("80", listOf("80")))
     }
+
+    @Test
+    fun theAppIsShownInTheThemeThatIsPickedForIt() = test {
+        assertNull(now.inApp)
+        tap { useInApp("pounamu") }
+        assertEquals(Themes.POUNAMU, fm1.display.value)
+        assertEquals("pounamu", now.inApp)
+        tap { useInApp("none of them") }
+        assertEquals("pounamu", now.inApp)
+        tap { useInApp(null) }
+        assertNull(now.inApp)
+        assertNull(fm1.display.value)
+    }
 }

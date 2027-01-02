@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.gabrii.spool8.theme.AppTheme
 import com.gabrii.spool8.theme.Fm1Themes
@@ -82,6 +85,7 @@ internal fun ThemesScreen(model: ThemesModel, palette: SpoolUiPalette, modifier:
     AtOwnSize {
         BoxWithConstraints(modifier.fillMaxSize().watchesKeyboard()) {
             val isNarrow = maxWidth < 560.dp
+            val isFootNarrow = maxWidth < 680.dp
             val edit = state.edit
             if (edit != null) {
                 ThemeEditor(edit, state, model, palette)
@@ -99,31 +103,33 @@ internal fun ThemesScreen(model: ThemesModel, palette: SpoolUiPalette, modifier:
                     Side("FM-1", palette, Modifier.weight(1f)) {
                         if (themes.isEmpty()) item { Saying(state.fm1.whyEmpty(), palette, Modifier.padding(vertical = 6.dp)) }
                         itemsIndexed(themes, key = { i, _ -> i }) { i, theme ->
-                            val isShown = i == state.fm1.shown
-                            ThemeRow(
-                                theme, if (isShown) "On its screen" else null, isPicked = i == picks.slot, palette,
-                            ) { pick(if (i == picks.slot) null else i, id) }
+                            ThemeRow(theme, state.aboutSlot(i), state.spokenSlot(i), isPicked = i == picks.slot, palette) {
+                                pick(if (i == picks.slot) null else i, id)
+                            }
                         }
                         if (state.fm1.status == Fm1Themes.Status.OLD_FIRMWARE) {
                             item { RowText("To change them, update the FM-1's firmware.", palette, Modifier.padding(vertical = 4.dp), maxLines = 6) }
                         }
                     }
-                    ThemeWays(
-                        picks, isNarrow, palette,
-                        onSave = { model.saveHere(picks.slot!!) },
-                        onPut = { model.putOnFm1(picks.its!!.id, picks.slot!!) },
-                    )
+                    if (picks.hasWays) {
+                        ThemeWays(
+                            picks, isNarrow, palette,
+                            onSave = { model.saveHere(picks.slot!!) },
+                            onPut = { model.putOnFm1(picks.its!!.id, picks.slot!!) },
+                        )
+                    }
                     Side(platformWords.here.replaceFirstChar { it.uppercase() }, palette, Modifier.weight(1f)) {
                         item {
                             PageButton("Add a theme", palette, { model.dismiss(); asks = Asks.ToAdd }, Modifier.fillMaxWidth(), enabled = state.work == null)
                         }
                         items(state.here, key = { it.id }) { its ->
-                            val about = its.by?.let { "By $it" } ?: if (Themes.original(its.id) != null) "Original" else null
-                            ThemeRow(its.theme, about, its.id == picks.its?.id, palette) { pick(slot, its.id.takeIf { it != id }) }
+                            ThemeRow(its.theme, state.aboutHere(its), state.spokenHere(its), its.id == picks.its?.id, palette) {
+                                pick(slot, its.id.takeIf { it != id })
+                            }
                         }
                     }
                 }
-                Foot(state, picks, isNarrow, palette, model, onAsk = { asks = it })
+                Foot(state, picks, isFootNarrow, palette, model, onAsk = { asks = it })
             }
             when (val now = asks) {
                 null -> Unit
@@ -147,19 +153,21 @@ private fun Fm1Themes.whyEmpty(): String = when (status) {
 }
 
 @Composable
-private fun ThemeRow(theme: FmTheme, about: String?, isPicked: Boolean, palette: SpoolUiPalette, onPick: () -> Unit) {
+private fun ThemeRow(theme: FmTheme, about: String?, spoken: String, isPicked: Boolean, palette: SpoolUiPalette, onPick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Column(
         Modifier
             .pageRow(isPicked, palette)
             .focusRing(source, palette)
             .selectable(isPicked, source, ripple(), role = Role.RadioButton, onClick = onPick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .semantics { contentDescription = spoken }
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clearAndSetSemantics {},
         verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
     ) {
         RowTitle(theme.name, palette, isPicked = isPicked)
         ThemeStrip(theme, palette)
-        if (about != null) RowText(about, palette, isPicked = isPicked)
+        if (about != null) RowText(about, palette, isPicked = isPicked, maxLines = 2)
     }
 }
 
@@ -209,16 +217,24 @@ private fun Foot(
                     }
                 }
             }
+            val inApp: @Composable (Modifier) -> Unit = { modifier ->
+                picks.forApp?.let { PageButton("Use in this app", palette, { model.useInApp(it.id) }, modifier) }
+                if (picks.canFollow) PageButton("Follow the FM-1", palette, { model.useInApp(null) }, modifier)
+            }
             if (isNarrow) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     hint(Modifier.fillMaxWidth())
+                    inApp(Modifier.fillMaxWidth())
                     if (its != null || slot != null) buttons(Modifier.fillMaxWidth())
                 }
             } else {
                 // (as high with the buttons as without: the lists don't jump as something is picked)
                 Row(Modifier.heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     hint(Modifier.weight(1f))
-                    buttons(Modifier)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        inApp(Modifier)
+                        if (its != null || slot != null) buttons(Modifier)
+                    }
                 }
             }
         }
