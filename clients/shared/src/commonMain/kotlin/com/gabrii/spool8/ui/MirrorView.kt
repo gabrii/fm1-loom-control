@@ -253,10 +253,10 @@ private fun Region(region: MirrorRegion, painter: MirrorPainter, bandTop: Int) {
 private class MirrorPainter(private val scale: Float, private val font: FontFamily, private val measurer: TextMeasurer) {
     fun edge(pixel: Int): Int = (pixel * scale).roundToInt()
 
-    /** The firmware's faces: XS, S, B, M, L (tools/gen_font.py), and L at the two sizes large type has it. */
+    /** The firmware's faces: XS, S, B, M, L (tools/gen_font.py), L at the two sizes large type has it, and at Grid's smallest. */
     private val faces = listOf(
         FontWeight.SemiBold to 12f, FontWeight.Medium to 15f, FontWeight.Bold to 15f, FontWeight.SemiBold to 23f,
-        FontWeight.Bold to 31f, FontWeight.Bold to 17.4f, FontWeight.Bold to 19.4f,
+        FontWeight.Bold to 31f, FontWeight.Bold to 17.4f, FontWeight.Bold to 19.4f, FontWeight.Bold to 9.7f,
     ).map { (weight, size) ->
         // (a density of 1: a size in sp is one in pixels, whatever the text size the device is set to)
         TextStyle(fontFamily = font, fontWeight = weight, fontSize = (size * scale).sp, fontFeatureSettings = "tnum")

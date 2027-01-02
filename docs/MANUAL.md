@@ -137,7 +137,7 @@ Each button opens a group of pages, and you turn **SELECT** to go through them. 
 
 | Button | Pages |
 | --- | --- |
-| **SEQ** | The pattern's steps, then Feel and Euclid |
+| **SEQ** | The pattern's steps, then Feel, Euclid and Grid |
 | **EDIT** | The sound: the engine's knobs, then how the notes play and the output |
 | **ENV** | The envelopes and the filter |
 | **LFO** | The track's LFO |

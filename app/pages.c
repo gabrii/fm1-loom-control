@@ -916,7 +916,6 @@ static uint8_t mir_lg;
 enum { FT_XS, FT_S, FT_B, FT_M, FT_L, FT_LXS, FT_LS, FT_LB, FT_LM, FT_XXS, FT_S_CAP, FT_B_LS, FT_XS_LS };
 static const felucca_font_t *ui_font(uint32_t f)
 {
-    static const felucca_font_t LFONT_XXS = {.h = 11, .last = 126, .px = 10, .base = 9};   /* (Grid's: the smallest) */
     static const felucca_font_t *const FX[6] = {&LFONT_L, &LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_XXS};
     f &= 15u;
     if (f < 4u)

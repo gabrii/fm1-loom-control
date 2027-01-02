@@ -58,6 +58,7 @@ Personal tweaks, there with or without a controller, and not meant for upstream 
 - **A kit's `FIRST NOTE` below C2 (`app/ui.c`, `app/project.c`)**: goes down to C-1 as its range says and stays in the project; upstream it jumps to a note past the last one (`G12 (163)`). *(A bug fix, not proposed upstream yet.)*
 - **Undo of a paste or a clear (`app/ui.c`)**: pasting a pattern, a bar or a scene, or clearing a scene, is always an undo step of its own; upstream it joins an edit made there less than a second before. Undoing a scene's paste or clear also brings back the MOD pattern it had, and all of the scene if it is the one playing.
 - **Chords on the first 8 keys (`app/seq/padsets.h`, `app/pages.c`, `app/ui.c`)**: a Chords page under `ARP`, for each instrument and for COND, with 24 sets of eight chords that go together, from [A22](https://github.com/abektes/a22) by abektes. With it come steps of up to eight notes, `chord` in FOLLOWS COND and `notes` in Tartan's CHORD. An instrument with a set stops following COND, a set on COND makes the scene's scale major or minor to match, and a Tartan track that follows in `chord` plays COND's chord whatever its CHORD. *(Suggested upstream, and left out there.)*
+- **Grid (`app/pages.c`, `app/ui.c`)**: SEQ's fourth page shows a kit's whole pattern, a row for each sound, or a melody as a piano roll, and is edited as Steps is. Made by Kieran Clancy for LOOM-8; here it takes less flash and shows steps of up to eight notes. *(Not in upstream yet.)*
 
 ### Wording
 - **On the FM-1**: every name, message and hint is upstream's (`app/words.tsv` has one line more), but for these: the start screen has this fork's name, and the SD card's `IDENT.TXT` its name and links; a step's `LENGTH` can be `1 step`, which upstream has no way to set by tapping; and the chords have words of their own.
@@ -66,7 +67,7 @@ Personal tweaks, there with or without a controller, and not meant for upstream 
   - A special track's full name is next to its tag: `Conductor`, `Throws`, `Weave`, `Modulation`.
   - Views that only the app has are called `Patterns`, `Drum Seq` and `Drum: Kick`; a held step's knobs `Step Edit`, and those of a held `REC` `Record Settings`. Its messages, settings and Visual Guide are its own too.
   - The Random player's third page is titled `Hold`, as the arpeggiator's is; the FM-1 calls it `Octaves`.
-- **In [the manual](docs/MANUAL.md)**: a few places, for the step's `LENGTH` (its knob, and tapping the next step twice), the playing notes on the keys, and the chords. The other tweaks are described only here.
+- **In [the manual](docs/MANUAL.md)**: a few places, for the step's `LENGTH` (its knob, and tapping the next step twice), the playing notes on the keys, the chords, and Grid. The other tweaks are described only here.
 
 ### Code That Changes Nothing by Itself
 Silent until a controller says hello. Most of it is `app/controller.c` and `app/controller.h`; upstream's files have only what those need:
