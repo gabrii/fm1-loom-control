@@ -178,7 +178,9 @@ private fun SpoolScreens(
             onNavigate = onNavigate,
             onOpenDevices = {
                 app.showGuide = false
-                app.activeOverlayTab = ControlCenterTab.DEVICES
+                // (an FM-1 that has only a part of its backup waits for the rest)
+                val isUnfinished = hub?.backups?.state?.value?.unfinished != null
+                app.activeOverlayTab = if (isUnfinished) ControlCenterTab.BACKUPS else ControlCenterTab.DEVICES
                 if (!connection.bridgeStopped) svc?.refreshUsbDevices()
             },
             onOpenSettings = {

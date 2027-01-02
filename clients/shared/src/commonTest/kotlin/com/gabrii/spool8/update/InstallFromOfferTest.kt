@@ -1,28 +1,23 @@
 package com.gabrii.spool8.update
 
-import com.gabrii.spool8.FakeUsb
 import com.gabrii.spool8.SessionRig
 import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
-import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.hub.Fm1OnCable
 import com.gabrii.spool8.hub.HubFm1
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.FileLibrary
 import com.gabrii.spool8.library.MemoryStore
 import com.gabrii.spool8.link.LoopDispatcher
 import com.gabrii.spool8.link.sha256Hex
-import com.gabrii.spool8.midi.MidiDeviceDesc
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.update.fullbackup.FullBackup
 import com.gabrii.spool8.update.fullbackup.FullBackupNotice
 import com.gabrii.spool8.update.fullbackup.FullBackupProblem
 import com.gabrii.spool8.update.fullbackup.FullCopy
-import com.gabrii.spool8.update.install.FakeFm1
 import com.gabrii.spool8.update.install.InstallProblem
-import com.gabrii.spool8.update.install.LoomIdentity
-import com.gabrii.spool8.update.install.TestPackage
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +29,8 @@ import kotlinx.coroutines.SupervisorJob
  */
 class InstallFromOfferTest {
     private val rig = SessionRig().start()
-    private val fm1 = FakeFm1(rig.loop, runs = "FM-1_10004800")
+    private val cable = Fm1OnCable(rig, runs = "FM-1_10004800")
+    private val fm1 = cable.fm1
     private val site = ReleaseSite(isRealSize = true)
     private val store = MemoryStore()
     private val library = FileLibrary(store, now = { 0 }, sum = { sha256Hex(it) })
@@ -45,37 +41,6 @@ class InstallFromOfferTest {
         scope, hubs, hubs.says, ReleaseFeed(site, store, ReleaseSite.AT, emptyList()), library, store, FakeExchange(), backup,
         FakeSounds(), FullCopy { hubs.transport.value }, InstallTools(), EmptyCoroutineContext, { rig.loop.sleep(it) },
     )
-    private var plugged: MidiDeviceDesc? = null
-    private var id = 10
-
-    init {
-        rig.usb.onSent = { device, message -> if (device == plugged) fm1.hear(message) }
-        fm1.ownWords = {
-            val loom = LoomIdentity.of(fm1.runs)!!
-            FakeFm1.versionMessage(loom.version!!, loom.version.substringAfter('.').toInt(), loom.edition == MirrorEdition.SD_CARD)
-        }
-        fm1.onSaid = { message -> plugged?.let { rig.usb.says(it, 0, message) } }
-        fm1.onLinkChanged = ::follow
-        follow()
-    }
-
-    private fun follow() {
-        plugged?.let(rig.usb::unplug)
-        plugged = null
-        if (fm1.transport != ActiveFm1Transport.USB) return
-        val own = FakeUsb.FM1.copy(id = ++id, name = if (fm1.ownWords != null) FakeUsb.FM1.name else "LOOM-8 FM-1")
-        plugged = if (fm1.loader == null) own else own.copy(name = "Felucca Update", productId = 2)
-        plugged?.let(rig.usb::plug)
-    }
-
-    /** Another FM-1, which doesn't have SPOOL-8. */
-    private fun plugInOneWith(runs: String) {
-        fm1.unplug()
-        fm1.ownWords = null
-        fm1.flash = TestPackage.flashOf(runs)
-        rig.loop.run(1_000)
-        fm1.plug()
-    }
 
     private fun install(ms: Long) {
         rig.loop.post { updater.install(MirrorEdition.STANDARD) }
@@ -103,7 +68,7 @@ class InstallFromOfferTest {
     @Test
     fun aFirstInstallBeginsWithAFullBackup() {
         for (runs in listOf("FM-1_015", "FM-1_10004700")) InstallFromOfferTest().apply {
-            plugInOneWith(runs)
+            cable.plugInOneWith(runs)
             rig.loop.run(10_000)
             val state = updater.state.value
             assertEquals(runs, state.fm1?.identity)
@@ -127,7 +92,7 @@ class InstallFromOfferTest {
     /** It's in the helper when the cable goes: nobody can do anything with it until it's back. */
     @Test
     fun aCableThatIsPulledInTheFullBackup() {
-        plugInOneWith("FM-1_015")
+        cable.plugInOneWith("FM-1_015")
         rig.loop.run(10_000)
         var left = 1_000
         fm1.cable = { _, message -> if (fm1.isHelper && --left == 0) null.also { fm1.unplug() } else message }
@@ -169,7 +134,7 @@ class InstallFromOfferTest {
     fun andWhenAnotherPhoneBeganIt() {
         fm1.loader = "ota-FM-1_900"
         fm1.loadersEnd = CARD_ENDS
-        follow()
+        cable.follow()
         rig.loop.run(20_000)
         val state = updater.state.value
         assertEquals(listOf(MirrorEdition.SD_CARD), state.editions)
