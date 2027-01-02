@@ -23,7 +23,8 @@ next. tools/release_key.py signs the list.
 
 What it says of a release it reads in the packages themselves: their identity, version and edition, and their numbers, which the
 firmware has as the text "SPOOL-8 build 48 interface 1" (from 0.48). The build number goes up with every release; the interface is the
-app's own of the same source (AppInterface.NEWEST)."""
+app's own of the same source (AppInterface.NEWEST). The pages say whose values they draw as "SPOOL-8 pages 03921" (app/mirror.h
+MIR_ID), and a firmware that says so too has to have the same: an app would fetch them in vain."""
 import argparse
 import json
 import re
@@ -44,6 +45,7 @@ from make_site import product_of  # noqa: E402
 
 RELEASE_KT = ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Release.kt"
 EDITIONS = {"standard": ("loom", "spool-8", "FM-1_10", "std"), "card": ("loom-card", "spool-8-sd", "FM-1_16", "card")}
+CORE = [b"mir_" + n for n in b"reset feed frame list ask io left waits".split()]     # (what an app calls of the pages: clients/mirror/core/api.h)
 FILES = {"firmware": ".fwsc", "resources": "-res.bin", "core": "-pages.wasm"}
 SOUNDS = "sounds"                             # (a folder that no version can be called)
 SOUND_TOOLS = ("gen_samples.py", "gen_909res.py", "sampleio.py", "factory_files.py", "pack_csp.c")      # (and what is in app/)
@@ -89,8 +91,16 @@ def app_of(flash):
     return bytes(area[fwsc.APP_HEAD:])
 
 
+def pages_id(raw, what):
+    """the number of the values that a firmware's pages draw, as it or the app's core of them says, or None"""
+    told = {int(x) for x in re.findall(rb"SPOOL-8 pages (\d{5})", raw)}
+    if len(told) > 1:
+        fail(f"{what}: it has more than one number for its pages: {sorted(told)}")
+    return told.pop() if told else None
+
+
 def read_package(path):
-    """what a package says of itself: {product, edition, version, build, interface}, its parts found whole"""
+    """what a package says of itself: {product, edition, version, build, interface, pages}, its parts found whole"""
     raw = Path(path).read_bytes()
     got = parts(raw, path)
     product, app = product_of(raw), app_of(got.get(0, b""))
@@ -113,7 +123,8 @@ def read_package(path):
     if len(told) > 1:
         fail(f"{path}: it has more than one build number: {sorted(told)}")
     build, interface = told.pop() if told else (None, None)
-    return {"product": product, "edition": edition, "version": version, "build": build, "interface": interface, "res": got.get(fwsc.RES_TYPE, b"")}
+    return {"product": product, "edition": edition, "version": version, "build": build, "interface": interface,
+            "pages": pages_id(app, path), "res": got.get(fwsc.RES_TYPE, b"")}
 
 
 def read_files(version, built, pages):
@@ -141,8 +152,15 @@ def read_files(version, built, pages):
         if not wasm.is_file():
             fail(f"no {wasm}: run clients/mirror/build.py web first")
         code = wasm.read_bytes()
-        if not code.startswith(b"\0asm\1\0\0\0") or any(name not in code for name in (b"mir_feed", b"mir_frame", b"mir_ask")):
+        if not code.startswith(b"\0asm\1\0\0\0") or any(name not in code for name in CORE):
             fail(f"{wasm}: not the FM-1's pages (clients/mirror/core/api.h)")
+        its = pages_id(code, wasm)
+        if its is None:
+            fail(f"{wasm}: it doesn't say whose values it draws (app/controller.c pages_id)")
+        if said[ed]["pages"] is None:
+            print(f"{pkg.name} doesn't say which values its pages draw, so that the app's are of the same ones isn't checked")
+        elif its != said[ed]["pages"]:
+            fail(f"{wasm}: the pages of another firmware: they draw the values {its}, {pkg.name} has {said[ed]['pages']}")
         files[ed]["core"] = wasm
     if pages and files["standard"]["core"].read_bytes() == files["card"]["core"].read_bytes():
         fail("both editions have the same pages")

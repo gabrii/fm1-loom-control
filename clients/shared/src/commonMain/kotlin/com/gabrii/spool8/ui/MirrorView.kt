@@ -77,7 +77,11 @@ internal fun MirrorView(
         MirrorStatus.RUNNING -> null
         MirrorStatus.OFF, MirrorStatus.WAITING -> if (picture.regions.isEmpty()) "Waiting for the FM-1's screen" else null
         MirrorStatus.NOT_IN_FIRMWARE -> "This FM-1's firmware can't show its screen here. Install the newest one."
-        MirrorStatus.OTHER_FIRMWARE -> "The FM-1's firmware and this app are of different versions. Update both to see its screen here."
+        MirrorStatus.FETCHING -> "Getting the pages of this FM-1's firmware from the site"
+        MirrorStatus.NOT_FETCHED -> "The pages of this FM-1's firmware couldn't be fetched. Check that this device is online."
+        MirrorStatus.APP_TOO_OLD -> "This FM-1's firmware is newer than this app. Update the app to see its screen here."
+        MirrorStatus.UNKNOWN_FIRMWARE -> "This app doesn't know this FM-1's firmware. Update both to see its screen here."
+        MirrorStatus.FAILED -> "The pages of this FM-1's firmware don't run on this device."
         MirrorStatus.NOT_IN_APP -> "This version of the app can't show the FM-1's screen."
     }
     BoxWithConstraints(modifier) {

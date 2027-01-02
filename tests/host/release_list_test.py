@@ -56,6 +56,9 @@ def package(version, card=False, numbers="SPOOL-8 build 48 interface 1", res=b"f
     return fwsc.ufw(fwsc.flash_image(app, fwsc.KEY), b"FELUCCA-LOADER-1" * 9, product, region(res), 0xB3000)
 
 
+IDS = {"std": b"SPOOL-8 pages 03921\0", "card": b"SPOOL-8 pages 15142\0"}
+
+
 def build(at, version, numbers="SPOOL-8 build 48 interface 1", std=None, card=None):
     """what the builds leave behind: app/build and clients/mirror/build/web"""
     at.mkdir(exist_ok=True)
@@ -63,7 +66,7 @@ def build(at, version, numbers="SPOOL-8 build 48 interface 1", std=None, card=No
         (at / f"{stem}-{version}.fwsc").write_bytes(raw)
         (at / f"{stem}-{version}-res.bin").write_bytes(region(b"fonts"))
     for ed in ("std", "card"):
-        (at / f"mirror_{ed}.wasm").write_bytes(b"\0asm\1\0\0\0 mir_feed mir_frame mir_ask " + ed.encode() + version.encode())
+        (at / f"mirror_{ed}.wasm").write_bytes(b"\0asm\1\0\0\0 " + b" ".join(rl.CORE) + IDS[ed] + ed.encode() + version.encode())
 
 
 def copy_of(folder, to):
@@ -228,6 +231,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("same pages" in add("0.50"), "refused: one core for both editions")
     (built / "mirror_card.wasm").write_bytes(b"<html>")
     check("not the FM-1's pages" in add("0.50"), "refused: a core that is none")
+    build(built, "0.50", "SPOOL-8 build 50 interface 1")
+    good = (built / "mirror_std.wasm").read_bytes()
+    (built / "mirror_std.wasm").write_bytes(good.replace(b"mir_left", b"mir_lost"))
+    check("not the FM-1's pages" in add("0.50"), "refused: a core without one of the functions that the apps call")
+    (built / "mirror_std.wasm").write_bytes(good.replace(IDS["std"], b""))
+    check("whose values" in add("0.50"), "refused: a core that doesn't say whose values it draws")
+    tells = lambda card, n: package("0.50", card, "SPOOL-8 build 50 interface 1\0SPOOL-8 pages " + n)
+    build(built, "0.50", std=tells(False, "03921"), card=tells(True, "03921"))
+    got = add("0.50")
+    check("pages of another firmware" in got and "15142" in got and "loom-card-0.50.fwsc has 3921" in got, "refused: the pages of another firmware")
+    build(built, "0.50", std=tells(False, "03921"), card=tells(True, "15142"))
+    check("isn't checked" not in said(rl.read_files, "0.50", built, built), "and the firmware's own pages aren't")
     build(built, "0.48", "SPOOL-8 build 52 interface 1")
     check("is on the site with other files" in add("0.48"), "refused: other files for a version that is out")
     check(said(rl.check, site, before).startswith("releases/: 2") and not (site / "0.50").exists(), "none of them left anything behind")

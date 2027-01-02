@@ -389,6 +389,7 @@ static void ctl_emit_hello_reply(uint32_t to, uint8_t req, uint8_t hi)
 
 /* the two numbers as a text in the image, for the tool that makes a release (tools/release_list.py) */
 static const char spool_numbers[] __attribute__((used, retain)) = SPOOL_NUMBERS;
+static const char pages_id[] __attribute__((used, retain)) = MIR_ID_TEXT;
 
 static int ctl_diff_emit(uint32_t to, uint8_t msg, const uint8_t *cur, uint8_t *cache, uint32_t n, int force)
 {

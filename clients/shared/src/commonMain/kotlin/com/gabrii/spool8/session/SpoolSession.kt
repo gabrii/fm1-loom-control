@@ -14,6 +14,7 @@ import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.engine.MidiTransportSink
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
+import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.link.Fm1Access
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineBusyException
@@ -26,10 +27,13 @@ import com.gabrii.spool8.midi.MidiSystem
 import com.gabrii.spool8.midi.UsbMidiBridge
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
+import com.gabrii.spool8.mirror.SiteCores
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.Fm1Firmware
+import com.gabrii.spool8.update.ReleaseFeed
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -415,6 +419,16 @@ class SpoolSession(
     fun isBridgeStopped(): Boolean = bridgeStopped
 
     fun hasAnyUsbMidiConnected(): Boolean = usbBridge.hasAnyUsbMidiConnected()
+
+    /** Where the FM-1's pages come from when it runs another release than the app was built with. [files] keeps the last ones. */
+    fun setReleases(feed: ReleaseFeed, files: FileStore) {
+        loop.post { engine.mirror.hosted = SiteCores(feed, files, CoroutineScope(loopDispatcher)) }
+    }
+
+    /** The FM-1's pages couldn't be fetched, and the person asks for them once more. */
+    fun tryMirrorAgain() {
+        loop.post { engine.mirror.tryAgain() }
+    }
 
     /** The FM-1's screen on this one, or not any more. */
     fun setMirrorShown(shown: Boolean) {

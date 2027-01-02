@@ -42,6 +42,7 @@ static uint8_t got[MIR_N];                           /* 1: here (and watched, or
 #define IS_HELD(c) (got[c] == HELD || got[c] == HELD_OLD)
 #define IN_PATS(c) ((c) >= MIR_PATS && (c) < MIR_LOCKS)
 #define IN_STEPS(c) ((c) >= MIR_PATS + MIR_CHUNKS(offsetof(patterns_t, page)) && (c) < MIR_PATS + offsetof(patterns_t, weave) / MIR_CH)
+static uint8_t any_held;                             /* (something may be HELD) */
 static uint32_t nheld, held_old, turn_at, turn_ms, edit_ms;   /* (held_old: of the nheld; edit_ms: when one had changed) */
 static uint32_t busy_ms;                             /* when something was last on its way */
 /* A message may be lost, and the FM-1 sends a value again only when it changes. So now and then its slots are compared
@@ -83,7 +84,7 @@ static uint8_t reading[MIR_N];
 #define BYTES ((1u << MIR_CH) - 1u)
 static uint32_t drawn[BANDS][MIR_SMPS], checked[BANDS][MIR_SMPS];
 static uint32_t cur[MIR_SMPS];                       /* the bytes the band being drawn has read so far */
-static uint16_t curs[1024];                          /* its chunks */
+static uint16_t curs[MIR_SMPS];                      /* its chunks */
 static uint32_t curs_n;
 static uint8_t stale;                                /* a bit a band */
 static uint32_t band_ms[BANDS];                      /* when each last drew */
@@ -131,6 +132,7 @@ NOTRACE static void read_bytes(uint32_t c, uint32_t o, uint32_t n)
     if (o + n > MIR_CH)
         read_bytes(c + 1u, 0, o + n - MIR_CH);
 }
+NOTRACE static void turn_next(void);
 NOTRACE static void band_read(int bd, int full, int drew)   /* band's reads, as it returned (-1: nobody's) */
 {
     if (full)
@@ -141,6 +143,7 @@ NOTRACE static void band_read(int bd, int full, int drew)   /* band's reads, as 
         cur[curs[i]] = 0;
     }
     curs_n = 0;
+    turn_next();
 }
 int mir_need_smp(int i)
 {
@@ -208,13 +211,107 @@ NOTRACE static void read_other(uintptr_t a)          /* (none of the FM-1's valu
         mir_leave();
     read_unknown(a);
 }
-NOTRACE static void read_at(uintptr_t a, uint32_t n)
+/* Where each two bytes of the FM-1's values belong, found once: most reads are of a byte that this band has read before,
+ * or of the core's own (texts, the canvas, the list). 0 its own, PLACE_SLOW both bytes are not in one chunk (read_slow finds
+ * out), else the chunk's number + 1, then half the place in it in four bits */
+#define PLACE_SLOW 0xFFFFu
+#define PLACES (1u << 16)
+_Static_assert(((MIR_SMPS + 1u) << 4 | 15u) < PLACE_SLOW && MIR_CH <= 32u, "a place in 16 bits");
+static uint16_t place[PLACES];
+static uintptr_t place_lo;
+NOTRACE static void place_put(const uint8_t *p, uint32_t c, uint32_t o, uint32_t n)   /* n bytes of chunk c, from its byte o on */
 {
-    uintptr_t o;
+    const uintptr_t a = (uintptr_t)p - place_lo;
+    for (uint32_t i = 0; i < n; i++) {
+        const uintptr_t w = (a + i) >> 1;
+        const uint16_t v = (uint16_t)((c + 1u) << 4 | (o + i) >> 1);
+        if (w >= PLACES)
+            return;
+        if ((a + i) & 1u)
+            place[w] = (uint16_t)((o + i) & 1u && place[w] == v ? v : PLACE_SLOW);
+        else
+            place[w] = (uint16_t)((o + i) & 1u || i + 1u == n ? PLACE_SLOW : v);
+    }
+}
+NOTRACE static void places(void)
+{
+    const uintptr_t at[] = {run_lo, gath_lo, lock_a, (uintptr_t)&proj, (uintptr_t)&pats, (uintptr_t)mir_cut, (uintptr_t)mir_wave};
+    place_lo = ~(uintptr_t)1;
+    for (uint32_t i = 0; i < sizeof at / sizeof *at; i++)    /* (all that read_slow knows: nothing of the FM-1's is before it) */
+        if (at[i] < place_lo)
+            place_lo = at[i] & ~(uintptr_t)1;
+    memset(place, 0, sizeof place);
+    for (uint32_t c = 0; c < MIR_SMPS; c++)
+        if (!MIR_GATHERED(c)) {
+            uint8_t *p;
+            const uint32_t n = mir_at(c, &p);
+            place_put(p, c, 0, n);
+        }
+    for (uint32_t g = 0; g < MIR_NG; g++)            /* (over what they are part of) */
+        for (uint32_t j = 0; j < MIR_G[g].n; j++)
+            place_put((const uint8_t *)MIR_G[g].p + j * MIR_G[g].step, MIR_G[g].at + j / MIR_G[g].k, j % MIR_G[g].k * MIR_G[g].h, MIR_G[g].h);
+}
+/* and the reads of this band: the same again says nothing new (a tag each byte: the band's turn, how many bytes) */
+#define SEEN (3u << 16)
+static uint8_t seen[SEEN], turn = 1;
+NOTRACE static void turn_next(void)
+{
+    if (++turn == 64u) {
+        memset(seen, 0, sizeof seen);
+        turn = 1;
+    }
+}
+__attribute__((noinline)) NOTRACE static void read_slow(uintptr_t a, uint32_t n);
+__attribute__((noinline)) NOTRACE static void read_new(uintptr_t a, uint32_t n);
+__attribute__((noinline)) NOTRACE static void read_many(void)
+{
+    if (tracing)                                     /* (else no frame to leave) */
+        mir_leave();
+}
+__attribute__((always_inline)) NOTRACE static inline void read_at(uintptr_t a, uint32_t n)
+{
+    if (++nreads > READS_MAX)
+        read_many();
+#ifndef MIR_PLAY
+    if (MIR_OWN(a))                                  /* (the most of them: letters, tables, the stack) */
+        return;
+#endif
     if (!tracing)
         return;
-    if (++nreads > READS_MAX)
-        mir_leave();
+    const uintptr_t x = a - SEEN_LO;
+    const uint8_t tag = (uint8_t)(turn << 2 | (n > 2u) << 1 | (n == 2u || n > 4u));
+    if (x < SEEN && n <= 8u) {
+        if (seen[x] == tag)
+            return;
+        seen[x] = tag;
+    }
+    read_new(a, n);
+}
+NOTRACE static void read_new(uintptr_t a, uint32_t n)
+{
+    const uintptr_t w = (a - place_lo) >> 1;
+#ifndef MIR_PLAY                                     /* (the tests name what no chunk has) */
+    if (MIR_OWN(a) || a - (uintptr_t)gl < sizeof gl || a - (uintptr_t)cv_px < sizeof cv_px)
+        return;
+#endif
+    if (w < PLACES - 8u) {
+        const uint32_t v = place[w];
+#ifndef MIR_PLAY
+        if (!v && a < IMAGE_HI)
+            return;
+#endif
+        if (v != PLACE_SLOW && v && (n == 1u || !(a & 1u)) && (n <= 2u || place[w + n / 2u - 1u] == v + n / 2u - 1u)) {
+            const uint32_t c = (v >> 4) - 1u, at = (v & 15u) * 2u + (a & 1u), m = ((1u << n) - 1u) << at;
+            if ((cur[c] & m) != m)
+                read_bytes(c, at, n);
+            return;
+        }
+    }
+    read_slow(a, n);
+}
+NOTRACE static void read_slow(uintptr_t a, uint32_t n)
+{
+    uintptr_t o;
     if ((o = a - (uintptr_t)&proj) < sizeof proj) {
         read_bytes(MIR_PROJ, (uint32_t)o, n);
         return;
@@ -515,6 +612,7 @@ NOTRACE API void mir_reset(void)
 {
     if (!nrun) {
         runs_sort();
+        places();
         res_load();
         seq_init(&seq, &pats, epar);
     }
@@ -617,6 +715,7 @@ static void draw_all(void)
         for (int i = 1; i < BANDS; i++)
             memset(drawn[i], 0, sizeof drawn[i]), memset(checked[i], 0, sizeof checked[i]);
     }
+    band_read(-1, 0, 0);
     miss = 0;
     ink_follow();
     if (miss) {                                      /* (the next one clears the screen again, and draws all of it: its
@@ -632,6 +731,7 @@ static void draw_all(void)
             band_open &= (uint8_t)~(1u << i);        /* (not on the screen: it waits for nothing; the app: its own knobs) */
             continue;
         }
+        band_read(-1, 0, 0);                         /* (what was read before this counts for it again: miss) */
         miss = 0;
         if (stale >> i & 1u)
             ui.sig[SIG[i]] = 0, stale &= (uint8_t)~(1u << i);
@@ -649,6 +749,7 @@ static void draw_all(void)
 NOTRACE static int frame_end(int left)               /* left: halfway (guard.h) */
 {
     tracing = 0;
+    band_read(-1, 0, 0);                             /* (left halfway, or before the first band: the next frame reads it again) */
     ui.frame++;
     if (left) {
         gl_n = 0, k_th = 0;
@@ -669,7 +770,10 @@ NOTRACE static int frame_end(int left)               /* left: halfway (guard.h) 
         want(reads[i]);
     }
     nheld = held_old = edited = 0;
-    for (uint32_t c = MIR_PATS; c < MIR_LOCKS; c++) {
+    const uint32_t from = any_held ? MIR_PATS : MIR_LOCKS;
+    any_held = 0;
+    for (uint32_t c = from; c < MIR_LOCKS; c++) {
+        any_held |= IS_HELD(c);
         if (IS_HELD(c) && !slot_of[c]) {
             got[c] = shown(c) ? got[c] : OLD;        /* (another pattern, another page: they no longer take turns) */
             nheld += got[c] != OLD, held_old += got[c] == HELD_OLD;
@@ -851,6 +955,7 @@ NOTRACE API int mir_ask(uint8_t *out)
             const uint32_t was = slot[at].chunk;
             const int hold = turns && can_hold(at) >= turns;
             slot_free(at);
+            any_held |= hold;
             if (hold)                                /* (what an edit did to it may still be on its way) */
                 got[was] = app_ms - edit_ms < 500u && slot[at].asked <= edit_ms ? HELD_OLD : HELD;
             slot[at].chunk = todo[0];
@@ -874,13 +979,14 @@ API const uint8_t *mir_pads(const uint8_t *p) { flash = p; return (const uint8_t
 API void mir_tick(uint32_t n) { ui.frame = n; }      /* (its frames counted as the FM-1's: what moves every second one, on the same) */
 #endif
 API int mir_waits(void) { return state != MIR_RUNNING ? 31 : band_open; }
+API int mir_build(void) { return SPOOL_BUILD; }
 #if defined(MIR_JNI) || defined(MIR_TABLE)            /* (this edition's table) */
 #if LOOM_CARD
 __attribute__((used, visibility("default"))) const mir_core_t mir_card =
 #else
 __attribute__((used, visibility("default"))) const mir_core_t mir_std =
 #endif
-    {mir_reset, mir_feed, mir_frame, mir_list, mir_ask, mir_waits};
+    {mir_reset, mir_feed, mir_frame, mir_list, mir_ask, mir_waits, SPOOL_BUILD};
 #endif
 #ifdef MIR_PLAY                                      /* (host_mirror.h: what a wait is made of, what a wrong picture lacks) */
 API const char *mir_name(int i, int *at)             /* a chunk's run, and its place in it */
