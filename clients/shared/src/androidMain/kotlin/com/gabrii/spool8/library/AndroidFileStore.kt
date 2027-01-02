@@ -12,9 +12,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The app's files in a folder of their own, that no other app sees. What of it is in the phone's own backup: [SpoolBackupAgent]. */
+/**
+ * The app's files in a folder of their own, that no other app sees. Android's backup leaves it out, and so does its transfer to a new
+ * phone: the app's backup_rules.xml and data_extraction_rules.xml name the folder.
+ */
 class AndroidFileStore internal constructor(private val folder: File) : FileStore {
-    constructor(context: Context) : this(libraryFolder(context))
+    constructor(context: Context) : this(File(context.filesDir, "library"))
 
     /** What was being written when the app was ended goes before anything else is done here. */
     private val isReady by lazy {
@@ -70,8 +73,6 @@ class AndroidFileStore internal constructor(private val folder: File) : FileStor
 }
 
 private const val UNFINISHED = ".part"
-
-internal fun libraryFolder(context: Context) = File(context.filesDir, "library")
 
 /** (Java has no error of its own for it, and Android's ErrnoException isn't there on a computer) */
 internal fun Throwable.isNoRoom(): Boolean =
