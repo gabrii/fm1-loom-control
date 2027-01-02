@@ -1,5 +1,7 @@
 package com.gabrii.spool8.projects
 
+import com.gabrii.spool8.backup.Loom8File
+import com.gabrii.spool8.backup.UsbBackup
 import com.gabrii.spool8.link.Fm1Line
 
 /**
@@ -7,38 +9,35 @@ import com.gabrii.spool8.link.Fm1Line
  * play meanwhile. Putting one back needs the cable, but for its projects, which can be written one by one.
  */
 class LinkBackup private constructor(
-    /** What the firmware stores, in the order a `.loom8` file has it (app/app.h APP_BACKUP_OBJS). Null for what is left out. */
-    val objects: List<ByteArray?>,
-    val isFromSd: Boolean,
-    val wasPlaying: Boolean,
-    private val isCardOut: Boolean,
+    /** What the firmware stores, in the order of [Loom8File.parts]. Null for what is left out. */
+    private val objects: List<ByteArray?>,
+    private val isFromSd: Boolean,
+    private val wasPlaying: Boolean,
     private val unsaved: Int?,
 ) {
-    /**
-     * What it lacks, for the person. [hasSamples]: the caller has read the sample bank besides (standard edition), and puts it into
-     * the file, where section LSMP is for it.
-     */
-    fun lacks(hasSamples: Boolean = false): List<String> = buildList {
-        if (isCardOut) {
-            add(
-                "The card wasn't in the FM-1, so the projects on it were left out. This backup has the project in the FM-1's memory, " +
-                    "your presets and your kits.",
-            )
+    /** The `.loom8` file. [samples]: a standard edition's bank ([com.gabrii.spool8.samples.SampleBank.read]), if it was read too. */
+    fun toFile(samples: ByteArray? = null): ByteArray {
+        val section = when {
+            isFromSd -> Loom8File.Section(Loom8File.FROM_SD, byteArrayOf(1))
+            samples != null -> Loom8File.Section(Loom8File.BANK, samples)
+            else -> null
         }
-        if (isFromSd) {
-            add("It has projects 1 to 3. Projects 4 to 16 stay on the card: save them one by one.")
-            add("Your samples are files on the card, and aren't in it.")
-        } else if (!hasSamples) {
-            add("Your samples aren't in it. To save them too, back up with a cable.")
-        }
-        if (unsaved != null) add("Project ${unsaved + 1} has changes that weren't saved on the FM-1. They aren't in it.")
+        return Loom8File.join(Loom8File.imageOf(objects, wasPlaying), listOfNotNull(section))
     }
+
+    /** What the person should know of [file], which [toFile] made: what it lacks. */
+    fun notesOn(file: Loom8File): List<String> = UsbBackup.notesOnSaved(file) + listOfNotNull(
+        "It has projects 1 to 3. Projects 4 to 16 stay on the card: save them one by one.".takeIf { isFromSd },
+        "Your samples aren't in it. To save them too, back up with a cable."
+            .takeIf { !isFromSd && file.section(Loom8File.BANK) == null },
+        unsaved?.let { "Project ${it + 1} has changes that weren't saved on the FM-1. They aren't in it." }.takeIf { !wasPlaying },
+    )
 
     companion object {
         /** For the person, before one is put back over Bluetooth. */
         const val NEEDS_CABLE = "Restoring a whole backup needs a cable. Over Bluetooth you can put back its projects one by one."
 
-        private val SLOTS = 0 until OneProjectFiles.PLACES
+        private val SLOTS = 0 until Loom8File.PROJECTS
 
         /** As the FM-1 has all of it at one moment: what is saved there meanwhile is read again. Throws [ProjectException]. */
         suspend fun read(line: Fm1Line, onProgress: (Float) -> Unit): LinkBackup {
@@ -63,7 +62,6 @@ class LinkBackup private constructor(
                             objects = listOf(shared[0]) + parts.dropLast(1).flatten() + shared.slice(1..2),
                             isFromSd = fm1.isSd,
                             wasPlaying = fm1.isPlaying,
-                            isCardOut = stats.any { it.isAway },
                             unsaved = stats.find { it.isUnsaved }?.slot,
                         )
                     }

@@ -4,6 +4,8 @@ import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.atOnce
+import com.gabrii.spool8.backup.Loom8File
+import com.gabrii.spool8.backup.PlainBank
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
@@ -21,7 +23,10 @@ class LinkBackupTest {
     /** As the firmware has them in a backup of its own: the presets, three projects, the user presets in two. */
     private fun objectsOf(fm1: ProjFm1) = listOf(presets[0]) + (0..2).flatMap { fm1.slots[it].take(7) } + presets.drop(1)
 
-    private fun lists(objects: List<ByteArray?>) = objects.map { it?.toList() }
+    private fun lists(objects: List<ByteArray>) = objects.map { it.toList() }
+
+    /** As it is read from the file. Null for what is left out. */
+    private fun lists(backup: LinkBackup) = Loom8File.of(backup.toFile()).parts.map { part -> part.data.toList().takeIf { !part.isLeftOut } }
 
     @Test
     fun itHasAllThatTheFirmwaresOwnHas() {
@@ -29,14 +34,19 @@ class LinkBackupTest {
             val fm1 = fm1(isSd).apply { isPlaying = true }
             val steps = mutableListOf<Float>()
             val backup = atOnce { LinkBackup.read(ProjLine(fm1)) { steps += it } }
-            assertEquals(24, backup.objects.size)
-            assertEquals(lists(objectsOf(fm1)), lists(backup.objects))
-            assertEquals(listOf(isSd, true), listOf(backup.isFromSd, backup.wasPlaying))
+            assertEquals(lists(objectsOf(fm1)), lists(backup))
+            val bank = PlainBank.imageOf(4_096)
+            val whole = Loom8File.of(backup.toFile(samples = bank))
+            assertEquals(listOf(!isSd, isSd), listOf(Loom8File.BANK, Loom8File.FROM_SD).map { whole.section(it) != null })
+            assertTrue(whole.wasPlaying)
             assertEquals(steps.sorted(), steps)
             assertEquals(1f, steps.last())
-            assertEquals(if (isSd) 3 else 2, backup.lacks().size)
-            assertTrue(backup.lacks().last().startsWith("Project 1 has changes"))
-            assertEquals(if (isSd) 3 else 1, backup.lacks(hasSamples = true).size)
+            val bare = backup.notesOn(Loom8File.of(backup.toFile()))
+            assertEquals(if (isSd) 3 else 2, bare.size)
+            assertEquals(if (isSd) bare else bare.dropLast(1), backup.notesOn(whole))
+            fm1.isPlaying = false
+            val still = atOnce { LinkBackup.read(ProjLine(fm1)) {} }
+            assertTrue(still.notesOn(Loom8File.of(still.toFile())).last().startsWith("Project 1 has changes"))
         }
     }
 
@@ -49,17 +59,17 @@ class LinkBackupTest {
             listOf(ProjLine.Late(it))
         }
         val backup = atOnce { LinkBackup.read(line) {} }
-        assertEquals(ProjParts.tiny[0].toList(), backup.objects[1]!!.toList())
-        assertEquals(lists(objectsOf(fm1)), lists(backup.objects))
+        assertEquals(ProjParts.tiny[0].toList(), lists(backup)[1])
+        assertEquals(lists(objectsOf(fm1)), lists(backup))
     }
 
     @Test
     fun withoutItsCardTheSdEditionsOthersAreLeftOut() {
         val fm1 = fm1(isSd = true).apply { isCardIn = false }
         val backup = atOnce { LinkBackup.read(ProjLine(fm1)) {} }
-        assertEquals(fm1.slots[0][0].toList(), backup.objects[1]!!.toList())
-        for (i in 8..21) assertNull("object $i", backup.objects[i])
-        assertTrue(backup.lacks().first().startsWith("The card wasn't in the FM-1"))
+        assertEquals(fm1.slots[0][0].toList(), lists(backup)[1])
+        for (i in 8..21) assertNull("object $i", lists(backup)[i])
+        assertTrue(backup.notesOn(Loom8File.of(backup.toFile())).first().startsWith("The card wasn't in the FM-1"))
     }
 
     @Test
@@ -68,7 +78,7 @@ class LinkBackupTest {
         val all = ProjLine(fm1).also { atOnce { LinkBackup.read(it) {} } }.sent
         for (cut in 1..all) {
             val line = ProjLine(fm1).apply { cutAt = cut }
-            assertEquals(lists(objectsOf(fm1)), lists(atOnce { LinkBackup.read(line) {} }.objects))
+            assertEquals(lists(objectsOf(fm1)), lists(atOnce { LinkBackup.read(line) {} }))
             assertTrue("$cut: ${line.sent} of $all", line.sent < all + 30)
         }
         fm1.refuses[ProjOp.STAT] = 6

@@ -8,6 +8,7 @@ import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
+import com.gabrii.spool8.samples.BankSample
 import kotlin.io.encoding.Base64
 
 /** What an FM-1 that knows PROJ does with its messages, both editions: the states of its sessions, without the flash's own. */
@@ -340,6 +341,12 @@ internal object ProjParts {
         }
     }
 }
+
+/** The app's own way to them, to an FM-1 that has [samples]. */
+internal fun newLink(samples: List<BankSample> = emptyList()) = LinkProjects { samples }
+
+/** What a file with one project has of it, as it goes over the link. */
+internal fun partsIn(file: ByteArray, isSd: Boolean = false): List<ByteArray> = oneProjectIn(file).partsFor(isSd)
 
 /** Each part's length and sum, without what an FM-1 writes into a project that it stores. */
 internal fun bodyOf(parts: List<ByteArray>): List<PartSum> = parts.mapIndexed { i, part ->

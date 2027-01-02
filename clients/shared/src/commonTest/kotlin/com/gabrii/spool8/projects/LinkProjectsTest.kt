@@ -6,22 +6,25 @@ import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.atOnce
+import com.gabrii.spool8.backup.Loom8File
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.le32
+import com.gabrii.spool8.samples.BankSample
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
 /** Projects over the link, against an FM-1 that does what 0F-spec says, on lines that do what they shouldn't. */
 class LinkProjectsTest {
-    private val files = OneProjectFiles()
     private val clock = ProjClock()
     private val simA = ProjParts.simA
     private val simB = ProjParts.simB
     private val markA = projectMark(simA)
     private val markB = projectMark(simB)
+    private val samples = listOf("piano", "a kick").mapIndexed { i, name -> BankSample(name, i + 1, 22_050, 200) }
 
     private fun fm1(isSd: Boolean = false, open: Int = 0) = ProjFm1(isSd) { clock.now }.apply {
         save(0, simA)
@@ -32,7 +35,7 @@ class LinkProjectsTest {
     /** With names of samples on the SD edition. */
     private fun newFor(isSd: Boolean) = if (isSd) simB.take(7) + ProjParts.names else simB
 
-    private fun fileOf(parts: List<ByteArray>, isSd: Boolean = false) = files.fileOf(FiledProject(0, parts, isSd))
+    private fun fileOf(parts: List<ByteArray>, isSd: Boolean = false) = oneProjectFile(0, parts, isSd)
 
     private fun LinkProjects.put(
         line: Fm1Line,
@@ -48,31 +51,35 @@ class LinkProjectsTest {
 
     @Test
     fun theListSaysWhatIsInEachSlot() {
-        val fm1 = fm1(open = 2).apply { save(0, simB); isUnsaved = true }
-        val asked = mutableListOf<List<ByteArray>>()
-        val projects = LinkProjects(samplesOf = { asked += it; listOf("kick") })
+        val own = partsIn(Base64.decode(ProjVectors.PAGE_FILE_WITH_A_SAMPLE))
+        val fm1 = fm1(open = 2).apply { save(0, own); isUnsaved = true }
+        var asked = 0
+        val projects = LinkProjects { asked++; samples }
         val slots = atOnce { projects.list(ProjLine(fm1, clock)) }
         assertEquals(listOf(0, 1, 2), slots.map { it.slot })
-        val scenes = simB[0][40].toInt().takeIf { it > 0 }
-        assertEquals(ProjectSummary(0, 133f, scenes, 11_300, markB, listOf("kick")), slots[0].project)
+        assertEquals(ProjectSummary(0, 127.5f, 2, own.sumOf { it.size }, projectMark(own), listOf("a kick")), slots[0].project)
         assertEquals(ProjectSlot(1, null), slots[1])
         assertEquals(listOf(true, true), listOf(slots[2].isOpen, slots[2].isChanged))
-        assertArrayEquals(simB[0], asked[0][0])
-        assertFalse("patterns aren't needed", asked.any { parts -> parts.drop(1).any { it.isNotEmpty() } })
+        val settings = listOf(own, simA).sumOf { (it[0].size + 191) / 192 }
+        assertEquals("patterns aren't needed", settings, fm1.asked.count { it == ProjOp.GET })
         // (again: only what has changed is read)
         fm1.asked.clear()
         assertEquals(slots, atOnce { projects.list(ProjLine(fm1, clock)) })
         assertEquals(listOf(ProjOp.HELLO) + List(3) { ProjOp.STAT }, fm1.asked)
+        assertEquals(2, asked)
+        fm1.save(0, simB)
+        assertEquals(emptyList<String>(), atOnce { projects.list(ProjLine(fm1, clock)) }[0].project!!.samples)
+        assertEquals("nothing plays one", 2, asked)
     }
 
     @Test
     fun theSdEditionsListHasItsFilesAndNothingOfACardThatIsOut() {
         val fm1 = fm1(isSd = true).apply { save(11, newFor(isSd = true)) }
-        val slots = atOnce { LinkProjects(samplesOf = { error("it says them itself") }).list(ProjLine(fm1, clock)) }
+        val slots = atOnce { LinkProjects { error("its files are on the card") }.list(ProjLine(fm1, clock)) }
         assertEquals(16, slots.size)
         assertEquals(listOf("/samples/909 long.wav", "/samples/upright.sfz"), slots[11].project!!.samples)
         fm1.isCardIn = false
-        assertEquals(listOf(0), atOnce { LinkProjects().list(ProjLine(fm1, clock)) }.map { it.slot })
+        assertEquals(listOf(0), atOnce { newLink().list(ProjLine(fm1, clock)) }.map { it.slot })
     }
 
     @Test
@@ -80,7 +87,7 @@ class LinkProjectsTest {
         for (isSd in listOf(false, true)) {
             val fm1 = ProjFm1(isSd) { clock.now }.apply { open = 0; save(0, simA) }
             for (slot in 1 until fm1.slots.size) {
-                val projects = LinkProjects()
+                val projects = newLink()
                 val steps = mutableListOf<Float>()
                 val new = newFor(isSd)
                 val written = projects.put(ProjLine(fm1, clock), fileOf(new, isSd), slot, expected = 0) { steps += it }
@@ -89,9 +96,9 @@ class LinkProjectsTest {
                 assertEquals(steps.sorted(), steps)
                 assertEquals(1f, steps.last())
                 steps.clear()
-                val read = files.projectIn(atOnce { projects.read(ProjLine(fm1, clock), slot) { steps += it } })
-                assertEquals(listOf(slot, isSd), listOf(read.slot, read.isFromSd))
-                assertEquals(bodyOf(new), bodyOf(read.parts))
+                val read = atOnce { projects.read(ProjLine(fm1, clock), slot) { steps += it } }
+                assertArrayEquals(oneProjectFile(slot, fm1.slots[slot], isSd), read)
+                assertEquals(bodyOf(new), bodyOf(partsIn(read, isSd)))
                 assertEquals(steps.sorted(), steps)
                 assertEquals(1f, steps.last())
             }
@@ -121,10 +128,10 @@ class LinkProjectsTest {
                         else -> listOf(ProjLine.Late(message))
                     }
                 }
-                val projects = LinkProjects()
+                val projects = newLink()
                 assertEquals("seed $seed", projectMark(new), projects.put(line, file).checksum)
                 assertEquals("seed $seed", bodyOf(new), bodyOf(fm1.slots[2]))
-                assertEquals("seed $seed", bodyOf(new), bodyOf(files.projectIn(atOnce { projects.read(line, 2) {} }).parts))
+                assertEquals("seed $seed", bodyOf(new), bodyOf(partsIn(atOnce { projects.read(line, 2) {} }, isSd)))
                 assertTrue("seed $seed: ${line.sent} messages", line.sent < 400)
             }
         }
@@ -166,7 +173,7 @@ class LinkProjectsTest {
         )
         for ((op, code, said) in cases) {
             val fm1 = fm1().apply { refuses[op] = code }
-            val projects = LinkProjects()
+            val projects = newLink()
             val began = clock.now
             assertEquals("$op $code", said, refusal { projects.put(ProjLine(fm1, clock)) })
             assertEquals("$op $code", bodyOf(simA), bodyOf(fm1.slots[2]))
@@ -189,23 +196,23 @@ class LinkProjectsTest {
     @Test
     fun storedAndNotFinishedIsDoneWithANote() {
         val fm1 = fm1().apply { refuses[ProjOp.END] = 16 }
-        assertEquals(WrittenProject(markB, "Turn the FM-1 off and on to finish."), LinkProjects().put(ProjLine(fm1, clock)))
+        assertEquals(WrittenProject(markB, "Turn the FM-1 off and on to finish."), newLink().put(ProjLine(fm1, clock)))
     }
 
     @Test
     fun whilePlayingItIsReadAndSaidSoOverItsCard() {
         val fm1 = fm1(isSd = true).apply { isPlaying = true }
-        assertEquals(true, files.projectIn(atOnce { LinkProjects().read(ProjLine(fm1, clock), 2) {} }).wasPlaying)
-        assertEquals(ProjectProblem.PLAYING, refusal { LinkProjects().put(ProjLine(fm1, clock)) }.first)
+        assertEquals(true, Loom8File.of(atOnce { newLink().read(ProjLine(fm1, clock), 2) {} }).wasPlaying)
+        assertEquals(ProjectProblem.PLAYING, refusal { newLink().put(ProjLine(fm1, clock)) }.first)
         fm1.refuses[ProjOp.GET] = 6
-        val said = refusal { atOnce { LinkProjects().read(ProjLine(fm1, clock), 2) {} } }
+        val said = refusal { atOnce { newLink().read(ProjLine(fm1, clock), 2) {} } }
         assertEquals(ProjectProblem.BUSY to "The FM-1 is busy playing from its card. Stop the music and try again.", said)
     }
 
     @Test
     fun theOpenOnesChangesAreAskedAboutFirst() {
         val fm1 = fm1(open = 2).apply { isUnsaved = true }
-        val projects = LinkProjects()
+        val projects = newLink()
         assertEquals(ProjectProblem.UNSAVED, refusal { projects.put(ProjLine(fm1, clock)) }.first)
         assertFalse("before anything is sent", ProjOp.BEGIN in fm1.asked)
         fm1.tidies = true
@@ -227,7 +234,7 @@ class LinkProjectsTest {
         for (isSd in listOf(false, true)) {
             val new = newFor(isSd)
             val file = fileOf(new, isSd)
-            val all = ProjLine(fm1(isSd), clock).also { LinkProjects().put(it, file) }.sent
+            val all = ProjLine(fm1(isSd), clock).also { newLink().put(it, file) }.sent
             for (cut in 1..all) {
                 for (isHeard in listOf(false, true)) {
                     // it comes back on the same line
@@ -239,7 +246,7 @@ class LinkProjectsTest {
                         onCut = { atCut = bodyOf(fm1.slots[2]) }
                     }
                     val alone = lineFor(LineUse.ALONE)
-                    assertEquals(projectMark(new), LinkProjects().put(alone, file).checksum)
+                    assertEquals(projectMark(new), newLink().put(alone, file).checksum)
                     assertEquals(bodyOf(new), bodyOf(fm1.slots[2]))
                     assertTrue("$cut: ${alone.sent} of $all", alone.sent <= all + 5)
                     assertEquals("$cut", if (cut == all && isHeard) bodyOf(new) else bodyOf(simA), atCut)
@@ -247,7 +254,7 @@ class LinkProjectsTest {
                     // or on a new one, for the same call
                     fm1.save(2, simA)
                     fm1.restart()
-                    val projects = LinkProjects()
+                    val projects = newLink()
                     val said = refusal { projects.put(lineFor(LineUse.BESIDE), file) }
                     assertEquals(ProjectProblem.LINK to "The FM-1 was disconnected. Connect it and try again.", said)
                     val again = ProjLine(fm1, clock, use = LineUse.BESIDE)
@@ -263,14 +270,14 @@ class LinkProjectsTest {
     fun aLinkThatStaysAwayIsGivenUpOn() {
         val line = ProjLine(null, clock)
         val began = clock.now
-        assertEquals(ProjectProblem.LINK, refusal { LinkProjects().put(line) }.first)
+        assertEquals(ProjectProblem.LINK, refusal { newLink().put(line) }.first)
         assertTrue("${clock.now - began} ms", clock.now - began in 10_000..12_000)
         val fm1 = fm1()
         var isDeaf = false
         val dying = ProjLine(fm1, clock) { if (isDeaf) emptyList() else listOf(ProjLine.Late(it)) }
         var since = 0L
         val said = refusal {
-            LinkProjects().put(dying) { if (it > 0.5f && !isDeaf) { isDeaf = true; since = clock.now } }
+            newLink().put(dying) { if (it > 0.5f && !isDeaf) { isDeaf = true; since = clock.now } }
         }
         assertEquals(ProjectProblem.LINK, said.first)
         assertTrue("${clock.now - since} ms", clock.now - since in 60_000..70_000)
@@ -297,7 +304,7 @@ class LinkProjectsTest {
     @Test
     fun endsAnswerLostIsAskedForAgain() {
         val fm1 = fm1()
-        assertEquals(markB, LinkProjects().put(withoutEndsAnswer(fm1) {}).checksum)
+        assertEquals(markB, newLink().put(withoutEndsAnswer(fm1) {}).checksum)
         assertEquals(2, fm1.asked.count { it == ProjOp.END })
     }
 
@@ -305,29 +312,29 @@ class LinkProjectsTest {
     fun endsAnswerLostAndARestartIsLookedInto() {
         // it was done
         val done = fm1()
-        assertEquals(markB, LinkProjects().put(withoutEndsAnswer(done) { done.restart() }).checksum)
+        assertEquals(markB, newLink().put(withoutEndsAnswer(done) { done.restart() }).checksum)
         assertEquals(1, done.asked.count { it == ProjOp.BEGIN })
         // it wasn't: all of it again
         val not = fm1()
-        assertEquals(markB, LinkProjects().put(withoutEndsAnswer(not) { not.save(2, simA); not.restart() }).checksum)
+        assertEquals(markB, newLink().put(withoutEndsAnswer(not) { not.save(2, simA); not.restart() }).checksum)
         assertEquals(2, not.asked.count { it == ProjOp.BEGIN })
         assertEquals(bodyOf(simB), bodyOf(not.slots[2]))
         // it was, and the open project was tidied as it was loaded
         val tidied = fm1(open = 2).apply { tidies = true }
-        val written = LinkProjects().put(withoutEndsAnswer(tidied) { tidied.restart() })
+        val written = newLink().put(withoutEndsAnswer(tidied) { tidied.restart() })
         assertEquals(projectMark(tidied.slots[2]), written.checksum)
         assertTrue(written.checksum != markB)
         assertEquals(1, tidied.asked.count { it == ProjOp.BEGIN })
         // and somebody saved another there since
         val other = fm1()
-        val said = refusal { LinkProjects().put(withoutEndsAnswer(other) { other.save(2, ProjParts.tiny); other.restart() }) }
+        val said = refusal { newLink().put(withoutEndsAnswer(other) { other.save(2, ProjParts.tiny); other.restart() }) }
         assertEquals(ProjectProblem.CHANGED, said.first)
         assertEquals(bodyOf(ProjParts.tiny), bodyOf(other.slots[2]))
         // the same patterns as before and other settings: whose they are can't be told, so nobody's are lost
         val settings = simA[0].copyOf().also { it[60] = 1 }
         val alike = fm1(open = 2).apply { tidies = true }
         val unsure = refusal {
-            LinkProjects().put(withoutEndsAnswer(alike) { alike.restart() }, fileOf(listOf(settings) + simA.drop(1)))
+            newLink().put(withoutEndsAnswer(alike) { alike.restart() }, fileOf(listOf(settings) + simA.drop(1)))
         }
         assertEquals(ProjectProblem.CHANGED, unsure.first)
     }
@@ -339,7 +346,7 @@ class LinkProjectsTest {
             if (ProjFrame.of(it)?.op == ProjOp.END.ordinal) fm1.restart()
             listOf(ProjLine.Late(it))
         }
-        assertEquals(ProjectProblem.LINK, refusal { LinkProjects().put(line) }.first)
+        assertEquals(ProjectProblem.LINK, refusal { newLink().put(line) }.first)
         assertEquals(6, fm1.asked.count { it == ProjOp.BEGIN })
         assertEquals(bodyOf(simA), bodyOf(fm1.slots[2]))
     }
@@ -353,17 +360,17 @@ class LinkProjectsTest {
             if (ProjFrame.of(it)?.op == ProjOp.GET.ordinal && ++gets == 8) read.save(2, simB)
             listOf(ProjLine.Late(it))
         }
-        assertEquals(bodyOf(simB), bodyOf(files.projectIn(atOnce { LinkProjects().read(reading, 2) {} }).parts))
+        assertEquals(bodyOf(simB), bodyOf(partsIn(atOnce { newLink().read(reading, 2) {} })))
         // again and again: it isn't read for ever
         val never = fm1()
         val restless = ProjLine(never, clock) {
             if (ProjFrame.of(it)?.op == ProjOp.GET.ordinal) never.save(2, if (gets++ % 2 == 0) simA else simB)
             listOf(ProjLine.Late(it))
         }
-        assertEquals(ProjectProblem.BUSY, refusal { atOnce { LinkProjects().read(restless, 2) {} } }.first)
+        assertEquals(ProjectProblem.BUSY, refusal { atOnce { newLink().read(restless, 2) {} } }.first)
         // between reading and writing
         val between = fm1().apply { save(2, ProjParts.tiny) }
-        assertEquals(ProjectProblem.CHANGED, refusal { LinkProjects().put(ProjLine(between, clock)) }.first)
+        assertEquals(ProjectProblem.CHANGED, refusal { newLink().put(ProjLine(between, clock)) }.first)
         assertFalse(ProjOp.BEGIN in between.asked)
         // while it is written: theirs stays
         val during = fm1()
@@ -372,7 +379,7 @@ class LinkProjectsTest {
             if (ProjFrame.of(it)?.op == ProjOp.DATA.ordinal && ++pieces == 20) during.save(2, ProjParts.tiny)
             listOf(ProjLine.Late(it))
         }
-        assertEquals(ProjectProblem.CHANGED, refusal { LinkProjects().put(writing) }.first)
+        assertEquals(ProjectProblem.CHANGED, refusal { newLink().put(writing) }.first)
         assertEquals(bodyOf(ProjParts.tiny), bodyOf(during.slots[2]))
     }
 
@@ -392,7 +399,7 @@ class LinkProjectsTest {
 
     @Test
     fun anOlderFirmwareHasTheOlderWayOverUsbOnly() {
-        val link = LinkProjects()
+        val link = newLink()
         for ((transport, way) in listOf(ActiveFm1Transport.USB to Older, ActiveFm1Transport.BLUETOOTH to null)) {
             val began = clock.now
             val line = ProjLine(null, clock, transport)
@@ -407,11 +414,11 @@ class LinkProjectsTest {
     @Test
     fun aNewerVersionIsReadAndNeverWrittenTo() {
         val fm1 = fm1().apply { version = 2 }
-        val link = LinkProjects()
+        val link = newLink()
         val line = ProjLine(fm1, clock)
         assertEquals(link, atOnce { projectsOn(line, link, Older) })
         assertEquals(3, atOnce { link.list(line) }.size)
-        assertEquals(bodyOf(simA), bodyOf(files.projectIn(atOnce { link.read(line, 2) {} }).parts))
+        assertEquals(bodyOf(simA), bodyOf(partsIn(atOnce { link.read(line, 2) {} })))
         fm1.asked.clear()
         assertEquals(ProjectProblem.OTHER to "This SPOOL-8 is newer than the app. Update the app first.", refusal { link.put(line) })
         assertEquals(listOf(ProjOp.HELLO), fm1.asked)
@@ -422,20 +429,20 @@ class LinkProjectsTest {
         val newer = listOf(simB[0].copyOf().also { it[4] = 41 }) + simB.drop(1)
         val fm1 = fm1()
         val line = ProjLine(fm1, clock)
-        assertEquals(ProjectProblem.NEWER_FORMAT, refusal { LinkProjects().put(line, fileOf(newer)) }.first)
+        assertEquals(ProjectProblem.NEWER_FORMAT, refusal { newLink().put(line, fileOf(newer)) }.first)
         assertEquals(listOf(ProjOp.HELLO), fm1.asked)
         fm1.asked.clear()
-        assertEquals(ProjectProblem.NOT_A_PROJECT, refusal { LinkProjects().put(line, ByteArray(50)) }.first)
+        assertEquals(ProjectProblem.NOT_A_PROJECT, refusal { newLink().put(line, ByteArray(50)) }.first)
         assertEquals(emptyList<ProjOp>(), fm1.asked)
         fm1.isDenied = true
-        assertEquals(ProjectProblem.NOT_ALLOWED, refusal { LinkProjects().put(line) }.first)
+        assertEquals(ProjectProblem.NOT_ALLOWED, refusal { newLink().put(line) }.first)
         assertEquals(listOf(ProjOp.HELLO), fm1.asked)
     }
 
     @Test
     fun theOldOneIsKeptBeforeItIsReplaced() {
         val fm1 = fm1()
-        val projects = LinkProjects()
+        val projects = newLink()
         val now = atOnce { projects.list(ProjLine(fm1, clock)) }[2]
         fm1.asked.clear()
         suspend fun replace(slot: ProjectSlot, steps: MutableList<Float>, keep: suspend (ByteArray) -> Unit) =
@@ -453,7 +460,7 @@ class LinkProjectsTest {
         var kept = EMPTY
         val written = atOnce { replace(now, steps) { kept = it } }
         assertEquals(markB, written.checksum)
-        assertEquals(bodyOf(simA), bodyOf(files.projectIn(kept).parts))
+        assertEquals(bodyOf(simA), bodyOf(partsIn(kept)))
         assertEquals(steps.sorted(), steps)
         assertEquals(1f, steps.last())
         // (an empty slot has nothing to keep)
@@ -468,7 +475,7 @@ class LinkProjectsTest {
             listOf(simB[0], patterns) + List(n - 2) { le32(2) + ByteArray(3_836) } + List(8 - n) { EMPTY }
         }
         val fm1 = ProjFm1(isSd = false) { clock.now }.apply { save(0, big(7)); save(1, big(6)); save(2, big(4)) }
-        val projects = LinkProjects()
+        val projects = newLink()
         val line = ProjLine(fm1, clock)
         val old = projectMark(big(6))
         assertEquals(ProjectProblem.ROOM, refusal { projects.put(line, fileOf(big(7)), 1, old) }.first)
@@ -481,26 +488,27 @@ class LinkProjectsTest {
 
     @Test
     fun aProjectOfTheOtherEditionGoesWithoutItsFilesAndSaysSo() {
-        val settings = simB[0].copyOf().also { it[32] = (it[32].toInt() and 15 or 0x50).toByte() } // (from slot 5)
-        val sdParts = listOf(settings) + newFor(isSd = true).drop(1)
+        val withASample = Base64.decode(ProjVectors.PAGE_FILE_WITH_A_SAMPLE)
+        val own = partsIn(withASample)
+        val settings = own[0].copyOf().also { it[32] = (it[32].toInt() and 15 or 0x50).toByte() } // (from slot 6)
+        val sdParts = listOf(settings) + own.slice(1..6) + ProjParts.names
         val standard = fm1()
-        val toStandard = LinkProjects().put(ProjLine(standard, clock), fileOf(sdParts, isSd = true))
+        val toStandard = newLink().put(ProjLine(standard, clock), fileOf(sdParts, isSd = true))
         assertEquals("It comes from SPOOL-8 SD, whose samples are files on its card. Choose samples for its tracks again.", toStandard.note)
-        assertEquals(simB[0][32].toInt() and 15, standard.slots[2][0][32].toInt())
+        assertEquals(own[0][32].toInt() and 15, standard.slots[2][0][32].toInt())
         assertEquals(0, standard.slots[2][Proj.NAMES].size)
-        val withSamples = OneProjectFiles { listOf(PlacedSample(0, "kick")) }.fileOf(FiledProject(0, simB, isFromSd = false))
         val sd = fm1(isSd = true)
-        val toSd = LinkProjects().put(ProjLine(sd, clock), withSamples)
+        val toSd = newLink().put(ProjLine(sd, clock), withASample)
         assertEquals("Its samples aren't in the file. If its tracks play the wrong ones, choose them again.", toSd.note)
         sd.save(2, simA)
-        assertNull("it plays none", LinkProjects().put(ProjLine(sd, clock), fileOf(simB)).note)
+        assertNull("it plays none", newLink().put(ProjLine(sd, clock), fileOf(simB)).note)
     }
 
     @Test
     fun anEmptySlotIsNoFile() {
-        val said = refusal { atOnce { LinkProjects().read(ProjLine(fm1(), clock), 1) {} } }
+        val said = refusal { atOnce { newLink().read(ProjLine(fm1(), clock), 1) {} } }
         assertEquals("Project 2 is empty, so there is nothing to save.", said.second)
         val cardless = fm1(isSd = true).apply { isCardIn = false }
-        assertEquals(ProjectProblem.CARD, refusal { atOnce { LinkProjects().read(ProjLine(cardless, clock), 2) {} } }.first)
+        assertEquals(ProjectProblem.CARD, refusal { atOnce { newLink().read(ProjLine(cardless, clock), 2) {} } }.first)
     }
 }

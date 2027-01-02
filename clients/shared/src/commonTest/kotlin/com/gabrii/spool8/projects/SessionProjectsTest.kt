@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 class SessionProjectsTest {
     private val rig = SessionRig().start()
     private val fm1 = ProjFm1(isSd = false) { rig.loop.nowMs() }.apply { save(2, ProjParts.simA) }
-    private val file = OneProjectFiles().fileOf(FiledProject(0, ProjParts.simB, isFromSd = false))
+    private val file = oneProjectFile(0, ProjParts.simB, isSd = false)
     private var ended: Result<WrittenProject>? = null
     private var answered = 0
 
@@ -46,7 +46,7 @@ class SessionProjectsTest {
     @Test
     fun itGoesOnWhereItWasWhenTheCableIsBack() {
         rig.usb.plug(FakeUsb.FM1)
-        write(LinkProjects(), LineUse.ALONE)
+        write(newLink(), LineUse.ALONE)
         answer(20)
         rig.usb.unplug(FakeUsb.FM1)
         rig.loop.run(8_000)
@@ -61,7 +61,7 @@ class SessionProjectsTest {
     @Test
     fun besideTheSessionTheSameCallGoesOnWithIt() {
         rig.usb.plug(FakeUsb.FM1)
-        val projects = LinkProjects()
+        val projects = newLink()
         write(projects, LineUse.BESIDE)
         answer(20)
         rig.usb.unplug(FakeUsb.FM1)

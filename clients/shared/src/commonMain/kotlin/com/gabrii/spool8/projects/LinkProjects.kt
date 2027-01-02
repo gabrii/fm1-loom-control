@@ -1,9 +1,16 @@
 package com.gabrii.spool8.projects
 
+import com.gabrii.spool8.backup.Loom8File
+import com.gabrii.spool8.backup.Loom8Project
+import com.gabrii.spool8.backup.NAME
+import com.gabrii.spool8.card.CardTables
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.link.u32
+import com.gabrii.spool8.samples.BankSample
+import com.gabrii.spool8.samples.SamplesException
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -18,9 +25,8 @@ import kotlinx.coroutines.CancellationException
  * So one of these is kept for as long as the FM-1 is linked, and not made anew for each call.
  */
 class LinkProjects(
-    /** The names of the samples that a standard edition's project plays, of its settings alone. Null: nobody asks. */
-    private val samplesOf: ((parts: List<ByteArray>) -> List<String>)? = null,
-    private val files: ProjectFiles = OneProjectFiles(),
+    /** The samples on a standard edition, which its projects only have the places of: [com.gabrii.spool8.samples.SampleBank.names]. */
+    private val samplesOn: suspend (Fm1Line) -> List<BankSample>,
 ) : Fm1Projects {
     /** What [list] needed of the projects, so that the next list only asks what has changed. */
     private val listed = HashMap<PartSum, ByteArray>()
@@ -33,32 +39,54 @@ class LinkProjects(
 
     private class Unanswered(val order: Order, val before: List<PartSum>)
 
-    /** Without the slots that the FM-1 can't reach, its card being out. On the SD edition, samples are their files' paths. */
+    /**
+     * Without the slots that the FM-1 can't reach, its card being out. The patterns aren't read for it, so its samples are those
+     * that the tracks' knobs pick, and on the SD edition all that the project has files for. A project's file has the exact ones.
+     */
     override suspend fun list(line: Fm1Line): List<ProjectSlot> = ProjTalk.about(line) {
-        val needed = if (fm1.isSd) listOf(Proj.NAMES) else if (samplesOf != null) listOf(0) else emptyList()
-        (0 until fm1.slots).mapNotNull { slot ->
-            val (stat, parts) = read(slot, needed, listed)
-            reached(listed.values.sumOf { it.size } + slot)
-            if (stat.isAway) return@mapNotNull null
-            val project = if (!stat.isThere) null else ProjectSummary(
-                slot = slot,
+        val needed = listOf(if (fm1.isSd) Proj.NAMES else 0)
+        val slots = (0 until fm1.slots).map { slot ->
+            read(slot, needed, listed).also { reached(listed.values.sumOf { it.size } + slot) }
+        }.filter { (stat, _) -> !stat.isAway }
+        val projects = slots.map { (stat, parts) -> projectOf(stat.slot, parts) }
+        val bank = bankFor(line, projects)
+        slots.zip(projects) { (stat, _), project ->
+            val summary = ProjectSummary(
+                slot = stat.slot,
                 bpm = stat.bpm,
                 scenes = stat.scenes.takeIf { it > 0 },
                 bytes = Proj.STORED.sumOf { stat.sums[it].length },
                 checksum = stat.mark,
-                samples = if (fm1.isSd) SampleNames.ofPart(parts[Proj.NAMES]).paths else samplesOf?.invoke(parts).orEmpty(),
+                samples = project.needs(bank).map { it.path ?: it.name },
             )
-            ProjectSlot(slot, project, stat.isOpen, stat.isUnsaved)
+            ProjectSlot(stat.slot, summary.takeIf { stat.isThere }, stat.isOpen, stat.isUnsaved)
         }
     }
 
     override suspend fun read(line: Fm1Line, slot: Int, onProgress: (Float) -> Unit): ByteArray {
         val have = HashMap<PartSum, ByteArray>()
         return ProjTalk.about(line, slot) {
+            requireSlot(slot)
             val (stat, parts) = read(slot, 0 until Proj.PARTS, have, onProgress)
             if (stat.isAway) throw ProjRefusal(ProjOp.GET, ProjCode.CARD)
             if (!stat.isThere) throw ProjectException("Project ${slot + 1} is empty, so there is nothing to save.")
-            files.fileOf(FiledProject(slot, parts, fm1.isSd, fm1.isPlaying))
+            oneProjectFile(slot, parts, fm1.isSd, fm1.isPlaying, bankFor(line, listOf(projectOf(slot, parts))))
+        }
+    }
+
+    private fun ProjTalk.projectOf(slot: Int, parts: List<ByteArray>) =
+        Loom8Project(slot, parts.slice(Proj.STORED), if (fm1.isSd) CardTables.ofPart(parts[Proj.NAMES]) else null)
+
+    /** The samples on the FM-1, when any of [projects] plays one. */
+    private suspend fun ProjTalk.bankFor(line: Fm1Line, projects: List<Loom8Project>): List<BankSample> = try {
+        if (!fm1.isSd && projects.any { it.sounds?.isOwnOnly == false }) samplesOn(line) else emptyList()
+    } catch (e: SamplesException) {
+        throw ProjectException(e.message ?: "$NAME couldn't read its samples. Try again.", cause = e)
+    }
+
+    private fun ProjTalk.requireSlot(slot: Int) {
+        if (slot !in 0 until fm1.slots) {
+            throw ProjectException("This $NAME can only save and load projects 1 to ${fm1.slots} from here.")
         }
     }
 
@@ -71,14 +99,14 @@ class LinkProjects(
         onAsked: () -> Unit,
         onProgress: (Float) -> Unit,
     ): WrittenProject {
-        val project = files.projectIn(file)
+        val from = oneProjectIn(file)
+        val project = from.projects.single()
+        val isFromSd = from.section(Loom8File.FROM_SD) != null
         var note: String? = null
         val written = put(line, slot, expected, loseChanges, onProgress) { fm1 ->
-            if (project.format > fm1.newestFormat) throw ProjRefusal(ProjOp.HELLO, ProjCode.FORMAT)
-            if (project.isFromSd == fm1.isSd) return@put project.parts
-            note = noteOf(project)
-            // (its samples' files are on no card there, and its note of the slot would be taken for one by an SD edition later)
-            if (fm1.isSd) project.parts else listOf(FiledProject.withoutSlot(project.parts[0])) + project.parts.slice(1..6) + EMPTY
+            if (project.parts[0].u32(FORMAT) > fm1.newestFormat) throw ProjRefusal(ProjOp.HELLO, ProjCode.FORMAT)
+            if (isFromSd != fm1.isSd && project.sounds?.isOwnOnly != true) note = if (isFromSd) FROM_SD else FROM_STANDARD
+            from.partsFor(fm1.isSd)
         }
         return written.copy(note = listOfNotNull(note, written.note).joinToString(" ").ifEmpty { null })
     }
@@ -89,13 +117,6 @@ class LinkProjects(
      */
     suspend fun clear(line: Fm1Line, slot: Int, expected: Long) {
         put(line, slot, expected, loseChanges = false, {}) { List(Proj.PARTS) { EMPTY } }
-    }
-
-    /** Between editions. Both keep what a project plays elsewhere. */
-    private fun noteOf(project: FiledProject): String? = when {
-        project.samples?.isEmpty() == true -> null
-        project.isFromSd -> "It comes from SPOOL-8 SD, whose samples are files on its card. Choose samples for its tracks again."
-        else -> "Its samples aren't in the file. If its tracks play the wrong ones, choose them again."
     }
 
     private suspend fun put(
@@ -121,6 +142,7 @@ class LinkProjects(
                 talk = this
                 if (fm1.version > Proj.VERSION) throw ProjectException("This SPOOL-8 is newer than the app. Update the app first.")
                 if (!fm1.canWrite) throw ProjRefusal(ProjOp.HELLO, ProjCode.DENIED)
+                requireSlot(slot)
                 val parts = partsFor(fm1)
                 val order = Order(slot, expected, projectMark(parts), parts.map(PartSum::of))
                 try {
@@ -212,6 +234,14 @@ class LinkProjects(
     companion object {
         private const val PARTS_AGAIN = 3
         private const val BEGINNINGS = 5
+
+        /** Where a project's settings say which format they have. */
+        private const val FORMAT = 4
+
+        private const val FROM_SD =
+            "It comes from $NAME SD, whose samples are files on its card. Choose samples for its tracks again."
+        private const val FROM_STANDARD =
+            "Its samples aren't in the file. If its tracks play the wrong ones, choose them again."
 
         /** Why there are no projects when [projectsOn] has no way to them. */
         const val OLDER_OVER_BLUETOOTH = "Update SPOOL-8 on the FM-1 to copy single projects over Bluetooth."
