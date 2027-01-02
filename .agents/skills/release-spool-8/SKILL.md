@@ -38,7 +38,10 @@ there, adds the release, signs and checks the list. What is published there neve
 So a mistake in a release is put right with a new one, never with other files under the same version. The folder stays at that address for good: apps
 have it built in.
 
-**The key** signs that list, so that nobody else's is taken. It is made once, by the user, in their own terminal, never by an agent:
+**The key** signs that list, so that nobody else's is taken. Until there is one, `RELEASE_KEYS` in `Signature.kt` is empty, nothing is signed, and
+the tools say so in a warning but go on. An app without a key trusts whatever gabrii.com sends it over https: whoever can write to the site could
+offer everybody a firmware of their own, which is as much as the site's own installer trusts. An app stays so until it is updated, so the key is
+best made before the first release that many people get. It is made once, by the user, in their own terminal, never by an agent:
 
 ```sh
 tools/release_key.py make /Volumes/STICK/spool-8-key.pem   # into the login keychain, and a copy to keep offline (or print it)
@@ -49,8 +52,10 @@ public half). From then on signing asks nothing while the Mac is unlocked. In pl
 Mac, an agent's too, can read the key and sign with it, and push to the site as `gh` is signed in. So the key guards against whoever gets hold of
 the site or the network, not of this Mac. `tools/release_key.py --help` says what to do when the key is lost, or may have got out. Never print or read the private half, in a terminal or in a file.
 
-Until `RELEASE_KEYS` has a key the apps would take a list that isn't signed, so none may be published: `tools/release_key.py apps` says so, and
-`tools/publish_installer.sh`, which has the app for a browser in it, stops there.
+With its line in `RELEASE_KEYS`, the next `tools/publish_installer.sh` signs the list that is there. From then on apps with the key take no list
+without it, and apps from before go on with the signed one. Publish the site in the same hour as the first APK with the key: until then that APK
+finds the list unsigned, and offers nothing. There is no way back to an empty `RELEASE_KEYS`: `tools/release_key.py apps` and the script refuse a
+source that has no key for a list that is signed already.
 
 ## Environment Defaults
 
@@ -179,14 +184,12 @@ N
 NOTES=build/notes.txt ./tools/publish_installer.sh "$VER"
 ```
 
-It prints the release's build number, the size of `releases/` against its limit, and the key that the list is signed with. From here on every app
+It prints the release's build number, the size of `releases/` against its limit, and the key that the list is signed with, or that it isn't. From here on every app
 offers the release. Ten minutes later, when GitHub's cache has let go of the list from before, check what the apps get:
 
 ```sh
-LIVE="$(mktemp -d)"
-for F in releases.json releases.sig; do curl -fsS "https://gabrii.com/spool/releases/$F" -o "$LIVE/$F"; done
-"$PYTHON" tools/release_key.py check "$LIVE/releases.json"
-cmp "$LIVE/releases.json" build/site_releases/releases.json && rm -r "$LIVE"
+"$PYTHON" tools/release_key.py check
+curl -fsS https://gabrii.com/spool/releases/releases.json | cmp - build/site_releases/releases.json && echo "the site has this list"
 ```
 
 A wrong word in the notes: the same command again with the new `NOTES`, which changes the list alone.

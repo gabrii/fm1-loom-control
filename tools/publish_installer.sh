@@ -7,8 +7,8 @@
 #   tools/publish_installer.sh 0.45 0.45-2      the firmware 0.45 with the apps of the release spool-0.45-2
 # Run ./build.sh --release VERSION, ./build.sh --card --release VERSION and clients/web/build.sh first, and publish the release spool-VERSION with
 # its APK: the page links to it.
-# The release goes into the list that the apps read, releases/ (tools/release_list.py), and that list is signed (tools/release_key.py). A new one
-# needs NOTES=FILE, what is new in it for who updates from the app, a sentence a line. What releases/ has from before is kept as it is, out of
+# The release goes into the list that the apps read, releases/ (tools/release_list.py), and that list is signed once there is a key
+# (tools/release_key.py). A new one needs NOTES=FILE, what is new in it for who updates from the app, a sentence a line. What releases/ has from before is kept as it is, out of
 # the repository that the site is in: nothing else has those files.
 # SITE_REPO and SITE_DIR put it elsewhere: another repository that is there already (a folder's path for one on this computer), and the folder
 # in it. OLD_DIR is the folder that goes on to it, none when it's empty. The apps know releases/ at gabrii.com/spool/ only: it can't move.
@@ -23,7 +23,6 @@ case "$SITE_DIR" in ""|.*|/*|*..*) echo "SITE_DIR is a folder in $SITE_REPO, not
 case "$OLD_DIR" in .*|*/*|"$SITE_DIR") echo "OLD_DIR is another folder in $SITE_REPO, not '$OLD_DIR'"; exit 1;; esac
 PY="${PYTHON:-python3}"
 [ -z "$NOTES" ] || [ -f "$NOTES" ] || { echo "no $NOTES"; exit 1; }
-"$PY" tools/release_key.py apps                          # (the one for a browser goes out with the site)
 PKG="app/build/loom-$V.fwsc"
 CARD="app/build/loom-card-$V.fwsc"
 [ -f "$PKG" ] || { echo "no $PKG: run ./build.sh --release $V first"; exit 1; }
@@ -49,6 +48,7 @@ esac
 mkdir -p build/site_releases
 [ ! -d "build/site_repo/$SITE_DIR/releases" ] || cp -R "build/site_repo/$SITE_DIR/releases/." build/site_releases/
 cp -R build/site_releases build/site_releases_before
+"$PY" tools/release_key.py apps build/site_releases/releases.json      # (the one for a browser goes out with the site)
 "$PY" tools/release_list.py add build/site_releases "$V" ${NOTES:+--notes "$NOTES"} --date "$(printf '%s\n' "$REL" | head -1)" --tag "$T"
 "$PY" tools/release_key.py sign build/site_releases/releases.json
 "$PY" tools/release_list.py check build/site_releases --before build/site_releases_before

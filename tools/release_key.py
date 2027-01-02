@@ -8,11 +8,17 @@ P-256 with SHA-256. Its private half is in this Mac's login keychain, its public
   tools/release_key.py restore COPY.pem      that copy into a keychain: another Mac's, or this one's when it lost it
   tools/release_key.py public [COPY.pem]     the lines for RELEASE_KEYS: of the keychain's keys, or of a copy
   tools/release_key.py sign RELEASES.json    signs it, into RELEASES.sig beside it, with every key of RELEASE_KEYS that is here
-  tools/release_key.py check RELEASES.json   its signature, as the app checks it
-  tools/release_key.py apps                  whether apps may be published: not while RELEASE_KEYS is empty
+  tools/release_key.py check [RELEASES.json] its signature, as the app checks it: this one's, or the one's on the site
+  tools/release_key.py apps [RELEASES.json]  whether apps may be published from here: not when the list on the site is signed already (or
+                                             this copy of it) and RELEASE_KEYS has no key for it
 
   --keychain FILE   another keychain than the login one
   --also COPY.pem   sign with this key too, one that RELEASE_KEYS has no more but apps in use still do
+
+Until there is a key, RELEASE_KEYS is empty and nothing is signed. An app without a key trusts whatever gabrii.com sends it over https: who
+can write to the site, or to GitHub's hosting of it, can offer everybody a firmware of their own, which is as much as the site's own
+installer trusts too. An app stays so until it is updated, so make the key before the first release that many people get. From the first
+signed list on, apps with a key take no other, and those without go on with it.
 
 Signing asks for no password and shows no window while the Mac is unlocked. That is also the risk: any program that runs as you on
 this Mac can read the key then. The copy is as good as the key. Nothing here ever shows the private half on the screen.
@@ -32,13 +38,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KEYS_FILE = ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Signature.kt"
+UPDATE = ROOT / "clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update"
+KEYS_FILE = UPDATE / "Signature.kt"
 SERVICE = "SPOOL-8 releases"                                  # (the keychain's name for them; the account is the key's own, name_of)
 SPKI_HEAD = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")     # (what a public key on P-256 begins with)
+NO_KEY_FOR_IT = ("the list on the site is signed already, and RELEASE_KEYS in this source's Signature.kt has no key for it: put that key's line "
+                 "back (git log; tools/release_key.py public COPY.pem). In the ten minutes after publishing, the site may still have another "
+                 "list's signature: ask again then")
 MOST_LINES = 8                                                # (Signature.kt MOST_SIGNATURES)
 
 
@@ -83,10 +95,11 @@ def app_keys():
     m = re.search(r"val RELEASE_KEYS: List<String> = listOf\((.*?)^\)", KEYS_FILE.read_text(encoding="utf-8"), re.S | re.M)
     if not m:
         fail(f"no RELEASE_KEYS in {KEYS_FILE}")
-    lines = [re.sub(r"//.*", "", x).strip() for x in m[1].splitlines()]
     keys = []
-    for x in filter(None, lines):
-        k = re.fullmatch(r'"([A-Za-z0-9+/=]+)",', x)
+    for x in (x.strip() for x in m[1].splitlines()):
+        if not x or x.startswith("//"):
+            continue
+        k = re.fullmatch(r'"([A-Za-z0-9+/=]+)",\s*(//.*)?', x)     # (a key may have // in it)
         if not k or len(raw := base64.b64decode(k[1])) != 91 or not raw.startswith(SPKI_HEAD):
             fail(f"RELEASE_KEYS: {x!r} isn't a line of `tools/release_key.py public`")
         keys.append(k[1])
@@ -162,16 +175,18 @@ def make(copy, keychain):
 
 def sign(path, keychain, also):
     path = Path(path)
-    data = path.read_bytes()
+    sig = path.with_suffix(".sig")
     keys = app_keys()
-    if not keys and not also:
-        fail("RELEASE_KEYS is empty, so the app checks no signature yet: make a key first")
+    if not keys:
+        if also:
+            fail("RELEASE_KEYS is empty: the key's line goes there first")
+        return check(path)
+    data = path.read_bytes()
     private = [read_copy(f) for f in also]
-    if keys and sys.platform == "darwin":
+    if sys.platform == "darwin":
         private += [k for k in (stored(name_of(p), keychain) for p in keys) if k]
     if not private:
         fail("none of RELEASE_KEYS is in this keychain: tools/release_key.py restore COPY.pem")
-    sig = path.with_suffix(".sig")
     before = sig.read_text().split() if sig.exists() else []
     lines = []
     for public, key in {public_of(k): k for k in private}.items():
@@ -182,19 +197,51 @@ def sign(path, keychain, also):
     check(path)
 
 
+# ---- the list and its signatures
+
+def on_site(name):
+    """a file of releases/ on the site, or None when it isn't there. OSError: nobody knows"""
+    at = re.search(r'RELEASES_ON_THE_SITE = "(https://[^"]+/)"', (UPDATE / "ReleaseFeed.kt").read_text(encoding="utf-8"))[1]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(at + name, headers={"User-Agent": "SPOOL-8"}), timeout=20) as answer:
+            return answer.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+def published(path):
+    """a list and its signatures: of the file, or of the site"""
+    if path is None:
+        data, sig = on_site("releases.json"), on_site("releases.sig")
+    else:
+        path, beside = Path(path), Path(path).with_suffix(".sig")
+        data, sig = (f.read_bytes() if f.exists() else None for f in (path, beside))
+    return data, (sig or b"").decode(errors="replace").split()[:MOST_LINES]
+
+
+def signer(data, signatures, keys):
+    """the key whose signature is over this list, or None"""
+    return next((public for x in signatures for public in keys if fits(public, x, data)), None)
+
+
 def check(path):
-    path = Path(path)
-    data, keys = path.read_bytes(), app_keys()
-    sig = path.with_suffix(".sig")
+    try:
+        data, signatures = published(path)
+    except OSError as e:
+        fail(f"the site can't be reached: {e}")
+    name, keys = Path(path).name if path else "the site's releases.json", app_keys()
+    if data is None:
+        fail(f"no {path}" if path else "the site has no list yet")
     if not keys:
-        fail("RELEASE_KEYS is empty: the app checks no signature")
-    if not sig.exists():
-        fail(f"no {sig}")
-    for n, signature in enumerate(sig.read_text().split()[:MOST_LINES]):
-        for public in keys:
-            if fits(public, signature, data):
-                return print(f"{path.name}: signed with {name_of(public)}")
-    fail(f"{path}: none of its signatures is over this list with a key of RELEASE_KEYS")
+        return fail(NO_KEY_FOR_IT) if signatures else print(f"{name}: not signed")
+    if not signatures:
+        fail(f"{name} isn't signed, and the apps of this source take only one that is: tools/release_key.py sign")
+    public = signer(data, signatures, keys)
+    if not public:
+        fail(f"{name}: none of its signatures is over this list with a key of RELEASE_KEYS")
+    print(f"{name}: signed with {name_of(public)}")
 
 
 def fits(public, signature, data):
@@ -207,11 +254,20 @@ def fits(public, signature, data):
         return p.returncode == 0
 
 
-def apps():
-    if not app_keys():
-        fail("no app may be published yet: RELEASE_KEYS in Signature.kt is empty, so it would take a list of releases that anybody "
-             "made. tools/release_key.py make COPY.pem makes the key and says what goes there")
-    print(f"apps may be published: they know {len(app_keys())} key(s)")
+def apps(path):
+    keys = app_keys()
+    try:
+        data, signatures = published(path)
+    except OSError as e:
+        data, signatures = None, []
+        print(f"warning: the site can't be reached ({e}), so whether its list is signed already isn't known. Ask again before you publish")
+    if data is not None and signatures and not signer(data, signatures, keys):
+        fail(NO_KEY_FOR_IT)
+    if keys:
+        print(f"apps may be published: they know {len(keys)} key(s)")
+    else:
+        print("warning: nothing is signed yet, so these apps trust any list of releases that gabrii.com sends them. Make the key before many "
+              "people have them (tools/release_key.py --help)")
 
 
 def main():
@@ -221,7 +277,7 @@ def main():
     ap.add_argument("--keychain", help="another keychain than the login one")
     ap.add_argument("--also", action="append", default=[], metavar="COPY.pem", help="sign with this key too")
     a = ap.parse_args()
-    if not a.file and a.what in ("make", "restore", "sign", "check"):
+    if not a.file and a.what in ("make", "restore", "sign"):
         ap.error(f"{a.what} needs a file")
     if a.what == "make":
         make(a.file, a.keychain)
@@ -236,7 +292,7 @@ def main():
     elif a.what == "check":
         check(a.file)
     else:
-        apps()
+        apps(a.file)
 
 
 if __name__ == "__main__":

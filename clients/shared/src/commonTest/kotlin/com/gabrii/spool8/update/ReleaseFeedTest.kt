@@ -51,7 +51,7 @@ class ReleaseFeedTest {
         site.put(SignedList.TEXT.replace("\"serial\": 7", "\"serial\": 8"), SignedList.SIGNATURE)
         assertNull("the list changed", feed(keys).ask().list)
         site.put(SignedList.TEXT, null)
-        assertTrue("no signature there", feed(keys).ask().let { it.list == null && it.error != null })
+        assertEquals("no signature there", "The list of releases on the site couldn't be checked. Try again in a few minutes.", feed(keys).ask().error)
         assertTrue("nothing of it is kept", files.all.isEmpty())
     }
 
@@ -60,6 +60,20 @@ class ReleaseFeedTest {
         site.put(list(1, release(48)))
         assertEquals(1, feed().ask().list!!.serial)
         assertEquals(listOf(AT + "releases.json"), site.asked)
+    }
+
+    @Test
+    fun fromAListThatIsntSignedToOneThatIs() = test {
+        val withKey = ReleaseFeed(site, FakeFiles(), AT, listOf(SignedList.KEY))
+        val without = feed()
+        site.put(list(6, release(48)))
+        assertEquals(6, without.ask().list!!.serial)
+        assertNull("the app with a key waits for the signed one", withKey.ask().list)
+        site.put(SignedList.TEXT, SignedList.SIGNATURE)
+        assertEquals(7, withKey.ask().list!!.serial)
+        assertEquals("and the one without goes on", 7, without.ask().list!!.serial)
+        site.put(list(8, release(48)))
+        assertEquals("never back to one that isn't", 7, withKey.ask().list!!.serial)
     }
 
     @Test
