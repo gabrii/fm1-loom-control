@@ -6,6 +6,9 @@ import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition
 
+/** An update loader that was asked what it waits for takes the silence after that for a lost cable, and says so on its screen. */
+internal const val LEAVE_THE_CABLE = "The FM-1's screen may say USB LOST meanwhile: leave the cable in."
+
 private const val AGAIN = "Unplug the USB cable, plug it back in and tap Install to carry on."
 private const val UNCHANGED = "Nothing was changed on it."
 
@@ -36,14 +39,27 @@ enum class InstallProblem(internal val text: String, internal val unchanged: Str
     // An install was cut off on this FM-1, and this isn't the one
     /** [InstallException.edition] has the one that is, when it's SPOOL-8's or LOOM-8's. */
     OTHER_CUT_OFF(
-        "The install that was cut off on this FM-1 was of another firmware, and only that one can finish it. Finish it with the " +
-            "installer it came from, then come back.",
+        "The install that was cut off on this FM-1 was of another firmware, or of an older version. Only that same version can " +
+            "finish it, and a newer one may not fit: use the installer it came from only if that still has it. $LEAVE_THE_CABLE",
     ),
 
     /** Nothing tells: the person has to ([Installer.isChosen]). */
     WHICH_CUT_OFF(
         "An install on this FM-1 was cut off, and nothing here tells which. Only the same firmware can finish it: with another " +
-            "one the FM-1 may not start again.",
+            "one the FM-1 may not start again. $LEAVE_THE_CABLE",
+    ),
+
+    /** It had only its last question left. */
+    ANOTHER_FINISHED(
+        "The install that was cut off on this FM-1 is finished now. Tap Install again to get this one.",
+        unchanged = "The install that was cut off on this FM-1 is finished now, and the FM-1 runs that firmware. Tap Install again " +
+            "to get this one.",
+    ),
+
+    /** While the one that the install began on restarted. */
+    ANOTHER_FM1(
+        "Another FM-1 answers now than the one that this install began on, which waits for the rest of it. Leave only that one " +
+            "plugged in, then tap Install to carry on.",
     ),
 
     // On the way: InstallException.isInUpdateMode says whether anything was written
@@ -97,8 +113,10 @@ internal fun otherCutOff(appEnd: Int): InstallException {
         InstallProblem.OTHER_CUT_OFF,
         "the loader ends at ${appEnd.toString(16)}",
         isInUpdateMode = true,
-        message = its?.let { "The install that was cut off on this FM-1 was of the other edition. Only $it can finish it: install that one." }
-            ?: InstallProblem.OTHER_CUT_OFF.text,
+        message = its?.let {
+            "The install that was cut off on this FM-1 was of the other edition. Only $it can finish it: install that one. " +
+                LEAVE_THE_CABLE
+        } ?: InstallProblem.OTHER_CUT_OFF.text,
         edition = edition,
     )
 }

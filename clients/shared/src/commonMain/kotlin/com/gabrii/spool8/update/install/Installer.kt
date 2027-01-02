@@ -7,8 +7,10 @@ import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.fullbackup.HELPER_IDENTITY
+import com.gabrii.spool8.update.fullbackup.Helper
 import com.gabrii.spool8.update.fullbackup.LEAVE
 import com.gabrii.spool8.update.fullbackup.askHelper
+import com.gabrii.spool8.update.fullbackup.hasFirmware
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -45,7 +47,8 @@ class Installed(val identity: String, val missing: InstallException? = null)
  *
  * @param resources written once the new firmware runs, unless it says that it has them. Null for M-VAVE's own, which has none.
  * @param begun keeps what the FM-1 waits for, from just before it's told to go into its update mode until the new firmware runs.
- * @param isChosen the person said that it's this one that was cut off, after [InstallProblem.WHICH_CUT_OFF].
+ * @param isChosen the person said that it's this one that was cut off, after [InstallProblem.WHICH_CUT_OFF]. It counts for more than
+ *   what [begun] has, and less than what the FM-1 says itself.
  * @param canSendLong a fast install's messages of 4.7 KB go out whole.
  */
 class Installer(
@@ -94,19 +97,16 @@ class Installer(
             null
         } ?: fail(InstallProblem.NOT_FOUND)
 
-        if (who.text == HELPER_IDENTITY && line.askHelper() != null) {
-            // (left from a full backup that was cut off: the firmware is there, and back once the helper is sent away)
-            line.send(LEAVE)
-            line.pause(1_000)
-            if (waitFor(line, COMES_BACK) { !it.isLoader } == null) fail(InstallProblem.NOT_FOUND)
-            return install(line)
-        }
+        if (who.text == HELPER_IDENTITY) line.askHelper()?.let { return installFromHelper(line, it) }
         if (who.device != device) fail(InstallProblem.NOT_AN_FM1, who.text)
         if (who.isLoader) {
             if (who.isMvavesLoader && !firmware.isMvaves) fail(InstallProblem.FOREIGN_LOADER, who.text)
             isInUpdateMode = true
             report(InstallStep.WRITING, firmware.bytesToStage)
-            requireToFinish(waitingInstall(line, who, begun), who)
+            // (or it had only its last question left: then the FM-1 restarts into what it was given before)
+            val waiting = waitingInstall(line, who, begun, canSendLong)
+                ?: return withContext(NonCancellable) { comeBack(line, InstallProblem.ANOTHER_FINISHED) }
+            requireToFinish(waiting, who)
             return withContext(NonCancellable) {
                 remember()
                 finish(line)
@@ -122,14 +122,56 @@ class Installer(
         return withContext(NonCancellable) {
             report(InstallStep.RESTARTING_TO_UPDATE, firmware.bytesToStage)
             line.pause(RESTARTS_IN)
-            waitFor(line, 30_000) { it.isLoader && it.device == device } ?: run {
+            val loader = waitFor(line, 30_000) { it.isLoader && it.device == device } ?: run {
                 // (it may have thought better of it, and runs what it had)
                 isInUpdateMode = lastSeen?.isLoader != false
                 if (!isInUpdateMode) quietly { begun?.write(null) }
                 fail(InstallProblem.NO_LOADER, lastSeen?.text.orEmpty())
             }
+            requireTheSame(line, loader)
             finish(line)
         }
+    }
+
+    /**
+     * M-Flasher's helper. With a firmware there it was left from a full backup that was cut off, and goes when it's told to.
+     * Without one it takes any, by the same messages as a loader: with M-VAVE's bootloader an FM-1 that is sent into no firmware
+     * doesn't start again.
+     */
+    private suspend fun installFromHelper(line: Fm1Line, helper: Helper): Installed {
+        if (line.hasFirmware(helper) ?: fail(InstallProblem.NOT_FOUND)) {
+            line.send(LEAVE)
+            line.pause(1_000)
+            if (waitFor(line, COMES_BACK) { !it.isLoader } == null) fail(InstallProblem.NOT_FOUND)
+            return install(line)
+        }
+        isInUpdateMode = true
+        return withContext(NonCancellable) {
+            remember()
+            finish(line)
+        }
+    }
+
+    /**
+     * What answers after the restart may be another FM-1, plugged in while this one was away, that waits for the rest of another
+     * install. Nothing on USB tells them apart, but where [loader] ends does as far as it matters: one that ends where this
+     * firmware does can have it. Both are there a moment later, which [requireOne] sees, also while it writes.
+     */
+    private suspend fun requireTheSame(line: Fm1Line, loader: FirmwareIdentity) {
+        if (!firmware.hasOurLoader) {
+            // (M-VAVE's isn't asked)
+            repeat(10) {
+                line.pause(500)
+                requireOne(line)
+            }
+            return
+        }
+        val probe = LoaderProbe(line, canSendLong)
+        val isIt = if (loader.isMvavesLoader) false else probe.endsAt(firmware.appEnd)
+        requireOne(line)
+        if (isIt == false || probe.hasFinished) fail(InstallProblem.ANOTHER_FM1, loader.text)
+        // (one that will be made differently one day is this package's own)
+        if (isIt == null && !probe.isStrange) fail(InstallProblem.STOPPED, "it didn't say where it ends")
     }
 
     private fun requireOne(line: Fm1Line) {
@@ -137,9 +179,9 @@ class Installer(
     }
 
     private fun requireToFinish(waiting: WaitingInstall, who: FirmwareIdentity) {
-        val end = waiting.appEnd
-        if (end == null && !isChosen) fail(InstallProblem.WHICH_CUT_OFF, who.text)
-        if (end != null && end != firmware.appEnd) throw otherCutOff(end)
+        if (isChosen && !waiting.isSure) return
+        val end = waiting.appEnd ?: fail(InstallProblem.WHICH_CUT_OFF, who.text)
+        if (end != firmware.appEnd) throw otherCutOff(end)
     }
 
     private suspend fun remember() {
@@ -159,9 +201,30 @@ class Installer(
         }
     }
 
-    /** The loader writes the firmware and restarts into it, which then gets its resources. */
+    /** The loader writes the firmware and restarts into it. */
     private suspend fun finish(line: Fm1Line): Installed {
-        write(line)
+        try {
+            write(line)
+        } catch (e: LineLostException) {
+            if (!hasFinishedAlone(line)) throw e
+        }
+        return comeBack(line, InstallProblem.OTHER_IDENTITY)
+    }
+
+    /** A loader that gets no answer to its last question restarts into the firmware a minute later: an app that slept finds that. */
+    private suspend fun hasFinishedAlone(line: Fm1Line): Boolean = try {
+        line.awaitRestart(CABLE_COMES)
+        line.askIdentity(tries = 10)?.let(::isThis) == true
+    } catch (_: LineLostException) {
+        false
+    }
+
+    /** (M-VAVE's may name itself its own way, but not as another of its versions) */
+    private fun isThis(now: FirmwareIdentity): Boolean = !now.isLoader &&
+        (now.text == firmware.identity || (now.isShort && now.begins(firmware.identity)) || (firmware.isMvaves && !IS_MVAVES.matches(now.text)))
+
+    /** The new firmware starts, and gets its resources. [ifOther] is what is wrong when it isn't this one. */
+    private suspend fun comeBack(line: Fm1Line, ifOther: InstallProblem): Installed {
         report(InstallStep.RESTARTING, bytesInAll.toInt())
         line.pause(RESTARTS_IN)
         val back = waitFor(line, COMES_BACK) { !it.isLoader }
@@ -169,12 +232,10 @@ class Installer(
         if (back == null) fail(InstallProblem.NO_RETURN)
         quietly { begun?.write(null) }
         val now = settle(line, back)
-        val isIt = now.text == firmware.identity || (now.isShort && now.begins(firmware.identity))
-        // (M-VAVE's may name itself its own way, but not as another of its versions)
-        if (!isIt && (!firmware.isMvaves || IS_MVAVES.matches(now.text))) fail(InstallProblem.OTHER_IDENTITY, now.text)
+        if (!isThis(now)) fail(ifOther, now.text)
         // (SPOOL-8 tells its build too, which says more than the version in its identity)
         val told = firmware.build?.let { askForVersion(line) }
-        if (told != null && told.build != firmware.build) fail(InstallProblem.OTHER_IDENTITY, "${now.text}, build ${told.build}")
+        if (told != null && told.build != firmware.build) fail(ifOther, "${now.text}, build ${told.build}")
         return Installed(now.text, resources?.let { addResources(line, it) })
     }
 
@@ -216,7 +277,9 @@ class Installer(
         var before = -1
         var inVain = 0
         suspend fun beginAgain(): Boolean {
-            if (!firmware.hasOurLoader || line.askIdentity(tries = 2)?.isLoader != true) return false
+            if (!firmware.hasOurLoader) return false
+            val who = line.askIdentity(tries = 2) ?: return false
+            if (!who.isLoader) throw LineLostException("it restarted")
             inVain = if (furthest > before) 0 else inVain + 1
             before = furthest
             if (inVain == MOST_IN_VAIN) fail(InstallProblem.STOPPED)
@@ -231,6 +294,8 @@ class Installer(
             firmware.image, WRITTEN, idleMs, ::fail,
             isLoader = true, isFast = { isFast }, onSilence = ::beginAgain, onCompared = ::onCompared,
         ) { request ->
+            // (one that isn't finished still has its loader, and can have the right one)
+            requireOne(line)
             val from = sectorsAt
             read += request.size
             when {
@@ -335,6 +400,7 @@ class Installer(
         /** What the FM-1 needs at the least before it's there again. */
         const val RESTARTS_IN = 3_000L
         const val COMES_BACK = 40_000L
+        const val CABLE_COMES = 5_000L
 
         /** An install is begun again so often without getting further. */
         const val MOST_IN_VAIN = 3

@@ -167,7 +167,7 @@ internal suspend fun Fm1Line.serve(
 }
 
 /** The FM-1 has all it needs, and asks once more before it goes on. */
-private fun Fm1Line.answerTheEnd(request: ReadRequest): Boolean {
+internal fun Fm1Line.answerTheEnd(request: ReadRequest): Boolean {
     if (request.at != STAGED && request.at != WRITTEN) return false
     send(request.answer(SUCCESS, flag = 0))
     return true

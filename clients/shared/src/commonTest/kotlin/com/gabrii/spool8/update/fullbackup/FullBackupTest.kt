@@ -10,6 +10,7 @@ import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
 import com.gabrii.spool8.link.SessionLine
+import com.gabrii.spool8.link.le16
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.mirror.MirrorEdition
@@ -81,7 +82,7 @@ class FullBackupTest {
         checkSaved(fm1, save(fm1))
         assertEquals(1, fm1.sent(UPGRADE))
         assertEquals("the helper is asked once", 1, fm1.sent(0x12))
-        assertEquals("nothing is read twice", 2_048, fm1.sent(0x23))
+        assertEquals("nothing is read twice, but the firmware's first sector", FIRST + 2_048, fm1.sent(0x23))
         assertEquals(1, fm1.sent(0x24))
         assertEquals(1, fm1.sent(LEAVE))
         assertEquals("only who is back is asked after it", 0, fm1.toFm1.dropWhile { !it.contentEquals(LEAVE) }.drop(1).count { FakeFm1.commandOf(it) != 0x11 })
@@ -232,12 +233,12 @@ class FullBackupTest {
         assertFalse(backup.isAway)
         val larger = fm1().apply { helpersCapacity = 0x200000 }
         assertEquals(FullBackupProblem.OTHER_MEMORY, save(larger).problem())
-        assertEquals(0, larger.sent(0x23))
+        assertEquals(FIRST, larger.sent(0x23))
         assertEquals(1, larger.sent(LEAVE))
         assertNull(larger.loader)
-        val refuses = fm1().apply { memory = FakeFm1.MEMORY.copyOf(0x1000) }
+        val refuses = fm1().apply { memory = FakeFm1.MEMORY.copyOf(0x5000) }
         assertEquals(FullBackupProblem.STOPPED, save(refuses).problem())
-        assertEquals("a refusal isn't asked again", 9, refuses.sent(0x23))
+        assertEquals("a refusal isn't asked again", FIRST + 41, refuses.sent(0x23))
         assertEquals(1, refuses.sent(LEAVE))
         assertNull(refuses.loader)
     }
@@ -247,7 +248,7 @@ class FullBackupTest {
         val fm1 = fm1()
         checkSaved(fm1, save(fm1))
         leaves = fm1.messages - 4 // (then who are you, its name, all of it)
-        firstRead = leaves - 2 - 2 * 2_048
+        firstRead = leaves - 2 - 2 * (FIRST + 2_048)
         (1..firstRead + 6).toList() + (firstRead + 2_001) + (leaves - 3..fm1.messages)
     }
     private var firstRead = 0
@@ -259,7 +260,7 @@ class FullBackupTest {
         val readsBefore = fm1.sent(0x23)
         lateinit var job: Job
         fm1.cable = { n, m ->
-            if (FakeFm1.commandOf(m) == 0x23 && fm1.sent(0x23) > readsBefore + 5) job.cancel()
+            if (FakeFm1.commandOf(m) == 0x23 && fm1.sent(0x23) > readsBefore + FIRST + 5) job.cancel()
             before(n, m)
         }
         job = begin(fm1)
@@ -301,7 +302,7 @@ class FullBackupTest {
         joined.fm1s = 2
         loop.run(250_000)
         assertEquals(FullBackupProblem.MORE_THAN_ONE, ended!!.problem())
-        assertEquals("nothing is read", 0, joined.sent(0x23))
+        assertEquals("only whether it has a firmware to go back to", FIRST, joined.sent(0x23))
     }
 
     /** An install doesn't take the helper for an install that was cut off: the firmware is still there. */
@@ -323,7 +324,7 @@ class FullBackupTest {
         assertNull(found!!.getOrThrow())
         assertEquals(SPOOL8, installed!!.getOrThrow().identity)
         assertEquals(1, fm1.sent(LEAVE))
-        assertEquals("the firmware's start and its loader's", 2, fm1.sent(UPGRADE))
+        assertEquals("the firmware's start, and its loader's, which is first asked where it ends", 4, fm1.sent(UPGRADE))
     }
 
     @Test
@@ -346,6 +347,50 @@ class FullBackupTest {
             checkReads(fm1, "after message $at")
             assertEquals("message $at", if (hadHelper) 0 else 1, fm1.sent(UPGRADE))
         }
+    }
+
+    /**
+     * The helper waits there with no firmware, or half of one, since something else that wrote it was cut off. M-VAVE's bootloader
+     * starts nothing then, so the helper may not be sent away: it's the last thing that can still write one.
+     */
+    @Test
+    fun aHelperWithNoFirmwareToGoBackToStays() {
+        val blank = FakeFm1.MEMORY.copyOf().also { it.fill(-1, 0x4000, 0x5000) }
+        val half = FakeFm1.MEMORY.copyOf().also { it.fill(-1, 0x4800, 0x5000) }
+        for ((what, memory) in listOf("blank" to blank, "half" to half)) {
+            val fm1 = fm1().apply {
+                loader = HELPER_IDENTITY
+                isHelper = true
+                this.memory = memory
+            }
+            begin(fm1)
+            loop.run(100_000)
+            val error = ended!!.exceptionOrNull() as FullBackupException
+            assertEquals(what, FullBackupProblem.HALF_WRITTEN, error.problem)
+            assertEquals(what, FullBackupProblem.HALF_WRITTEN.text, error.message)
+            assertTrue(what, backup.isAway && fm1.isHelper)
+            assertEquals(what, 0, fm1.sent(LEAVE))
+
+            // and an install gives it a firmware instead
+            val new = TestPackage(SPOOL8, flash = TestFlash.of(TestPackage.noise(0x4E00, 5), savesAt = 0x9000).copyOf(0x9000))
+            val line = fm1.line()
+            var installed: Result<Installed>? = null
+            CoroutineScope(LoopDispatcher(loop)).launch { installed = runCatching { Installer(FirmwarePackage.of(new.file)).run(line) } }
+            loop.run(300_000)
+            assertEquals(what, SPOOL8, installed!!.getOrThrow().identity)
+            assertEquals(what, 0, fm1.sent(LEAVE))
+            assertTrue(what, (0x4000 until 0x9000).all { fm1.memory[it] == new.flash[it] })
+            assertTrue("$what: and no other byte", (0x9000 until FLASH_SIZE).all { fm1.memory[it] == memory[it] })
+        }
+    }
+
+    /** This one's helper answers while another FM-1 was away, and then that one is back. */
+    @Test
+    fun anotherFm1ThatComesWhileItReadsStopsIt() {
+        val fm1 = fm1()
+        fm1.cable = { _, m -> m.also { if (fm1.sent(0x23) == 200) fm1.fm1s = 2 } }
+        assertEquals(FullBackupProblem.MORE_THAN_ONE, save(fm1).problem())
+        assertTrue(fm1.sent(0x23) < 220)
     }
 
     @Test
@@ -390,7 +435,7 @@ class FullBackupTest {
         val fm1 = fm1()
         fm1.cable = { _, m -> m.also { if (fm1.sent(0x23) == 100) fm1.isHelperSilent = true } }
         assertEquals(FullBackupProblem.STOPPED, save(fm1).problem())
-        assertEquals("four tries", 103, fm1.sent(0x23))
+        // (asked now whether there is a firmware to go back to, it's the same silence, until its own five minutes are over)
         assertEquals("and it's sent away all the same", 1, fm1.sent(LEAVE))
         assertNull(fm1.loader)
         assertFalse(backup.isAway)
@@ -407,7 +452,19 @@ class FullBackupTest {
             loop.run(20)
         }
         fun line(vararg heard: ByteArray) = ReadOnlyLine(inner).also { line -> heard.forEach { hears(line, it) } }
-        fun info(kind: Byte) = Fm1Frame(0x12, "MBOOT".encodeToByteArray() + 1 + kind + 1 + ByteArray(20) + "3\u0000".encodeToByteArray()).toSysEx()
+
+        /** Asked for the firmware's first sector, it has [memory]. */
+        fun ReadOnlyLine.readsFirst(memory: ByteArray) = also { line ->
+            CoroutineScope(LoopDispatcher(loop)).launch { line.hasFirmware() }
+            for (at in 0x4000 until 0x5000 step 512) {
+                loop.run(20)
+                inner.hear(Fm1Frame(0x23, byteArrayOf(0) + le32(at.toLong()) + byteArrayOf(0, 2, 0) + memory.copyOfRange(at, at + 512)).toSysEx())
+            }
+            loop.run(20)
+            inner.forget()
+        }
+        fun info(kind: Byte) =
+            Fm1Frame(0x12, "MBOOT".encodeToByteArray() + 1 + kind + 1 + le16(0x980F) + ByteArray(18) + "3\u0000".encodeToByteArray()).toSysEx()
 
         val image = HelperPackage.LISTED.image
         val asked = Fm1Frame(0x11, ByteArray(0)).toSysEx()
@@ -428,7 +485,9 @@ class FullBackupTest {
             "its loader" to (line(FakeFm1.identityMessage("ota-SMK-37_930"), info(2)) to listOf(asked)),
             "a loader" to (line(loader).also { it.offer(HelperPackage.LISTED) } to listOf(asked, info)),
             "MIDI mode" to (line(loader, info(1)) to listOf(asked, info)),
-            "the helper" to (line(loader, info(2)) to listOf(asked, info, LEAVE) + good),
+            "the helper" to (line(loader, info(2)) to listOf(asked, info) + good),
+            "the helper with no firmware" to (line(loader, info(2)).readsFirst(ByteArray(0x5000) { -1 }) to listOf(asked, info) + good),
+            "the helper with a firmware" to (line(loader, info(2)).readsFirst(FakeFm1.MEMORY) to listOf(asked, info, LEAVE) + good),
             "a firmware after the helper" to (line(loader, info(2), FakeFm1.identityMessage(SPOOL8)) to listOf(asked)),
         )
         val never = listOf(
@@ -463,7 +522,7 @@ class FullBackupTest {
             }
         }
         // and who it was is forgotten with a restart
-        val gone = line(loader, info(2)).also { it.send(LEAVE) }
+        val gone = line(loader, info(2)).readsFirst(FakeFm1.MEMORY).also { it.send(LEAVE) }
         assertTrue(runCatching { gone.send(LEAVE) }.isFailure)
         assertTrue(runCatching { gone.send(good[0]) }.isFailure)
     }
@@ -507,5 +566,8 @@ class FullBackupTest {
 
     private companion object {
         const val SPOOL8 = "FM-1_10004704"
+
+        /** The reads of the firmware's first sector: whether there is one to go back to. */
+        const val FIRST = 8
     }
 }
