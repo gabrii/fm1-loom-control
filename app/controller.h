@@ -29,11 +29,14 @@
 #define LCP_CAP_AUTO_SNAP (1u << 3)  /* HELLO automatically starts a full snapshot */
 #define LCP_CAP_PATSONG   (1u << 4)  /* pattern & song progress notifications */
 #define LCP_CAP_SHIFT_PRM (1u << 5)  /* legacy bit (retired: Row 1 is always Top 4 encoders) */
-#define LCP_CAP_PRESETCAT (1u << 6)  /* firmware supports GET_PRESETS / PRESET_LOAD */
+#define LCP_CAP_PRESETCAT (1u << 6)  /* GET_PRESETS / PRESET_LOAD are answered (nothing uses it yet, nor those) */
 #define LCP_CAP_MENU      (1u << 7)  /* the SEL lists and questions mirrored (LCP_MSG_MENU / MENU_ROW) */
 #define LCP_CAP_MIRROR    (1u << 8)  /* the screen's values can be watched (LCP_CMD_WATCH: mirror.h) */
 #define LCP_CAP_VERSION   (1u << 9)  /* LCP_CMD_VERSION is answered: told only to an app that has the bit in its HELLO */
-#define LCP_CAP_ALL       0x3FFu
+#define LCP_CAP_THEME     (1u << 10) /* LCP_CMD_THEME is there: told only to an app that has the bit in its HELLO */
+/* All that this firmware can announce (controller.c checks it) */
+#define LCP_CAP_ALL (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_DRUM_HITS | LCP_CAP_AUTO_SNAP | LCP_CAP_PATSONG | LCP_CAP_MENU | \
+                     LCP_CAP_MIRROR | LCP_CAP_VERSION | LCP_CAP_THEME)
 
 /* Controller -> Firmware commands (0x01..0x3F) */
 enum {
@@ -41,20 +44,20 @@ enum {
     LCP_CMD_GET_STATE        = 0x02,  /* req, sections (0x7F = all) */
     LCP_CMD_SELECT_TRACK     = 0x03,  /* req, trk (0..7 or 0..AUX_MOD) */
     LCP_CMD_PRESET_STEP      = 0x04,  /* req, trk (0..7 or 0x7F=active), dir (signed 7-bit)[, snd (0..10: single drum key)] */
-    LCP_CMD_PRESET_LOAD      = 0x05,  /* req, trk, kind (1..4), id_lo, id_hi */
-    LCP_CMD_GET_PRESETS      = 0x06,  /* req, kind (1..4), eng (or 0x7F), from_lo, from_hi, count */
+    LCP_CMD_PRESET_LOAD      = 0x05,  /* req, trk, kind (1..4), id_lo, id_hi (nothing uses it yet) */
+    LCP_CMD_GET_PRESETS      = 0x06,  /* req, kind (1..4), eng (or 0x7F), from_lo, from_hi, count (nothing uses it yet) */
     LCP_CMD_PARAM_DELTA      = 0x07,  /* req, trk (or 0x7F), pid (0..7), delta (signed 7-bit) */
-    LCP_CMD_PARAM_SET        = 0x08,  /* req, trk (or 0x7F), pid (0..8), val_lo, val_hi (0..hi, as PARAM_DESC's val) */
+    LCP_CMD_PARAM_SET        = 0x08,  /* req, trk (or 0x7F), pid (0..9), val_lo, val_hi (0..hi, as PARAM_DESC's val) */
     LCP_CMD_SCENE_SELECT     = 0x09,  /* req, scene (0..31), flags (bit0=create, bit1=now) */
     LCP_CMD_SCENE_CREATE     = 0x0A,  /* req, scene (0..31), flags (bit0=switch) */
     LCP_CMD_SCENE_PAGE       = 0x0B,  /* req, page (0, 1, or 0x7F=toggle) */
-    LCP_CMD_TRANSPORT_SET    = 0x0C,  /* req, mode (0=stop,1=play,2=cont,3=song,4=toggle) */
+    LCP_CMD_TRANSPORT_SET    = 0x0C,  /* req, mode (0=stop,1=play,2=cont,4=toggle; 3: LCP_ERR_UNSUP) */
     LCP_CMD_RECORD_SET       = 0x0D,  /* req, mode (0=off,1=live,2=step_arm,3=toggle) */
     LCP_CMD_PANIC            = 0x0E,  /* req */
     LCP_CMD_TEMPO_SET        = 0x0F,  /* req, bpm_x10_lo, bpm_x10_hi */
     LCP_CMD_MUTE_SET         = 0x10,  /* req, kind (0=note[0..9,13],1=mix,2=solo,3=knote,4=kmix), trk, sub, val */
     LCP_CMD_PATTERN_SELECT   = 0x11,  /* req, trk (0..9,12,13 or 0x7F), pat (0..7 or 0x7F=none) */
-    LCP_CMD_SONG_SLOT_SELECT = 0x12,  /* req, slot (0..63) */
+    LCP_CMD_SONG_SLOT_SELECT = 0x12,  /* req, slot (0..63) (nothing uses it yet) */
     LCP_CMD_BYE              = 0x13,  /* req */
     LCP_CMD_DRUM_STEPS_GET   = 0x14,  /* req, trk (0..7), sound (0..10 or 0x7F=all), page (0..15) */
     LCP_CMD_DRUM_STEP_TOGGLE = 0x15,  /* req, trk (0..7), sound (0..10), step_lo, step_hi */
@@ -79,7 +82,14 @@ enum {
                                        * With the slot alone: 0 ends the mirror, 1 starts it (no chunk watched yet), 2
                                        * and more ask for its clock and sums (nothing else changes); each answered with
                                        * MIRROR_INFO, whose slots are 0 while the mirror is off */
-    LCP_CMD_VERSION          = 0x21   /* req — answered with LCP_MSG_VERSION, a session or not */
+    LCP_CMD_VERSION          = 0x21,  /* req — answered with LCP_MSG_VERSION, a session or not */
+    LCP_CMD_THEME            = 0x22   /* req, op. 0..23, up to 3 x (lo7, mid7, hi2): that word of the theme on screen and
+                                       * those after it, drawn at once and kept nowhere: till another theme is picked, or
+                                       * the app says BYE or is gone. 0x40 + slot (0..2): the theme on screen is that
+                                       * slot's from now on, in the flash. 0x50: the changes dropped. 0x60 + slot:
+                                       * answered with LCP_MSG_THEME. The words: LCP_MSG_THEME. Refused: RANGE (no such
+                                       * slot, color share or letter: none of its words is taken), EMPTY (a theme to keep
+                                       * without a name), STATE (words without a HELLO; the flash did not take it) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -98,9 +108,9 @@ enum {
     LCP_MSG_MUTE_STATE       = 0x4A,  /* rev, nlo, nhi, slo, shi, mx0, mx1, mx2, kmlo, kmhi, kxlo, kxhi */
     LCP_MSG_TRACK_METERS     = 0x4B,  /* seq7, p0..p7 (0..127 logarithmic -48..+6 dB) */
     LCP_MSG_DRUM_HITS        = 0x4C,  /* trk, mask_lo, mask_hi (11-bit kit hit mask) */
-    LCP_MSG_PRESET_LIST      = 0x4D,  /* req, kind, total_lo, total_hi, from_lo, from_hi, count, entries... */
+    LCP_MSG_PRESET_LIST      = 0x4D,  /* req, kind, total_lo, total_hi, from_lo, from_hi, count, entries... (nothing uses it yet) */
     LCP_MSG_PATTERN_STATE    = 0x4E,  /* rev, p0..p7, c0..c7 (0x7F=no cue), u0..u9 (64-bit pat-used mask) */
-    LCP_MSG_SONG_STATE       = 0x4F,  /* rev, len, loop, song_on, pos, rep, slot_scene */
+    LCP_MSG_SONG_STATE       = 0x4F,  /* rev, len, loop, song_on, pos, rep, slot_scene (nothing uses it yet) */
     LCP_MSG_DRUM_STEPS       = 0x50,  /* rev, trk, sound (0..10 or 0x7F=all 11x3B), page, len2, mask... */
     LCP_MSG_PLAYHEAD         = 0x51,  /* trk, step_lo, step_hi (0x7F,0x7F=stopped) */
     LCP_MSG_TRACK_STEPS      = 0x52,  /* rev, trk, page, len2, step_m3, tail_m3, held_m3 */
@@ -120,9 +130,14 @@ enum {
                                        * what was sent of it, 0x7FFFF nothing yet, the two shifted right by the ask's
                                        * slot & 7: controller.c mir_sum, mir_hash), then the ask's slot.
                                        * Where the app's own differ, a message was lost: it asks again */
-    LCP_MSG_VERSION          = 0x59   /* req, build_lo, build_hi (app.h SPOOL_BUILD), interface (SPOOL_INTERFACE), edition
+    LCP_MSG_VERSION          = 0x59,  /* req, build_lo, build_hi (app.h SPOOL_BUILD), interface (SPOOL_INTERFACE), edition
                                        * (0 standard, 1 SD card), nlen, name..., vlen, version... A later firmware may
                                        * say more after these: an app skips what it doesn't know */
+    LCP_MSG_THEME            = 0x5A   /* slot, 24 x (lo7, mid7, hi2): the theme there. Words 0..9 background, panel, panel 2,
+                                       * line, faint, dim, text, past steps, recording, the project's ink; 10..17 the
+                                       * tracks' inks: RGB565; 18 the ink's share in a tint, and << 8 in a half tint, 0..16
+                                       * each; 19..23 its name, two letters a word (the first in the low byte), 0 after
+                                       * the last of less than ten */
 };
 
 /* ACK / ERROR status codes */

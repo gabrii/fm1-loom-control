@@ -34,7 +34,7 @@ changes its questions now and then: where one reads differently, what the app do
     SPOOL-8 puts your M-VAVE FM-1 on your phone or tablet: its screen, its knobs, its tracks and its steps, large and live while you play.
 
     WHAT YOU NEED
-    • An M-VAVE FM-1 with the SPOOL-8 firmware, made from Charles Vestal's LOOM-8. You install it once, from a computer, at gabrii.com/spool. The page backs up your projects first.
+    • An M-VAVE FM-1 with the SPOOL-8 firmware, made from Charles Vestal's LOOM-8. Install it from the app with a USB cable, or from a computer at gabrii.com/spool. Both back up your projects first.
     • Bluetooth, or a USB cable.
     Without an FM-1 you can look around and read the guide, but there is nothing to control.
 
@@ -68,7 +68,7 @@ it empty.
 
 **Release notes** of the first version
 
-    The first version on Google Play. It needs the SPOOL-8 firmware of the same version on your FM-1: gabrii.com/spool
+    The first version on Google Play. It needs the SPOOL-8 firmware on your FM-1, and can install it with a USB cable. More at gabrii.com/spool
 
 ### Pictures
 
@@ -119,15 +119,15 @@ an address by what it's used for, such as finding out where somebody is, and the
 
 - What it is for:
 
-      The app links a hardware synthesizer (M-VAVE FM-1, over Bluetooth LE MIDI or USB MIDI) with a USB MIDI controller (Akai APC Key 25 MK2). The service carries notes, knob turns and pad lights between them, live. It starts when the user opens the app and links a device, shows as a notification, and ends with Stop Bridge, there or in the app.
+      The app links a hardware synthesizer (M-VAVE FM-1, over Bluetooth LE MIDI or USB MIDI) with a USB MIDI controller (Akai APC Key 25 MK2). The service carries notes, knob turns and pad lights between them, live. When the user leaves the app in the middle of an install, a backup or a copy of a project, it finishes that. It starts when the user opens the app and links a device, or begins one of those, shows as a notification, and ends with Stop Bridge, there or in the app.
 
 - If the system starts it later:
 
-      The controller stays silent and dark: what the user plays on it doesn't reach the synthesizer.
+      The controller stays silent and dark: what the user plays on it doesn't reach the synthesizer. An install can be cut off when the user leaves the app.
 
 - If the system interrupts it:
 
-      The music stops responding in the middle of a performance: keys and pads do nothing, and a note that is held can go on sounding.
+      The music stops responding in the middle of a performance: keys and pads do nothing, and a note that is held can go on sounding. An install, a backup or a copy is cut off and has to be started again.
 
 - Video: a link to one on YouTube, unlisted is fine. Google wants to see the device linked inside the app, not in Android's settings, and
   then used. About 45 seconds, phone, FM-1 and APC in one picture:
@@ -154,5 +154,6 @@ an address by what it's used for, such as finding out where somebody is, and the
 
 - **The name.** LOOM-8 is Charles Vestal's project, and Google takes apps down that could be mistaken for somebody else's. SPOOL-8 is a name
   of its own, and the description says what it is made from: keep both so.
-- **The pictures and texts** go with app 0.18.0. Look at them again when the app's first screen changes. What they say of the internet, backups
-  and projects is true from the first app that installs the firmware: change the listing with that one, not before.
+- **The pictures**: look at them again when the app's first screen changes.
+- **The texts** are of the app that installs the firmware and keeps backups and projects: change the listing when that one is published, not
+  before.

@@ -15,7 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.ApcUi
 import com.gabrii.spool8.engine.BleConnectionState
@@ -74,11 +73,13 @@ fun SpoolApp(
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     hub: SpoolHub? = null,
+    /** The app's ground became light, or dark again: what the system draws over it has to follow. */
+    onLightGround: (Boolean) -> Unit = {},
 ) {
     Spool8Theme {
         InWindow {
             CompositionLocalProvider(LocalScreenEdges provides screenEdges()) {
-                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn, hub)
+                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn, hub, onLightGround)
             }
         }
     }
@@ -94,12 +95,14 @@ private fun SpoolScreens(
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     hub: SpoolHub?,
+    onLightGround: (Boolean) -> Unit,
 ) {
     val dashboard by (svc?.dashboardState ?: noDashboard).collectAsState()
     val connection by (svc?.connectionState ?: noConnection).collectAsState()
     // (a state of its own for each: the session's would begin with what there was without one)
     val config by key(svc) { (svc?.config ?: noConfig).collectAsState() }
-    val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
+    val palette = remember(dashboard.theme) { spoolPaletteFor(dashboard.theme) }
+    LaunchedEffect(palette.isLight) { onLightGround(palette.isLight) }
     val isLarge = LocalWindowForm.current.isLarge
     val isApcShown = isLarge && config.showPads
     DisposableEffect(svc, isApcShown) {
@@ -107,6 +110,7 @@ private fun SpoolScreens(
         onDispose { if (isApcShown) svc?.setApcShown(false) }
     }
 
+    // (while a full backup goes back, its page takes this and does nothing: PuttingBackFully)
     BackHandler(enabled = app.showGuide || app.showUpdate || app.activeOverlayTab != null) {
         if (app.showGuide) {
             app.showGuide = false
@@ -165,17 +169,7 @@ private fun SpoolScreens(
         actions = ShortcutActions(
             onPress = { note, down -> svc?.pressApc(note, down) },
             onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
-            onClose = {
-                if (mustStay) {
-                    // (nothing closes its page)
-                } else if (isOverlaid) {
-                    app.showGuide = false
-                    app.showUpdate = false
-                    app.activeOverlayTab = null
-                } else if (dashboard.menu != null) {
-                    svc?.withEngine { menuBack() }
-                }
-            },
+            onClose = rememberGoBack(),
         ),
     )
 
@@ -194,8 +188,6 @@ private fun SpoolScreens(
         if (!connection.bridgeStopped) svc?.refreshUsbDevices()
     }
 
-    // (a screen reader would go through both, the panel and what's under it)
-    val underPanel = if (isOverlaid) Modifier.clearAndSetSemantics {} else Modifier
     val signAction = remember(sign) { sign?.let { UpdateSignAction(it) { app.showUpdate = true } } }
     Box(modifier = Modifier.fillMaxSize().then(keyboard)) {
         CompositionLocalProvider(LocalUpdateSign provides signAction) { SpoolDashboardScreen(
@@ -231,7 +223,7 @@ private fun SpoolScreens(
                 onShowApc = { shown -> svc?.updateConfig { it.copy(showPads = shown) } },
                 onTurnKnob = { knob, clicks -> svc?.turnKnob(knob, clicks) },
             ),
-            modifier = underPanel,
+            modifier = Modifier.silentWhen(isOverlaid || dashboard.menu != null),
             mirror = MirrorPlace(
                 onShow = { shown -> svc?.updateConfig { it.copy(showFm1Screen = shown) } },
                 message = if (mirrorMessage == null) null else { place -> MirrorMessage(mirrorMessage, place) },
@@ -274,7 +266,7 @@ private fun SpoolScreens(
                     onBack = { svc?.withEngine { menuBack() } },
                     onClose = { svc?.withEngine { menuClose() } },
                     onConfirm = { svc?.withEngine { menuConfirm() } },
-                    modifier = underPanel,
+                    modifier = Modifier.silentWhen(isOverlaid),
                 )
             }
         }
@@ -330,7 +322,7 @@ private fun SpoolScreens(
 
         if (app.showGuide) {
             SpoolGuideOverlay(
-                themeIx = dashboard.themeIx,
+                theme = dashboard.theme,
                 initialTabIndex = app.lastGuideTabIndex,
                 initialActionIndex = app.lastGuideActionIndex,
                 onSelectionChanged = { tabIdx, actionIdx ->

@@ -2,6 +2,8 @@ package com.gabrii.spool8.engine
 
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.protocol.LcpConstants.Rgb8
+import com.gabrii.spool8.theme.FmTheme
+import com.gabrii.spool8.theme.Themes
 
 enum class LinkStatus {
     LINKING,
@@ -128,12 +130,13 @@ data class MenuUi(
 const val BATTERY_USB = 4
 
 data class SpoolDashboardState(
-    val themeIx: Int = 2,
+    /** What the app is colored by: the FM-1's theme, or the one that the settings name. */
+    val theme: FmTheme = Themes.BW.theme,
     val linkStatus: LinkStatus = LinkStatus.OFFLINE,
     val fwVersion: String = "",
     val rxCount: Long = 0L,
     val headerTrackText: String = "T1",
-    val headerTrackBgRgb: Rgb8 = LcpConstants.FM_THEMES[2].ink[0],
+    val headerTrackBgRgb: Rgb8 = Themes.BW.theme.ink[0],
     /** What the track plays now, 0 to 1, as the meter beside its number shows it. */
     val headerMeter: Float = 0f,
     /** The FM-1's button that the page is under, or "" for a page this app doesn't know. */
@@ -148,10 +151,10 @@ data class SpoolDashboardState(
     val headerDrum: HeaderPillUi? = null,
     val headerSoundText: String = "kit",
     val headerEngineText: String = "kit",
-    val modePill: HeaderPillUi = HeaderPillUi("SCNS 1", LcpConstants.FM_THEMES[2].panel, LcpConstants.FM_THEMES[2].dim),
-    val susPill: HeaderPillUi = HeaderPillUi("SUS", LcpConstants.FM_THEMES[2].panel, LcpConstants.FM_THEMES[2].faint),
-    val recPill: HeaderPillUi = HeaderPillUi("REC", LcpConstants.FM_THEMES[2].panel, LcpConstants.FM_THEMES[2].faint),
-    val playPill: HeaderPillUi = HeaderPillUi(PLAY, LcpConstants.FM_THEMES[2].panel, LcpConstants.FM_THEMES[2].faint),
+    val modePill: HeaderPillUi = HeaderPillUi("SCNS 1", Themes.BW.theme.panel, Themes.BW.theme.dim),
+    val susPill: HeaderPillUi = HeaderPillUi("SUS", Themes.BW.theme.panel, Themes.BW.theme.faint),
+    val recPill: HeaderPillUi = HeaderPillUi("REC", Themes.BW.theme.panel, Themes.BW.theme.faint),
+    val playPill: HeaderPillUi = HeaderPillUi(PLAY, Themes.BW.theme.panel, Themes.BW.theme.faint),
     val sceneText: String = "S—",
     val sceneActiveHighlight: Boolean = false,
     val bpmText: String = "120.0",
@@ -174,7 +177,7 @@ data class SpoolDashboardState(
 ) {
     companion object {
         private fun defaultTracks(): List<TrackRowUi> {
-            val th = LcpConstants.FM_THEMES[2]
+            val th = Themes.BW.theme
             return (1..8).map { t ->
                 TrackRowUi(
                     trackNumber = t,
@@ -198,7 +201,7 @@ data class SpoolDashboardState(
         )
 
         private fun defaultKnobs(offset: Int, names: List<String>): List<KnobCellUi> {
-            val ink = LcpConstants.FM_THEMES[2].ink[0]
+            val ink = Themes.BW.theme.ink[0]
             return names.mapIndexed { i, nm ->
                 KnobCellUi(
                     index = offset + i + 1,

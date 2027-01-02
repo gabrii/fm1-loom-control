@@ -975,7 +975,7 @@ STR = dict(STRS_CORE + STRS_CARD + STRS_OPT)
 # or only a few bytes to gain
 PLAIN = {"C909", "NAME", "CPU_TEXT", "LOOM-8 SD", "SPOOL-8", "SPOOL-8 SD", "replaces projects, presets", "loading", "no sample", "as amp",
          "out low cut", "NO CARD", "partial backup", "instruments", "samples", "slice", "KEYS play", "pattern", "SAMPLER",
-         "Play, count-in"}
+         "Play, count-in", "tape deck", "blueprint"}
 PACKED = r"\b(?:nm_at|TXT|T)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"                 # a packed text, in the C
 READ = re.compile(rf"(?P<a>{PACKED})\s*\[|(?:[(,=!&|?:;{{}}]|\breturn)\s*\*\s*(?P<b>{PACKED})|"
                   rf"\b(?:str|mem)\w+\((?:[^()]*,)?\s*(?P<c>{PACKED})")                 # ... read by the character

@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +44,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabrii.spool8.engine.AmountUi
 import com.gabrii.spool8.engine.OptionsUi
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import kotlin.math.abs
 import kotlin.math.max
@@ -99,7 +100,9 @@ internal fun Picker(
         modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.6f))
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            .onBareTap(onDismiss)
+            // (a screen reader's way out of a slider)
+            .semantics { contentDescription = "Close"; onClick { onDismiss(); true } },
     ) {
         Box(
             Modifier
@@ -108,7 +111,7 @@ internal fun Picker(
                 .clip(RoundedCornerShape(10.dp))
                 .background(palette.panel)
                 // (a tap beside the slider is not one outside)
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
+                .onBareTap {},
             propagateMinConstraints = true, // (as wide as the value's place: a picked name's row too)
         ) {
             if (amount != null) {
@@ -289,7 +292,7 @@ private fun AmountSlider(
                 at = if (at < 0) null else (cap + at / most.toFloat() * (size.width - h)) / size.width,
                 isBipolar = isBipolar || amount.isAroundZero,
                 track = palette.panel2,
-                fill = if (held) Color.White else accent,
+                fill = if (held) palette.bright else accent,
                 height = h,
                 roundTo = true,
             )
@@ -349,7 +352,7 @@ internal fun DrawScope.amountBar(
 @Preview(widthDp = 915, heightDp = 412)
 @Composable
 fun PickerSliderPreview() {
-    val palette = spoolPaletteFor(2)
+    val palette = spoolPaletteFor(Themes.BW.theme)
     Spool8Theme {
         Picker(
             OptionsUi(0x44, 64, emptyList(), AmountUi(127, "0%", "100%")), "cutoff", "50%",

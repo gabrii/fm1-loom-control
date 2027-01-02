@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
@@ -98,17 +97,21 @@ fun MenuScreen(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(state.themeIx) { spoolPaletteFor(state.themeIx) }
+    val palette = remember(state.theme) { spoolPaletteFor(state.theme) }
     var tapped by remember(menu.gen, menu.isQuestion) { mutableStateOf<Tapped?>(null) }
+    val at = tapped
+    val options = state.options
+    val row = at?.let { menu.rows.getOrNull(it.row) }
+    val isPicking = at != null && row != null && options?.row == at.row
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bg)
             // (nothing behind the list is tapped through it)
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = {}),
+            .onBareTap {},
     ) {
         val edges = LocalScreenEdges.current
-        Column(modifier = Modifier.fillMaxSize().screenPadding(edges)) {
+        Column(modifier = Modifier.fillMaxSize().silentWhen(isPicking).screenPadding(edges)) {
             if (menu.isQuestion) {
                 Question(menu.title, palette, onYes = onConfirm, onNo = onBack)
                 return@Column
@@ -146,10 +149,7 @@ fun MenuScreen(
                 }
             }
         }
-        val at = tapped
-        val options = state.options
-        val row = at?.let { menu.rows.getOrNull(it.row) }
-        if (at != null && row != null && options?.row == at.row) {
+        if (isPicking) {
             Picker(
                 options, row.name, row.value, at, palette.text, palette,
                 onPick = { onPick(at.row, it) },

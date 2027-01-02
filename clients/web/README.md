@@ -18,7 +18,7 @@ nothing else.
 - **The first time**, press `ALLOW MIDI` and say yes to the browser. It remembers that, and links by itself from then on.
 - **Bluetooth** has to be chosen again after the page is loaded again: `CHOOSE FM-1` in Devices opens the browser's own list. While
   the page is open the link comes back by itself.
-- **It goes on in the background**, behind other tabs and windows, as long as the page is open.
+- **It goes on in the background**, behind other tabs and windows, as long as the page is open. Keep it in view while it installs.
 - **As an app**: the browser's Install button puts it in a window of its own. It opens without a network after the first visit.
 - **On Windows** only one program at a time can use a MIDI device: close the DAW if the FM-1 or the APC doesn't show.
 - Keyboard: `Space` play, `R` record, `1`–`8` tracks, arrows and `Shift` as on the APC, `Esc` closes. The right mouse button keeps a
