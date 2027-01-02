@@ -2,6 +2,8 @@ package com.gabrii.spool8.update
 
 import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.update.install.BegunInstall
+import com.gabrii.spool8.update.install.BegunInstalls
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
@@ -16,8 +18,8 @@ internal data class CutOffInstall(val edition: MirrorEdition, val release: Relea
 }
 
 /**
- * The installs that were begun and didn't end, one of an edition, kept in [files]: an FM-1 that waits for the rest of one doesn't
- * say which, and the other edition's could leave it unable to start.
+ * The installs that were begun and didn't end, one of an edition, kept in [files]: an FM-1 that waits for the rest of one may
+ * not say which, and the other edition's could leave it unable to start.
  */
 internal class CutOffInstalls(private val files: FileStore) {
     @Volatile
@@ -32,6 +34,13 @@ internal class CutOffInstalls(private val files: FileStore) {
 
     suspend fun remove(edition: MirrorEdition) {
         if (all().any { it.edition == edition }) keep(all().filter { it.edition != edition })
+    }
+
+    /** For the installer, which knows when the FM-1 begins to wait for [install], and when it doesn't any more. */
+    fun of(install: CutOffInstall): BegunInstalls = object : BegunInstalls {
+        /** (which one the FM-1 waits for is settled before the installer runs) */
+        override suspend fun read(): BegunInstall? = null
+        override suspend fun write(begun: BegunInstall?) = if (begun != null) add(install) else remove(install.edition)
     }
 
     private suspend fun keep(new: List<CutOffInstall>) {

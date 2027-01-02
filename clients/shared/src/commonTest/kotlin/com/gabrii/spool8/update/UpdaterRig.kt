@@ -26,6 +26,9 @@ import com.gabrii.spool8.net.Fetcher
 import com.gabrii.spool8.projects.ProjectSummary
 import com.gabrii.spool8.samples.BankSample
 import com.gabrii.spool8.samples.SampleBank
+import com.gabrii.spool8.update.install.APP
+import com.gabrii.spool8.update.install.BegunInstall
+import com.gabrii.spool8.update.install.BegunInstalls
 import com.gabrii.spool8.update.install.FirmwareIdentity
 import com.gabrii.spool8.update.install.FirmwarePackage
 import com.gabrii.spool8.update.install.FirmwareResources
@@ -35,7 +38,9 @@ import com.gabrii.spool8.update.install.InstallProgress
 import com.gabrii.spool8.update.install.InstallStep
 import com.gabrii.spool8.update.install.Installed
 import com.gabrii.spool8.update.install.LoomIdentity
+import com.gabrii.spool8.update.install.SECTOR
 import com.gabrii.spool8.update.install.TestPackage
+import com.gabrii.spool8.update.install.WaitingInstall
 import com.gabrii.spool8.update.install.firmwareOf
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
@@ -122,8 +127,12 @@ internal suspend fun EngineLoop.sleep(ms: Long) = suspendCancellableCoroutine { 
     postDelayed(LoopTask { if (waiting.isActive) waiting.resume(Unit) }, ms)
 }
 
-/** The site's releases folder: packages that the app's own checks take. */
-internal class ReleaseSite : Fetcher {
+/** Where the app's part of each edition ends in the FM-1's flash. */
+internal const val STANDARD_ENDS = 0x97000
+internal const val CARD_ENDS = 0xAD000
+
+/** The site's releases folder: packages that the app's own checks take, as large as the real ones only when [isRealSize]. */
+internal class ReleaseSite(private val isRealSize: Boolean = false) : Fetcher {
     val files = mutableMapOf<String, ByteArray>()
     val asked = mutableListOf<String>()
     var isOffline = false
@@ -147,8 +156,10 @@ internal class ReleaseSite : Fetcher {
             val identity = (if (isCard) "FM-1_1600" else "FM-1_1000") + version.substringAfter('.').substringBefore('-') + "00"
             val at = "$version/${edition.name.lowercase().replace("_", "-")}"
             val own = if (!sounds) emptyList() else if (isCard) listOf("kick.wav", "orch hit.wav") else listOf("bank")
+            val sectors = ((if (isCard) CARD_ENDS else STANDARD_ENDS) - APP) / SECTOR
+            val flash = TestPackage.flashOf(identity, if (isRealSize) sectors else TestPackage.SECTORS, build)
             return EditionFiles(
-                firmware = host("$at.fwsc", TestPackage(identity, resources = resources).file),
+                firmware = host("$at.fwsc", TestPackage(identity, flash, resources = resources).file),
                 resources = host("$at.res", resources),
                 core = host("$at.wasm", byteArrayOf(1, 2, 3)),
                 sounds = own.map { SoundFile(it, host("$at-${it.substringBefore('.').replace(" ", "-")}.bin", it.encodeToByteArray())) },
@@ -190,6 +201,7 @@ internal class FakeAccess(private val loop: FakeLoop, private val onTaken: () ->
     val uses = mutableListOf<LineUse>()
     var open = 0
     var isBusy = false
+    var fm1s = 1
     var onUse: () -> Unit = {}
 
     override suspend fun <T> use(use: LineUse, work: suspend Fm1Line.() -> T): T {
@@ -214,6 +226,7 @@ internal class FakeAccess(private val loop: FakeLoop, private val onTaken: () ->
 
     private inner class Line : Fm1Line {
         override val transport get() = this@FakeAccess.transport.value
+        override val fm1s get() = this@FakeAccess.fm1s
         override fun nowMs() = loop.nowMs()
         override fun send(message: ByteArray) = error("only the installer's own sends")
         override suspend fun next(timeoutMs: Long): ByteArray? = null.also { loop.sleep(timeoutMs) }
@@ -236,8 +249,11 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
     /** One from before the version message tells only its version. */
     var tellsBuild = true
 
-    /** What an FM-1 in its update mode says of the install it waits for. */
-    var waitsFor: MirrorEdition? = null
+    /** What an FM-1 in its update mode says of the install it waits for: where that firmware ends. */
+    var waitsFor: Int? = null
+
+    /** That the last install was the one that was cut off, when the FM-1 doesn't say it. */
+    var isChosen = false
 
     /** Each install that was asked for, by the package's identity. */
     val installs = mutableListOf<String>()
@@ -269,17 +285,20 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
         return if (tellsBuild) all else all.copy(build = null, interfaceNumber = null, edition = null)
     }
 
-    override suspend fun editionBegun(line: Fm1Line): MirrorEdition? {
+    override suspend fun waiting(line: Fm1Line): WaitingInstall? {
         check(fm1.isTaken.value && runs == "ota-FM-1_900")
-        return waitsFor
+        return WaitingInstall(waitsFor, null)
     }
 
     override suspend fun install(
         line: Fm1Line,
         firmware: FirmwarePackage,
         resources: FirmwareResources,
+        begun: BegunInstalls,
+        isChosen: Boolean,
         onProgress: (InstallProgress) -> Unit,
     ): Installed {
+        this.isChosen = isChosen
         check(line.transport == ActiveFm1Transport.USB && fm1.isTaken.value)
         job = currentCoroutineContext()[Job]
         installs += firmware.identity
@@ -288,11 +307,14 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
             runs = "ota-FM-1_900"
         }
         return withContext(NonCancellable) {
+            begun.write(BegunInstall(firmware.identity, firmware.edition, firmware.version, firmware.appEnd, firmware.sha256))
             for (step in listOf(InstallStep.RESTARTING_TO_UPDATE, InstallStep.WRITING)) go(line, step, onProgress)
             go(line, InstallStep.RESTARTING, onProgress) {
                 runs = comesBackAs ?: firmware.identity
                 isSpool8 = true
             }
+            if (runs!!.startsWith("ota-")) throw InstallException(InstallProblem.NO_RETURN, isInUpdateMode = true)
+            begun.write(null)
             if (missing == null) go(line, InstallStep.RESOURCES, onProgress)
             Installed(runs!!, missing)
         }

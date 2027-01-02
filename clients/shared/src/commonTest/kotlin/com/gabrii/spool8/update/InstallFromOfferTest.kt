@@ -12,7 +12,6 @@ import com.gabrii.spool8.link.LoopDispatcher
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.midi.MidiDeviceDesc
 import com.gabrii.spool8.mirror.MirrorEdition
-import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.install.FakeFm1
 import com.gabrii.spool8.update.install.InstallProblem
 import com.gabrii.spool8.update.install.LoomIdentity
@@ -25,7 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 class InstallFromOfferTest {
     private val rig = SessionRig().start()
     private val fm1 = FakeFm1(rig.loop, runs = "FM-1_10004800")
-    private val site = ReleaseSite()
+    private val site = ReleaseSite(isRealSize = true)
     private val store = MemoryStore()
     private val library = FileLibrary(store, now = { 0 }, sum = { sha256Hex(it) })
     private val backup = FakeBackup()
@@ -38,25 +37,14 @@ class InstallFromOfferTest {
     private var id = 10
 
     init {
-        rig.usb.onSent = { device, message ->
-            if (device == plugged && message.getOrNull(5)?.toInt() == LcpConstants.CMD_VERSION && fm1.loader == null) {
-                rig.usb.says(device, 0, version())
-            } else if (device == plugged) {
-                fm1.hear(message)
-            }
+        rig.usb.onSent = { device, message -> if (device == plugged) fm1.hear(message) }
+        fm1.ownWords = {
+            val loom = LoomIdentity.of(fm1.runs)!!
+            FakeFm1.versionMessage(loom.version!!, loom.version.substringAfter('.').toInt(), loom.edition == MirrorEdition.SD_CARD)
         }
         fm1.onSaid = { message -> plugged?.let { rig.usb.says(it, 0, message) } }
         fm1.onLinkChanged = ::follow
         follow()
-    }
-
-    /** MSG_VERSION, from the identity: its build is its version's second number. */
-    private fun version(): ByteArray {
-        val loom = LoomIdentity.of(fm1.runs)!!
-        val version = loom.version!!
-        val head = byteArrayOf(0xF0.toByte(), 0x7D, 0x4C, 0x50, 1, LcpConstants.MSG_VERSION.toByte(), 1)
-        return head + version.substringAfter('.').toByte() + 0 + 1 + loom.edition.ordinal.toByte() +
-            7 + "SPOOL-8".encodeToByteArray() + version.length.toByte() + version.encodeToByteArray() + 0xF7.toByte()
     }
 
     private fun follow() {
@@ -112,5 +100,27 @@ class InstallFromOfferTest {
         install(300_000)
         assertEquals(UpdateStep.DONE, updater.state.value.work?.step)
         assertEquals("FM-1_10004900", fm1.runs)
+    }
+
+    /** What another phone began: the FM-1 tells which edition it was, and is given no other. */
+    @Test
+    fun andWhenAnotherPhoneBeganIt() {
+        fm1.loader = "ota-FM-1_900"
+        fm1.loadersEnd = CARD_ENDS
+        follow()
+        rig.loop.run(20_000)
+        val state = updater.state.value
+        assertEquals(listOf(MirrorEdition.SD_CARD), state.editions)
+        assertFalse(state.mustSayEdition)
+        assertNull(state.whyNot)
+        rig.loop.post { updater.install(MirrorEdition.STANDARD) }
+        rig.loop.run(30_000)
+        assertEquals(Updater.OTHER_EDITION, updater.state.value.work?.error)
+        assertEquals("ota-FM-1_900", fm1.loader)
+        rig.loop.post { updater.install(MirrorEdition.SD_CARD) }
+        rig.loop.run(600_000)
+        assertEquals("${updater.state.value.work?.error}", UpdateStep.DONE, updater.state.value.work?.step)
+        assertEquals("FM-1_16004900", fm1.runs)
+        assertNull(fm1.loader)
     }
 }

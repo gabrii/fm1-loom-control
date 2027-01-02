@@ -107,13 +107,24 @@ class UpdaterTest {
         val rig = spool8()
         rig.says.value = rig.says.value.copy(onCable = 2)
         rig.loop.run(5_000)
-        assertEquals(Updater.TOO_MANY, rig.state.whyNot)
+        assertEquals(InstallProblem.MORE_THAN_ONE.text, rig.state.whyNot)
         rig.install()
-        assertEquals(Updater.TOO_MANY, rig.work?.error)
+        assertEquals(InstallProblem.MORE_THAN_ONE.text, rig.work?.error)
         rig.assertNothingWasSent()
         rig.says.value = rig.says.value.copy(onCable = 1)
         rig.loop.run(5_000)
         assertNull(rig.state.whyNot)
+
+        // (a browser shows them as one, and only the line counts them)
+        val waiting = UpdaterRig("ota-FM-1_900")
+        waiting.fm1.fm1s = 2
+        waiting.start()
+        assertEquals(InstallProblem.MORE_THAN_ONE.text, waiting.state.whyNot)
+        waiting.install()
+        waiting.assertNothingWasSent()
+        waiting.fm1.fm1s = 1
+        waiting.tap { check() }
+        assertNull(waiting.state.whyNot)
     }
 
     @Test
@@ -141,7 +152,7 @@ class UpdaterTest {
         assertEquals("SPOOL-8", rig.state.fm1?.name)
         rig.fm1.isBusy = true
         rig.install()
-        assertEquals(Updater.BUSY, rig.work?.error)
+        assertEquals(InstallProblem.BUSY.text, rig.work?.error)
         assertEquals(Updater.AS_IT_WAS, rig.work?.leaves)
         rig.assertNothingWasSent()
     }
@@ -440,10 +451,9 @@ class UpdaterTest {
             rig.tools.at = { if (it == step) rig.unplug() }
             rig.tap { answer(true) }
             val work = rig.work!!
-            assertEquals("$step", InstallProblem.LOST.text, work.error)
             val isBegun = step == InstallStep.RESTARTING_TO_UPDATE || step == InstallStep.WRITING || step == InstallStep.RESTARTING
-            val leaves = if (isBegun) Updater.WAITS else Updater.AS_IT_WAS
-            if (step != InstallStep.RESOURCES) assertEquals("$step", leaves, work.leaves)
+            assertEquals("$step", if (isBegun) InstallProblem.LOST.text else InstallProblem.LOST.unchanged, work.error)
+            assertEquals("$step: or it says it itself", if (isBegun) Updater.WAITS else null, work.leaves)
             assertEquals("$step: the session has its FM-1 back", 0, rig.fm1.open)
             assertFalse("$step", rig.fm1.isTaken.value)
 
@@ -459,6 +469,7 @@ class UpdaterTest {
             assertEquals("$step", 1, rig.tools.installs.size)
             rig.install(SD_CARD)
             assertEquals("$step: without a question or the site", UpdateStep.DONE, rig.work?.step)
+            assertTrue("this app vouches for it", rig.tools.isChosen)
             assertEquals(listOf("FM-1_16004900", "FM-1_16004900"), rig.tools.installs)
             assertEquals("$step: a first install still", 1, rig.sounds.put.size)
         }
@@ -512,15 +523,39 @@ class UpdaterTest {
         assertTrue(rig.state.mustSayEdition)
         assertEquals(listOf(STANDARD, SD_CARD), rig.state.editions)
         assertEquals(UpdateSign.CUT_OFF, rig.state.sign)
-        rig.tools.waitsFor = SD_CARD
+        rig.tools.waitsFor = CARD_ENDS
         rig.tap { check() }
         assertFalse(rig.state.mustSayEdition)
         assertEquals(listOf(SD_CARD), rig.state.editions)
         rig.install(STANDARD)
         assertEquals(Updater.OTHER_EDITION, rig.work?.error)
         assertEquals(emptyList<String>(), rig.tools.installs)
-        rig.install(SD_CARD)
-        assertEquals(UpdateStep.DONE, rig.work?.step)
+        rig.install(STANDARD)
+        assertEquals("the same button goes on with the right one", UpdateStep.DONE, rig.work?.step)
+        assertEquals(listOf("FM-1_16004900"), rig.tools.installs)
+        assertFalse("the FM-1 said it", rig.tools.isChosen)
+
+        val asked = UpdaterRig("ota-FM-1_900").start().install(SD_CARD)
+        assertEquals(UpdateStep.DONE, asked.work?.step)
+        assertTrue("the person did", asked.tools.isChosen)
+    }
+
+    @Test
+    fun whatIsntSpool8sToFinishIsLeftAlone() {
+        val rig = UpdaterRig("ota-FM-1_900")
+        rig.tools.waitsFor = 0x93000
+        rig.start()
+        assertEquals(InstallProblem.OTHER_CUT_OFF.text, rig.state.whyNot)
+        assertFalse(rig.state.mustSayEdition)
+        for (edition in listOf(STANDARD, SD_CARD)) {
+            rig.install(edition)
+            assertEquals(InstallProblem.OTHER_CUT_OFF.text, rig.work?.error)
+        }
+        assertEquals(emptyList<String>(), rig.tools.installs)
+        rig.unplug()
+        rig.tools.waitsFor = STANDARD_ENDS
+        rig.plug()
+        assertNull("another one", rig.state.whyNot)
     }
 
     @Test
@@ -533,7 +568,7 @@ class UpdaterTest {
         }
         val rig = UpdaterRig("ota-FM-1_900", store).start()
         assertTrue(rig.state.mustSayEdition)
-        rig.tools.waitsFor = STANDARD
+        rig.tools.waitsFor = STANDARD_ENDS
         rig.tap { check() }
         assertEquals("the FM-1's own word counts", listOf(STANDARD), rig.state.editions)
     }
@@ -544,7 +579,7 @@ class UpdaterTest {
         rig.tools.at = { if (it == InstallStep.CHECKING) throw InstallException(InstallProblem.REFUSED) }
         rig.install()
         assertEquals(InstallProblem.REFUSED.text, rig.work?.error)
-        assertEquals(Updater.AS_IT_WAS, rig.work?.leaves)
+        assertNull("it says itself that nothing was changed", rig.work?.leaves)
         assertNull(rig.store.files[CutOffInstalls.FILE])
     }
 
@@ -563,8 +598,8 @@ class UpdaterTest {
         rig.tools.comesBackAs = "ota-FM-1_900"
         rig.install()
         assertEquals(InstallProblem.NO_RETURN.text, rig.work?.error)
-        assertEquals(Updater.IF_NOT, rig.work?.leaves)
-        assertTrue("it may still wait", rig.store.files[CutOffInstalls.FILE] != null)
+        assertEquals(Updater.WAITS, rig.work?.leaves)
+        assertTrue("it still waits", rig.store.files[CutOffInstalls.FILE] != null)
         rig.tap { check() }
         assertTrue(rig.work?.error != null)
         rig.unplug()

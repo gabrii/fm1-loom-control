@@ -19,6 +19,7 @@ import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.net.FetchException
+import com.gabrii.spool8.update.install.BegunInstalls
 import com.gabrii.spool8.update.install.FirmwareIdentity
 import com.gabrii.spool8.update.install.FirmwarePackage
 import com.gabrii.spool8.update.install.FirmwareResources
@@ -29,6 +30,7 @@ import com.gabrii.spool8.update.install.InstallProgress
 import com.gabrii.spool8.update.install.InstallStep
 import com.gabrii.spool8.update.install.Installed
 import com.gabrii.spool8.update.install.LoomIdentity
+import com.gabrii.spool8.update.install.WaitingInstall
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -98,7 +100,10 @@ class Updater internal constructor(
     private val begun = CutOffInstalls(files)
 
     /** What an FM-1 in its update mode said itself. */
-    private var editionItWaitsFor: MirrorEdition? = null
+    private var waiting: WaitingInstall? = null
+
+    /** On cables. */
+    private var fm1s = 0
     private var news = ReleaseNews(null)
     private var siteJob: Job? = null
     private var hasAsked = false
@@ -179,7 +184,8 @@ class Updater internal constructor(
     private suspend fun look(transport: ActiveFm1Transport, says: SessionSays) {
         if (transport != ActiveFm1Transport.BLUETOOTH) isCableAsked = false
         if (transport == ActiveFm1Transport.NONE) {
-            editionItWaitsFor = null
+            waiting = null
+            fm1s = 0
             show { it.copy(fm1 = null, isConnected = false, isOnCable = false) }
             return
         }
@@ -216,18 +222,23 @@ class Updater internal constructor(
         }
     }
 
-    private class Seen(val firmware: Fm1Firmware, val editionItWaitsFor: MirrorEdition?)
+    private class Seen(val firmware: Fm1Firmware, val waiting: WaitingInstall?, val fm1s: Int)
 
     private suspend fun identified(says: SessionSays): Seen? {
-        val firmware = fm1.use(LineUse.BESIDE) { tools.identify(this, says) } ?: return null
+        var many = 1
+        val firmware = fm1.use(LineUse.BESIDE) {
+            many = fm1s
+            tools.identify(this, says)
+        } ?: return null
         // (one in its update mode plays nothing that this could stop: but no other maker's is asked)
-        val canFinish = firmware.isUpdating && whyNot(firmware, isOnCable = true) == null
-        return Seen(firmware, if (canFinish) fm1.use(LineUse.ALONE) { tools.editionBegun(this) } else null)
+        val canFinish = firmware.isUpdating && many == 1 && whyNot(firmware, isOnCable = true) == null
+        return Seen(firmware, if (canFinish) fm1.use(LineUse.ALONE) { tools.waiting(this) } else null, many)
     }
 
     private suspend fun see(seen: Seen?) {
         val firmware = seen?.firmware
-        editionItWaitsFor = seen?.editionItWaitsFor
+        waiting = seen?.waiting
+        fm1s = seen?.fm1s ?: 0
         begun.all().firstOrNull { it.runsOn(firmware) }?.let { finished(it) }
         show { it.copy(fm1 = firmware, editions = editionsFor(firmware)) }
     }
@@ -246,7 +257,7 @@ class Updater internal constructor(
 
     /** (two that were begun are of two FM-1s, and nobody knows which one this is) */
     private fun editionsFor(firmware: Fm1Firmware?): List<MirrorEdition> {
-        val only = if (firmware?.isUpdating == true) editionItWaitsFor ?: begun.known.singleOrNull()?.edition else firmware?.edition
+        val only = if (firmware?.isUpdating == true) waiting?.edition ?: begun.known.singleOrNull()?.edition else firmware?.edition
         return if (only != null) listOf(only) else MirrorEdition.entries
     }
 
@@ -272,7 +283,7 @@ class Updater internal constructor(
     private fun show(change: (UpdateState) -> UpdateState = { it }) = _state.update { old ->
         val new = change(old)
         val firmware = new.fm1
-        val whyNot = whyNot(firmware, new.isOnCable)
+        val whyNot = whyNot(firmware, new.isOnCable, waiting)
         val offer = firmware?.let { offerFor(it, new.editions) } ?: ReleaseOffer()
         new.copy(
             isLooking = isAskingFm1 || siteJob?.isActive == true,
@@ -281,7 +292,7 @@ class Updater internal constructor(
             isPutOff = putOff == (offer.release?.build ?: 0),
             mustSayEdition = firmware?.isUpdating == true && whyNot == null && new.editions.size > 1,
             notices = if (firmware == null || firmware.isUpdating || !new.isOnCable || offer.release == null || whyNot != null) emptyMap() else {
-                new.editions.associateWith { InstallNotice.of(firmware, it, offer.release.version).text }
+                new.editions.mapNotNull { edition -> noticeOf(firmware, edition, offer.release)?.let { edition to it.text } }.toMap()
             },
             whyNot = whyNot,
         )
@@ -303,29 +314,39 @@ class Updater internal constructor(
         ?.takeIf { b -> news.list?.releases?.any { it.build == b.release.build } != false }
 
     /** Before the installer is asked at all. What it would refuse itself is here in its own words. */
-    private fun whyNot(firmware: Fm1Firmware?, isOnCable: Boolean): String? {
+    private fun whyNot(firmware: Fm1Firmware?, isOnCable: Boolean, waiting: WaitingInstall? = null): String? {
         val model = firmware?.identity?.let(FirmwareIdentity::named)?.model?.lowercase()?.removePrefix("ota-")
         return when {
-            says.value.onCable > 1 -> TOO_MANY
+            says.value.onCable > 1 || fm1s > 1 -> InstallProblem.MORE_THAN_ONE.text
             firmware == null -> null
             !isOnCable -> if (isCableAsked) InstallProblem.NEEDS_CABLE.text else null
             firmware.identity == null -> InstallProblem.NOT_FOUND.text
             firmware.isOpen -> InstallProblem.OPEN_FIRMWARE.text
             model != "fm-1" -> InstallProblem.NOT_AN_FM1.text
             firmware.isUpdating && firmware.maker == FirmwareMaker.MVAVE -> InstallProblem.FOREIGN_LOADER.text
+            firmware.isUpdating && waiting?.appEnd != null && waiting.edition == null -> InstallProblem.OTHER_CUT_OFF.text
             else -> null
         }
     }
 
     // ---- all of an install
 
+    private fun noticeOf(now: Fm1Firmware, edition: MirrorEdition, release: Release): InstallNotice? =
+        InstallNotice.of(now, edition, release.version, build = release.build)
+
     override fun install(edition: MirrorEdition) {
+        val last = _state.value.work
+        val can = _state.value.editions
+        // (once more after one that failed because the FM-1 has another: then that one)
+        begin(if (last?.error != null && edition == last.edition && edition !in can) can.first() else edition, last)
+    }
+
+    private fun begin(edition: MirrorEdition, last: UpdateWork?) {
         if (isWorking) return
         if (fm1.transport.value == ActiveFm1Transport.BLUETOOTH) {
             isCableAsked = true
             return show { it.copy(work = null) }
         }
-        val last = _state.value.work
         // (once more what failed, or what a part of is missing)
         val again = last?.release?.takeIf { last.edition == edition && (last.error != null || last.isPartMissing) }
         val release = again ?: _state.value.offer ?: return
@@ -373,47 +394,34 @@ class Updater internal constructor(
             if (now == null || !now.isStill(before)) throw Ended(CHANGED, AS_IT_WAS)
             whyNot(now, transport == ActiveFm1Transport.USB)?.let { throw Ended(it, AS_IT_WAS) }
             val plan = was?.sounds ?: sounds.plan(this, now, edition)
-            begun.add(CutOffInstall(edition, release, plan))
-            val installed = try {
-                installed(files)
-            } catch (e: Exception) {
-                // (one that the FM-1 still waits for the rest of is remembered, and so is one of which that can't be told)
-                if (isOver(e)) begun.remove(edition)
-                throw e
-            }
+            // (it's the one that the FM-1 waits for, by what this app remembers or the person says)
+            val isChosen = now.isUpdating && waiting?.appEnd == null
+            val installed = installed(files, begun.of(CutOffInstall(edition, release, plan)), isChosen)
             requireToRun(release, files.firmware.identity, installed)
-            begun.remove(edition)
             putBack(edition, plan, files, installed)
         }
         fetched = null
-    }
-
-    private fun isOver(e: Exception): Boolean = when (e) {
-        is InstallException -> !e.isInUpdateMode && e.problem != InstallProblem.NO_RETURN
-        else -> e is CancellationException
     }
 
     /** It says so itself, once more: by its build, or the package's name, or the start of that when its first start takes long. */
     private suspend fun Fm1Line.requireToRun(release: Release, identity: String, installed: Installed?) {
         val now = tools.identify(this, SessionSays())
         val says = now?.identity
-        if (says == null || now.isUpdating) throw Ended(InstallProblem.NO_RETURN.text, IF_NOT)
+        if (says == null) throw Ended(InstallProblem.NO_RETURN.unchanged, IF_NOT)
+        if (now.isUpdating) throw Ended(InstallProblem.NO_RETURN.text, WAITS)
         val isIt = if (now.build != null) now.build == release.build else {
             says == identity || (says == installed?.identity && identity.startsWith(says))
         }
-        if (isIt) return
-        begun.all().filter { it.release == release }.forEach { begun.remove(it.edition) } // (it waits for nothing)
-        throw Ended(InstallProblem.OTHER_IDENTITY.text, null)
+        if (!isIt) throw Ended(InstallProblem.OTHER_IDENTITY.text, null)
     }
 
     private suspend fun fm1Now(edition: MirrorEdition, told: SessionSays): Fm1Firmware {
         if (fm1.transport.value == ActiveFm1Transport.NONE) throw Ended(InstallProblem.NOT_FOUND.text, AS_IT_WAS)
-        whyNot(null, isOnCable = true)?.let { throw Ended(it, AS_IT_WAS) }
         if (fm1.transport.value != ActiveFm1Transport.USB) throw Ended(InstallProblem.NEEDS_CABLE.text, AS_IT_WAS)
         val seen = identified(told) ?: throw Ended(InstallProblem.NOT_FOUND.text, AS_IT_WAS)
         see(seen)
         val now = seen.firmware
-        whyNot(now, isOnCable = true)?.let { throw Ended(it, AS_IT_WAS) }
+        whyNot(now, isOnCable = true, waiting)?.let { throw Ended(it, AS_IT_WAS) }
         if (edition !in _state.value.editions) throw Ended(OTHER_EDITION, AS_IT_WAS)
         return now
     }
@@ -488,7 +496,7 @@ class Updater internal constructor(
                 why = e.message ?: why
             }
         }
-        val notice = InstallNotice.of(now, edition, release.version)
+        val notice = noticeOf(now, edition, release) ?: InstallNotice.OTHER_FIRMWARE
         val question = UpdateQuestion(why, if (notice == InstallNotice.KEEPS_ALL) KEEPS_BUT else notice.text)
         val said = CompletableDeferred<Boolean>().also { answer = it }
         step(UpdateStep.SAVING) { it.copy(question = question, progress = null, detail = null) }
@@ -513,10 +521,10 @@ class Updater internal constructor(
      * Null when it was cancelled just as the FM-1 went into its update mode: the installer then goes on to the end, and the
      * FM-1 says what came of it.
      */
-    private suspend fun Fm1Line.installed(files: Fetched): Installed? = supervisorScope {
+    private suspend fun Fm1Line.installed(files: Fetched, begun: BegunInstalls, isChosen: Boolean): Installed? = supervisorScope {
         var isPast = false
         val run = async {
-            tools.install(this@installed, files.firmware, files.resources) {
+            tools.install(this@installed, files.firmware, files.resources, begun, isChosen) {
                 isPast = isPast || !it.canCancel
                 show(it)
             }
@@ -566,13 +574,15 @@ class Updater internal constructor(
             is InstallException -> e.message to when {
                 e.isInUpdateMode -> WAITS
                 e.problem == InstallProblem.NO_RETURN -> IF_NOT
-                e.problem == InstallProblem.OTHER_IDENTITY -> null
+                // (those say themselves that nothing was changed)
+                e.problem == InstallProblem.OTHER_IDENTITY || e.problem == InstallProblem.REFUSED -> null
+                e.problem.unchanged != e.problem.text -> null
                 else -> AS_IT_WAS
             }
-            is LineBusyException -> BUSY to AS_IT_WAS
+            is LineBusyException -> InstallProblem.BUSY.text to AS_IT_WAS
             is LineLostException -> when {
                 step == UpdateStep.SAVING -> LOST_SAVING to AS_IT_WAS
-                step == UpdateStep.RESTARTING || step == UpdateStep.PUTTING_BACK -> InstallProblem.NO_RETURN.text to IF_NOT
+                step == UpdateStep.RESTARTING || step == UpdateStep.PUTTING_BACK -> InstallProblem.NO_RETURN.unchanged to IF_NOT
                 else -> InstallProblem.NOT_FOUND.text to AS_IT_WAS
             }
             is FetchException, is LibraryException -> e.message to AS_IT_WAS
@@ -598,8 +608,6 @@ class Updater internal constructor(
         private const val LOOKING = "Looking at the FM-1"
         private const val ADDING_SOUNDS = "Adding the sounds"
 
-        const val TOO_MANY = "More than one FM-1 is plugged in. Leave only the FM-1 to update plugged in."
-        const val BUSY = "The app is doing something else with the FM-1. Wait until that's done and tap Install again."
         const val LOST_SAVING = "The FM-1 was disconnected, so there is no backup yet. Connect it and tap Install again."
         const val CHANGED = "This isn't the FM-1 that was looked at before, or it runs something else now. Tap Install again."
         const val OTHER_EDITION = "The FM-1 can only be given the edition it has. Tap Install again."
