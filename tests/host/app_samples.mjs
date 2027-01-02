@@ -7,7 +7,7 @@
 // projects beside it, app_samples_page.txt.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import * as L from "../../app/web/samples/loom_samples.js";
 
 const PY = process.argv[2] || process.env.PYTHON || "python3";
@@ -20,14 +20,25 @@ const wavetable = (name, frames) => ({ name, flags: L.E_WT, adpcm: Uint8Array.fr
 const sample = (name, n, k, more = {}) => ({ name, s: wave(n, k), root: 36 + k, loop: null, bars: 0, rate: L.RATES[k % 4], ...more });
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+// what cmd answers to text, which it reads from a file: Node waited forever here once, with a pipe to write so much into
+function answer(cmd, args, text) {
+  const file = "app/build/host/app_samples_in.txt";
+  writeFileSync(file, text);
+  const fd = openSync(file, "r");
+  try {
+    return execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: [fd, "pipe", "inherit"] });
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // the command line's own bank, where it builds one from the same (no wavetables: it makes those from files)
 function pythons(samples) {
   const code = `import sys, json; sys.path.insert(0, "tools"); import sampleio as sio
 sp = json.load(sys.stdin)
 sys.stdout.write(sio.user_bank([(p["name"], p["s"], p["root"], tuple(p["loop"]) if p["loop"] else None, p["bars"], p["rate"],
   p.get("flags", 0), p.get("cuts")) for p in sp]).hex())`;
-  return Uint8Array.from(Buffer.from(execFileSync(PY, ["-c", code], { encoding: "utf8", maxBuffer: 1 << 28,
-    input: JSON.stringify(samples.map((p) => ({ ...p, s: Array.from(p.s) }))) }), "hex"));
+  return Uint8Array.from(Buffer.from(answer(PY, ["-c", code], JSON.stringify(samples.map((p) => ({ ...p, s: Array.from(p.s) })))), "hex"));
 }
 const few = [sample("dusty snare", 700, 1), sample("kick", 300, 2, { flags: L.E_FACTORY }), sample("one", 1, 3),
   sample("pad F#3", 1500, 4, { loop: [100, 1400], bars: 4 }), sample("sliced", 900, 5, { cuts: [0, 16384, 40000] })];
@@ -42,8 +53,7 @@ const entries = L.parseHeader(bank.subarray(0, L.BANK_HDR)).entries.map((e) => {
   return [e.name, wt || L.isFactory(e) ? 0 : ++place, e.rate, e.n, wt ? ++table : 0, wt ? -1 : e.root, L.crc32(sound)].join("|");
 });
 
-const ask = (x, lines) => execFileSync(`app/build/host/${x}`, [], { input: lines.join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 28 })
-  .trim().split("\n").slice(1);
+const ask = (x, lines) => answer(`app/build/host/${x}`, [], lines.join("\n") + "\n").trim().split("\n").slice(1);
 const made = [10, 14, 15, 18, 27, 31, 36, 38, 40].map((f, i) => `make ${i + 21} ${f} 4`);
 const stored = ask("app_samples_sd", made), plays = ask("app_samples_sd", stored.map((p) => `project ${p}`));
 

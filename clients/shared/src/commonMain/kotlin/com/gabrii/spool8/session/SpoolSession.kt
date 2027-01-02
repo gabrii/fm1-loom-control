@@ -25,6 +25,7 @@ import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.midi.BleMidiLink
 import com.gabrii.spool8.midi.MidiSystem
 import com.gabrii.spool8.midi.UsbMidiBridge
+import com.gabrii.spool8.mirror.MirrorFacts
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.mirror.SiteCores
@@ -427,6 +428,9 @@ class SpoolSession(
     fun tryMirrorAgain() {
         loop.post { engine.mirror.tryAgain() }
     }
+
+    /** How long the FM-1's pages take to draw on this device. */
+    suspend fun mirrorFacts(): MirrorFacts = withContext(loopDispatcher) { engine.mirror.facts() }
 
     /** The FM-1's screen on this one, or not any more. */
     fun setMirrorShown(shown: Boolean) {

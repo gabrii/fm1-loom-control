@@ -100,6 +100,54 @@ class SpoolClipboardEngineTest {
         assertEquals("COPY", engine.buildUiState().modePill.text)
     }
 
+    /** A pad held while the FM-1 goes to another track, then let go. */
+    private fun holdTo(i: Int, trk: Int) { down(pad(i)); now += 300; selected(trk); up(pad(i)) }
+
+    /** The conductor's pattern P1 playing, used: its bits. */
+    private fun cond(used: Int) = fm1(
+        LcpConstants.MSG_AUX_PATTERN_STATE, 1, 0, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, used and 0x7F, used shr 7, 0, 0, 0,
+    )
+
+    @Test
+    fun aSynthsPatternGoesToTheConductorAndBack() {
+        boot(); patterns(used = listOf(1, 0b11, 1, 1, 1, 1, 1, 1)); cond(1); selected(1)
+        tap(86)
+        holdTo(25, LcpConstants.AUX_BRAIN); sent()
+        assertEquals("an empty place takes it", 1 to green, led(26))
+        tap(pad(26))
+        assertEquals(listOf(listOf(LcpConstants.CMD_CLIP_PASTE, 0, 1, 1, 1, 8, 2, 2, 1)), sent())
+        assertEquals("Copied T2 P2 → COND P3", footer())
+        ack(LcpConstants.CMD_CLIP_PASTE, LcpConstants.ERR_PART)
+        assertEquals("Pasted, but some locks were left out", footer())
+        holdTo(24, 3); sent()
+        tap(pad(26))
+        assertEquals(listOf(listOf(LcpConstants.CMD_CLIP_PASTE, 0, 8, 0, 0, 3, 2, 2, 1)), sent())
+        ack(LcpConstants.CMD_CLIP_PASTE, LcpConstants.ERR_KIND)
+        assertTrue(footer(), footer().contains("newer SPOOL-8 firmware"))
+    }
+
+    @Test
+    fun aBarGoesToTheConductorButNotToThrowNorFromAKit() {
+        boot(); patterns(); cond(1); selected(1)
+        tap(81); steps(1, 0, 16)
+        holdTo(0, LcpConstants.AUX_BRAIN)
+        steps(LcpConstants.AUX_BRAIN, 0, 16); sent()
+        assertEquals("an empty place takes it", 1 to green, led(1))
+        tap(pad(1))
+        assertEquals(listOf(LcpConstants.CMD_CLIP_PASTE, 1, 1, 0, 0, 8, 0, 1, 1), sent().first())
+        tap(81); tap(86)
+        holdTo(24, LcpConstants.AUX_PUNCH); sent()
+        tap(pad(25))
+        assertTrue(sent().isEmpty())
+        assertTrue(footer(), footer().contains("synths to synths or COND"))
+        tap(98)
+        selected(0) // (the kit)
+        holdTo(24, LcpConstants.AUX_BRAIN); sent()
+        tap(pad(25))
+        assertTrue(sent().isEmpty())
+        assertTrue(footer(), footer().contains("kits only go to kits"))
+    }
+
     @Test
     fun shortShiftTapCancelsACopyInsteadOfChangingPage() {
         boot(); patterns(); tap(86)
@@ -456,6 +504,15 @@ class SpoolClipboardEngineTest {
         pageNames(0, 24, 42, 27)
         assertEquals(PagesUi(listOf("LFO", "", ""), 0), pages())
         tick(600); assertEquals(listOf(ask(LcpConstants.ROW_PAGES)), sent())
+    }
+
+    @Test
+    fun pagesOfALaterFirmwareAreNumberedAndNotMixedUp() {
+        boot(); selected(0, 57); select(2, 0); tick(600); sent()
+        pageNames(0, 57, 58); assertEquals(PagesUi(listOf("Page 57", "Page 58"), 0), pages())
+        engine.openSection(FmSection.ENV); assertEquals("it may be any section's", listOf(nav(LcpConstants.UI_NAV_ENV)), sent())
+        selected(0, 61); select(2, 0)
+        assertEquals("in another section, for all the app knows", PagesUi(listOf("Page 61", ""), 0), pages())
     }
 
     @Test

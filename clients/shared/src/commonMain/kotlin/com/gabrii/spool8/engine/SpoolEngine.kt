@@ -184,6 +184,7 @@ class SpoolEngine(
 
     /** Pattern, bar and scene pads: picking, creating, deleting and copying ([SlotClipboard]). */
     private val slots = SlotClipboard()
+    private var condCrossed = false // (the last copy: between a synth and the conductor)
 
     /** The upper pads' mode to go back to when the sequencer (which shows the bars there) is left. */
     private var padModeBeforeSeq: PadMode? = null
@@ -568,7 +569,10 @@ class SpoolEngine(
     }
 
     private fun pagesPlace() = PageNames.Place(
-        uiTrack, tracks[instTrack - 1].eng, LcpConstants.sectionFor(r2Page, uiTrack), isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
+        uiTrack, tracks[instTrack - 1].eng,
+        // (two pages that this app doesn't know may be in two sections)
+        LcpConstants.sectionFor(r2Page, uiTrack).ifEmpty { "#$r2Page" },
+        isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
     )
 
     /** SELECT turns the rows of a list while one is open, not the pages. */
@@ -1603,8 +1607,9 @@ class SpoolEngine(
                 ) {
                     when (st) {
                         LcpConstants.ERR_OK -> Unit
-                        LcpConstants.ERR_PART -> say("Pasted, but some locks didn't fit", nowMs)
-                        LcpConstants.ERR_KIND -> say(KIND_MISMATCH, nowMs)
+                        LcpConstants.ERR_PART -> say("Pasted, but some locks were left out", nowMs)
+                        // (an FM-1 of before this took nothing between a synth and COND)
+                        LcpConstants.ERR_KIND -> say(if (condCrossed) NEEDS_FIRMWARE else KIND_MISMATCH, nowMs)
                         LcpConstants.ERR_EMPTY -> say("Nothing there to copy", nowMs)
                         LcpConstants.ERR_UNSUP -> say(NEEDS_FIRMWARE, nowMs)
                         else -> say("FM-1 refused that (err $st)", nowMs)
@@ -3637,12 +3642,15 @@ class SpoolEngine(
         else -> SlotFill.EMPTY
     }
 
-    /** As the firmware's pat_kind(): kits among kits, synths among synths, an aux track's only on itself. */
-    private fun canPaste(from: Slot, to: Slot): Boolean = from.kind == to.kind && when {
-        from.kind == SlotKind.SCENE || from.trk0 == to.trk0 -> true
-        from.trk0 !in 0..7 || to.trk0 !in 0..7 -> false
-        else -> (tracks[from.trk0].eng == LcpConstants.EG_KIT) == (tracks[to.trk0].eng == LcpConstants.EG_KIT)
+    /** As the firmware's: the synths and the conductor share a kind, the kits another, each other aux track its own. */
+    private fun patKind(trk0: Int): Int = when {
+        trk0 > LcpConstants.AUX_BRAIN -> trk0
+        trk0 < LcpConstants.AUX_BRAIN && tracks[trk0].eng == LcpConstants.EG_KIT -> -1
+        else -> 0
     }
+
+    private fun canPaste(from: Slot, to: Slot): Boolean =
+        from.kind == to.kind && (from.kind == SlotKind.SCENE || patKind(from.trk0) == patKind(to.trk0))
 
     private fun slotLabel(s: Slot): String = when (s.kind) {
         SlotKind.PATTERN -> "${trackLabel(s.trk0)} P${s.idx + 1}"
@@ -3826,6 +3834,8 @@ class SpoolEngine(
                 SlotKind.BAR -> LcpConstants.CLIP_BAR
                 SlotKind.SCENE -> LcpConstants.CLIP_SCENE
             }
+            condCrossed = from.kind != SlotKind.SCENE &&
+                (from.trk0 == LcpConstants.AUX_BRAIN) != (to.trk0 == LcpConstants.AUX_BRAIN)
             val flags = LcpConstants.CLIP_GO_TO or if (overwrite) LcpConstants.CLIP_OVERWRITE else 0
             sendLcp(
                 LcpConstants.CMD_CLIP_PASTE,
@@ -3994,7 +4004,7 @@ class SpoolEngine(
         private const val ASK_MS = 500L // (the names of 126 presets take about as long over Bluetooth)
         private const val PICKED_MS = 800L
         private const val NEEDS_FIRMWARE = "That needs a newer SPOOL-8 firmware on the FM-1"
-        private const val KIND_MISMATCH = "Can't paste there: kits only go to kits, synths to synths"
+        private const val KIND_MISMATCH = "Can't paste there: kits only go to kits, synths to synths or COND"
 
         /** How bright a pad looks at each of the APC's seven steady levels. */
         private val PAD_LEVELS = floatArrayOf(0.13f, 0.32f, 0.46f, 0.6f, 0.74f, 0.88f, 1f)

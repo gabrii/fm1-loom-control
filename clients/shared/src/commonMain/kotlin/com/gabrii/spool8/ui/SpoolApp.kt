@@ -8,13 +8,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.ApcUi
+import com.gabrii.spool8.engine.BleConnectionState
 import com.gabrii.spool8.engine.ConnectionState
 import com.gabrii.spool8.engine.SpoolConfig
 import com.gabrii.spool8.engine.SpoolDashboardState
@@ -22,6 +26,7 @@ import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.session.SpoolSession
+import com.gabrii.spool8.ui.backups.mustStay
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import com.gabrii.spool8.ui.update.LocalUpdateSign
 import com.gabrii.spool8.ui.update.UpdateScreen
@@ -39,9 +44,6 @@ class SpoolAppState {
     /** What the FM-1 runs, and a newer one for it. */
     var showUpdate by mutableStateOf(false)
     var showSplash by mutableStateOf(true)
-
-    /** The FM-1's screen in the knobs' place. */
-    var showMirror by mutableStateOf(false)
     internal var lastGuideTabIndex by mutableIntStateOf(0)
     internal var lastGuideActionIndex by mutableIntStateOf(0)
 }
@@ -59,7 +61,7 @@ private val notTaken = MutableStateFlow(false)
 private const val FM1_BUSY = "FM-1 busy: installing or copying"
 
 /** As the firmware screen does. */
-private const val FM1_ASKED = "Looking at your FM-1…"
+internal const val FM1_ASKED = "Looking at your FM-1…"
 
 /** The whole app, on any platform. [svc] is null until the platform has it running. */
 @Composable
@@ -95,7 +97,8 @@ private fun SpoolScreens(
 ) {
     val dashboard by (svc?.dashboardState ?: noDashboard).collectAsState()
     val connection by (svc?.connectionState ?: noConnection).collectAsState()
-    val config by (svc?.config ?: noConfig).collectAsState()
+    // (a state of its own for each: the session's would begin with what there was without one)
+    val config by key(svc) { (svc?.config ?: noConfig).collectAsState() }
     val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
     val isLarge = LocalWindowForm.current.isLarge
     val isApcShown = isLarge && config.showPads
@@ -114,7 +117,7 @@ private fun SpoolScreens(
         }
     }
 
-    val isMirrorShown = app.showMirror // (as it was, when the effect ends: the state has changed by then)
+    val isMirrorShown = config.showFm1Screen // (as it was, when the effect ends: the state has changed by then)
     DisposableEffect(svc, isMirrorShown) {
         if (isMirrorShown) svc?.setMirrorShown(true)
         onDispose { if (isMirrorShown) svc?.setMirrorShown(false) }
@@ -123,6 +126,8 @@ private fun SpoolScreens(
     // (only these two: how far an install is changes many times a second)
     val update = hub?.update?.state ?: noUpdate
     val sign by remember(update) { update.map { it.sign }.distinctUntilChanged() }.collectAsState(null)
+    // (put off or not: the place of the FM-1's screen has to say why it is empty)
+    val toInstall by remember(update) { update.map { it.copy(isPutOff = false).sign }.distinctUntilChanged() }.collectAsState(null)
     val isInstalling by remember(update) { update.map { it.work?.isRunning == true }.distinctUntilChanged() }.collectAsState(false)
 
     // (one in its update mode is asked what it waits for, which may take ten seconds)
@@ -132,7 +137,16 @@ private fun SpoolScreens(
 
     val isFm1Busy by (svc?.fm1?.isTaken ?: notTaken).collectAsState()
 
-    val isScreenKeptOn = config.keepScreenOn || isInstalling
+    val mustStay = hub?.backups?.mustStay() == true // (a full backup goes back: its page stays open, and asks nothing of the person)
+    LaunchedEffect(mustStay) {
+        if (mustStay) {
+            app.showGuide = false
+            app.showUpdate = false
+            app.activeOverlayTab = ControlCenterTab.BACKUPS
+        }
+    }
+
+    val isScreenKeptOn = config.keepScreenOn || isInstalling || mustStay
     LaunchedEffect(isScreenKeptOn) { onKeepScreenOn(isScreenKeptOn) }
 
     // (the session looks for the FM-1 by itself while this is open)
@@ -140,8 +154,8 @@ private fun SpoolScreens(
     LaunchedEffect(svc, isDevicesOpen) { svc?.setDevicesOpen(isDevicesOpen) }
 
     // (only what it says: the picture itself changes many times a second)
-    val messages = remember(svc, app.showMirror) {
-        (svc?.mirrorPicture ?: noMirror).map { if (app.showMirror) it.message else null }.distinctUntilChanged()
+    val messages = remember(svc, isMirrorShown) {
+        (svc?.mirrorPicture ?: noMirror).map { if (isMirrorShown) it.message else null }.distinctUntilChanged()
     }
     val mirrorMessage = messages.collectAsState(null).value
 
@@ -152,7 +166,9 @@ private fun SpoolScreens(
             onPress = { note, down -> svc?.pressApc(note, down) },
             onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },
             onClose = {
-                if (isOverlaid) {
+                if (mustStay) {
+                    // (nothing closes its page)
+                } else if (isOverlaid) {
                     app.showGuide = false
                     app.showUpdate = false
                     app.activeOverlayTab = null
@@ -170,6 +186,12 @@ private fun SpoolScreens(
             onOpenSection = { svc?.withEngine { openSection(it) } },
             onOpenMenu = { svc?.withEngine { openMenu() } },
         )
+    }
+
+    val onOpenDevices = {
+        app.showGuide = false
+        app.activeOverlayTab = firstTab(hub?.backups?.state?.value)
+        if (!connection.bridgeStopped) svc?.refreshUsbDevices()
     }
 
     // (a screen reader would go through both, the panel and what's under it)
@@ -190,13 +212,7 @@ private fun SpoolScreens(
             onAskOptions = { row -> svc?.withEngine { askOptions(row) } },
             onPick = { row, value -> svc?.pickOption(row, value) },
             onNavigate = onNavigate,
-            onOpenDevices = {
-                app.showGuide = false
-                // (an FM-1 that has only a part of its backup waits for the rest)
-                val isUnfinished = hub?.backups?.state?.value?.unfinished?.isNotEmpty() == true
-                app.activeOverlayTab = if (isUnfinished) ControlCenterTab.BACKUPS else ControlCenterTab.DEVICES
-                if (!connection.bridgeStopped) svc?.refreshUsbDevices()
-            },
+            onOpenDevices = { onOpenDevices() },
             onOpenSettings = {
                 app.showGuide = false
                 app.activeOverlayTab = ControlCenterTab.SETTINGS
@@ -217,12 +233,30 @@ private fun SpoolScreens(
             ),
             modifier = underPanel,
             mirror = MirrorPlace(
-                onShow = { app.showMirror = it },
+                onShow = { shown -> svc?.updateConfig { it.copy(showFm1Screen = shown) } },
                 message = if (mirrorMessage == null) null else { place -> MirrorMessage(mirrorMessage, place) },
-                screen = if (!app.showMirror) null else { place, knobs ->
+                screen = if (!isMirrorShown) null else { place, knobs ->
                     val picture by (svc?.mirrorPicture ?: noMirror).collectAsState()
                     val status by (svc?.mirrorStatus ?: noMirrorStatus).collectAsState()
-                    MirrorView(picture, status, palette, dashboard.pages, onNavigate, place, knobs)
+                    val isConnected = connection.activeFm1Transport != ActiveFm1Transport.NONE || connection.bleState == BleConnectionState.CONNECTING
+                    val case = MirrorCase(
+                        status, dashboard.linkStatus, isConnected, connection.bridgeStopped, isFm1Busy, isOnlyAsked, toInstall, picture.regions.isNotEmpty(),
+                    )
+                    val links = LocalUriHandler.current
+                    val onAct: (MirrorAction) -> Unit = {
+                        when (it) {
+                            MirrorAction.DEVICES -> onOpenDevices()
+                            MirrorAction.FIRMWARE -> app.showUpdate = true
+                            MirrorAction.TRY_AGAIN -> svc?.tryMirrorAgain()
+                            MirrorAction.NEWER_APP -> openNewerApp(links)
+                        }
+                    }
+                    // (the button to the firmware's page, where the platform has that)
+                    val says = mirrorSays(case).let { if (it?.action == MirrorAction.FIRMWARE && hub == null) it.copy(action = null) else it }
+                    MirrorView(
+                        picture, says, onAct, palette, dashboard.pages, onNavigate,
+                        notice = dashboard.footerText.takeIf { dashboard.footerProminent }, place, knobs,
+                    )
                 },
             ),
         ) }
@@ -247,7 +281,7 @@ private fun SpoolScreens(
 
         val openTab = app.activeOverlayTab
         if (openTab != null) {
-            MenuPanel(palette, onDismiss = { app.activeOverlayTab = null }) {
+            MenuPanel(palette, onDismiss = { if (!mustStay) app.activeOverlayTab = null }) {
                 ConnectionSettingsOverlay(
                     dashboard = dashboard,
                     connection = connection,
@@ -283,6 +317,7 @@ private fun SpoolScreens(
                         app.showUpdate = true
                     },
                     isFm1Busy = isFm1Busy,
+                    mirrorFacts = svc?.let { it::mirrorFacts },
                 )
             }
         }
