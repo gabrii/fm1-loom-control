@@ -163,7 +163,7 @@ private fun BackupWork.inWords(): String {
 private fun BackupWork.meanwhile(): String = when {
     isLooking -> "Nothing changes on the FM-1 yet."
     isRestore -> "Keep the cable in and the FM-1 switched on."
-    else -> "Keep the cable in."
+    else -> "Keep the FM-1 connected."
 }
 
 /** All that there is while it goes on: nothing to tap, and no way back. */

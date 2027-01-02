@@ -139,7 +139,7 @@ class ProjectMover(
         }
         if (there.transport != seen || there.isBusyElsewhere) way = null // (an install may be what it's busy with)
         seen = there.transport
-        val why = there.whyNot(WHAT, needsCable = false)
+        val why = there.whyNot(WHAT)
         when {
             // (an install has the FM-1 now: its projects stay on the page)
             why != null && there.isBusyElsewhere && _state.value.onFm1 != null -> Unit
@@ -157,7 +157,7 @@ class ProjectMover(
 
     private suspend fun link(): ProjectsLink {
         val there = fm1.now.value
-        there.whyNot(WHAT, needsCable = false)?.let { why ->
+        there.whyNot(WHAT)?.let { why ->
             val problem = when {
                 there.transport == ActiveFm1Transport.NONE -> ProjectProblem.LINK
                 there.isBusyElsewhere || there.firmware == null -> ProjectProblem.BUSY

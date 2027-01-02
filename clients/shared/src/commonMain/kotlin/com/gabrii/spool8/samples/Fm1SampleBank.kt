@@ -254,7 +254,7 @@ class Fm1SampleBank : SampleBank {
         const val PASSES = 2
 
         const val SILENT = "The FM-1 stopped answering."
-        const val ARRIVED_DAMAGED = "The samples from the FM-1 arrived damaged. Check the cable and try again."
+        const val ARRIVED_DAMAGED = "The samples from the FM-1 arrived damaged. Check the connection and try again."
         const val WRITE_AGAIN = "It has no samples until they are written again. Check the cable and try again."
 
         fun kb(bytes: Long): Int = (bytes / 1024f).roundToInt()

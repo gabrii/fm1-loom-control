@@ -9,6 +9,7 @@ import com.gabrii.spool8.hub.whyNot
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.projects.LinkBackup
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlinx.coroutines.flow.StateFlow
 
@@ -86,7 +87,8 @@ data class BackupWork(
 
 /** Why [entry] can't be put back now, and what to do about it: null when it can. */
 fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
-    entry.what.kind != EntryKind.FULL_BACKUP -> fm1.whyNot(BACKUPS, needsCable = true) ?: entry.what.whyNotOn(fm1)
+    entry.what.kind != EntryKind.FULL_BACKUP ->
+        fm1.whyNot(BACKUPS) ?: LinkBackup.NEEDS_CABLE.takeIf { fm1.transport == ActiveFm1Transport.BLUETOOTH } ?: entry.what.whyNotOn(fm1)
     !canRestoreFully -> NO_FULL_RESTORE
     needsBootloader -> NEEDS_BOOTLOADER
     fm1.isBusyElsewhere -> BUSY_ELSEWHERE

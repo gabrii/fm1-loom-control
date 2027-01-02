@@ -20,6 +20,9 @@ interface Fm1Backup {
     fun contentsOf(file: ByteArray): BackupContents
 }
 
+/** A whole backup that was just made. [notes]: what the person should know of it. */
+class SavedBackup(val file: ByteArray, val notes: List<String>)
+
 data class BackupContents(
     val firmware: String,
     val version: String?,

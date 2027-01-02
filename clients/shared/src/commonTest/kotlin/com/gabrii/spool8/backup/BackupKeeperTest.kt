@@ -102,7 +102,8 @@ class BackupKeeperTest {
         var nowMs = 1_798_900_000_000L
         val library = FileLibrary(store, { nowMs }, { sha256Hex(it) })
         val model = BackupKeeper(
-            scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup, full, store, { nowMs },
+            scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup,
+            { line, onProgress -> SavedBackup(backup.save(line, onProgress), listOf("It came without a cable.")) }, full, store, { nowMs },
         )
         val state get() = model.state.value
 
@@ -146,15 +147,29 @@ class BackupKeeperTest {
         access.unplug()
         settle()
         assertEquals(NO_FM1, state.cannotSave)
-        access.plugIn(SPOOL8, ActiveFm1Transport.BLUETOOTH)
-        settle()
-        assertContains(state.cannotSave!!, "USB cable")
         access.plugIn(FELUCCA)
         settle()
         assertContains(state.cannotSave!!, "Felucca")
         model.save()
         settle()
         assertEquals(emptyList(), state.entries)
+    }
+
+    /** Made as well as over the cable. What puts a whole one back is the cable. */
+    @Test
+    fun overBluetoothOneIsMadeAndNotPutBack() = run {
+        access.plugIn(SPOOL8, ActiveFm1Transport.BLUETOOTH)
+        settle()
+        assertNull(state.cannotSave)
+        model.save()
+        settle()
+        val entry = state.entries.single()
+        assertEquals("\"${entry.what.name}\" is saved here. It came without a cable.", state.note)
+        model.restore(entry.id)
+        settle()
+        assertContains(state.whyNotRestored(entry)!!, "one by one")
+        assertNull(state.question)
+        assertEquals(emptyList(), backup.restored)
     }
 
     @Test

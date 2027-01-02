@@ -11,6 +11,7 @@ import com.gabrii.spool8.card.Fm1CardFiles
 import com.gabrii.spool8.library.FileLibrary
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.projects.LinkBackup
 import com.gabrii.spool8.projects.LinkProjects
 import com.gabrii.spool8.projects.ProjectMover
 import com.gabrii.spool8.projects.ProjectsLink
@@ -79,7 +80,8 @@ class HubParts internal constructor(
     /** Null until the app can put a full backup back. */
     private val fullRestore: Fm1FullRestore? = null
     private val keeper = BackupKeeper(
-        scope, work, library, platform.exchange, files, backup, fullRestore ?: NoFullRestore, platform.files, platform.now,
+        scope, work, library, platform.exchange, files, backup, { line, onProgress -> LinkBackup.save(line, bank, onProgress) },
+        fullRestore ?: NoFullRestore, platform.files, platform.now,
     )
 
     val hub = SpoolHub(updater, projects, if (fullRestore != null) keeper else WithoutFullRestore(keeper, scope))
