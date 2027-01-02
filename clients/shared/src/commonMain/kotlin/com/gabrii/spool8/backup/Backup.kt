@@ -10,10 +10,11 @@ interface Fm1Backup {
     suspend fun save(line: Fm1Line, onProgress: (Float) -> Unit): ByteArray
 
     /**
-     * Puts [file] back. The FM-1 asks on its own screen first ([onAsked] says that it does), and restarts after. Throws
-     * [BackupException] with what to tell the person.
+     * Puts [file] back. The FM-1 must be stopped. It asks on its own screen first ([onAsked] says that it does, once): SEL there
+     * is yes, and nothing in the app can press it. It doesn't restart: it reloads everything, and what it hadn't saved is gone.
+     * Gives back what else the person should know, such as what wasn't put back. Throws [BackupException] with what to tell them.
      */
-    suspend fun restore(line: Fm1Line, file: ByteArray, onAsked: () -> Unit, onProgress: (Float) -> Unit)
+    suspend fun restore(line: Fm1Line, file: ByteArray, onAsked: () -> Unit, onProgress: (Float) -> Unit): String?
 
     /** What [file] holds, read without an FM-1. Throws [BackupException] for a file that isn't one or is damaged. */
     fun contentsOf(file: ByteArray): BackupContents
@@ -28,6 +29,10 @@ data class BackupContents(
     val kits: Int,
     /** The names of the samples in it: null when it has none saved with it, as older files. */
     val samples: List<String>?,
+    /** One project saved by itself: restoring it leaves everything else as it is. */
+    val isOneProject: Boolean = false,
+    /** What the person should know of it before they restore it. */
+    val notes: List<String> = emptyList(),
 )
 
-class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)

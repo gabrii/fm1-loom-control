@@ -44,6 +44,7 @@ private object NoUpdate : UpdateModel {
 private object NoProjects : ProjectsModel {
     override val state = MutableStateFlow(ProjectsState())
     override fun setShown(shown: Boolean) = Unit
+    override fun look() = Unit
     override fun saveHere(slot: Int) = Unit
     override fun putOnFm1(id: String, slot: Int) = Unit
     override fun answer(yes: Boolean) = Unit
@@ -51,6 +52,7 @@ private object NoProjects : ProjectsModel {
     override fun remove(id: String) = Unit
     override fun give(id: String) = Unit
     override fun take() = Unit
+    override fun bring(slots: Set<Int>) = Unit
     override fun dismiss() = Unit
 }
 

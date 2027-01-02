@@ -1,6 +1,15 @@
 package com.gabrii.spool8.backup
 
+import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.hub.BUSY_ELSEWHERE
+import com.gabrii.spool8.hub.Fm1Now
+import com.gabrii.spool8.hub.NO_FM1
+import com.gabrii.spool8.hub.needsCable
+import com.gabrii.spool8.hub.whyNot
+import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.LibraryEntry
+import com.gabrii.spool8.library.NewEntry
+import com.gabrii.spool8.update.install.LoomIdentity
 import kotlinx.coroutines.flow.StateFlow
 
 /** The backups on this device: made, put back, renamed, shared and deleted. */
@@ -9,7 +18,10 @@ interface BackupsModel {
 
     fun save()
 
-    /** Asks first ([BackupsState.question]), and then the FM-1 asks on its own screen. */
+    /**
+     * Asks first ([BackupsState.question]), and then the FM-1 asks on its own screen, but for a full backup. The one that was cut
+     * off ([BackupsState.unfinished]) goes on at once.
+     */
     fun restore(id: String)
     fun answer(yes: Boolean)
 
@@ -20,7 +32,7 @@ interface BackupsModel {
     fun give(id: String)
     fun take()
 
-    /** Closes what [BackupsState.error] says. */
+    /** Closes what [BackupsState.error] and [BackupsState.note] say, and an [BackupsState.unfinished] that [UnfinishedRestore.isOver]. */
     fun dismiss()
 }
 
@@ -29,8 +41,26 @@ data class BackupsState(
     /** Null when a backup can be made now, or why it can't. */
     val cannotSave: String? = null,
     val question: LibraryEntry? = null,
+    /** The full backup in [question] is from another FM-1, or that can't be told. */
+    val isFromAnother: Boolean = false,
     val work: BackupWork? = null,
     val error: String? = null,
+    /** What was done, and what else there is to know of it: what wasn't put back, say. */
+    val note: String? = null,
+    /** What the backups would go back to. */
+    val fm1: Fm1Now = Fm1Now(),
+    /** It has no m-bootloader, or that can't be told. Known once a full backup was to go on it. */
+    val needsBootloader: Boolean = false,
+    /** A full backup that was cut off, also before the app was last closed: the FM-1 waits for the rest. */
+    val unfinished: UnfinishedRestore? = null,
+)
+
+data class UnfinishedRestore(
+    val entry: LibraryEntry,
+    /** An FM-1 is on the cable, so it can go on. */
+    val canGoOn: Boolean,
+    /** An FM-1 is there and runs its firmware: it has all of it, unless it's another one. */
+    val isOver: Boolean,
 )
 
 data class BackupWork(
@@ -38,4 +68,34 @@ data class BackupWork(
     val progress: Float,
     /** The FM-1 waits for its SEL button. */
     val isAsking: Boolean = false,
+    /** Nothing goes to the FM-1 yet: whether it can take the backup is looked at. */
+    val isLooking: Boolean = false,
+    /** What goes back. */
+    val entry: LibraryEntry? = null,
 )
+
+/** Why [entry] can't be put back now, and what to do about it: null when it can. */
+fun BackupsState.whyNotRestored(entry: LibraryEntry): String? = when {
+    entry.what.kind != EntryKind.FULL_BACKUP -> fm1.whyNot(BACKUPS, needsCable = true) ?: entry.what.whyNotOn(fm1)
+    needsBootloader -> NEEDS_BOOTLOADER
+    fm1.transport == ActiveFm1Transport.NONE -> NO_FM1
+    fm1.isBusyElsewhere -> BUSY_ELSEWHERE
+    fm1.transport == ActiveFm1Transport.BLUETOOTH -> needsCable(BACKUPS)
+    else -> null
+}
+
+private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
+    val runs = fm1.firmware ?: return null
+    return when {
+        // (one that was recovered doesn't say)
+        firmware.isNotEmpty() && firmware !in LOOMS -> "This backup was made with $firmware. ${runs.name} can't read it."
+        version != null && runs.version != null && (LoomIdentity.compare(version, runs.version) ?: 0) > 0 ->
+            "This backup was made with $firmware $version, and the FM-1 has ${runs.version}. Update it first: press FIRMWARE at the top."
+        else -> null
+    }
+}
+
+internal const val BACKUPS = "Backups"
+internal const val NEEDS_BOOTLOADER =
+    "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
+private val LOOMS = setOf("SPOOL-8", "LOOM-8")

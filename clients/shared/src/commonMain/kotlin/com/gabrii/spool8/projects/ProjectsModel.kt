@@ -10,6 +10,10 @@ interface ProjectsModel {
     /** The screen is open, or not any more: the FM-1 is asked for its projects only while it is. */
     fun setShown(shown: Boolean)
 
+    /** Asks the FM-1 for its projects again. */
+    fun look()
+
+    /** One after the other, when it's called for several. */
     fun saveHere(slot: Int)
 
     /** Asks first ([ProjectsState.question]). */
@@ -23,7 +27,10 @@ interface ProjectsModel {
     fun give(id: String)
     fun take()
 
-    /** Closes what [ProjectsState.error] says. */
+    /** Which projects of [ProjectsState.offer] come in, by their slots: none closes it. */
+    fun bring(slots: Set<Int>)
+
+    /** Closes what [ProjectsState.error] and [ProjectsState.note] say. */
     fun dismiss()
 }
 
@@ -32,10 +39,19 @@ data class ProjectsState(
     val onFm1: List<ProjectSlot>? = null,
     /** Why they aren't, when they can't be. */
     val fm1Says: String? = null,
+    /** Why there aren't more of them, when the FM-1 has more. */
+    val fm1Lacks: String? = null,
+    /** The FM-1 is asked for them now. */
+    val isLooking: Boolean = false,
+    /** It can be asked for them again. */
+    val canLook: Boolean = false,
     val here: List<LibraryEntry> = emptyList(),
     val question: ProjectQuestion? = null,
+    val offer: ProjectOffer? = null,
     val work: CopyWork? = null,
     val error: String? = null,
+    /** What was done, and what else there is to know of it. */
+    val note: String? = null,
 )
 
 /** Before a project goes into a place of the FM-1's. */
@@ -48,6 +64,24 @@ data class ProjectQuestion(
     val losesChanges: Boolean = false,
     /** What the project plays and this FM-1 doesn't have. */
     val missingSamples: List<String> = emptyList(),
+    /** The FM-1 asks too, on its screen. */
+    val asksOnFm1: Boolean = false,
+    /** It was asked before, and what was there has changed since. */
+    val hasChanged: Boolean = false,
 )
 
-data class CopyWork(val isToFm1: Boolean, val slot: Int, val progress: Float)
+/** A whole backup that came in from outside: which of its projects are wanted? */
+data class ProjectOffer(val name: String, val projects: List<ProjectSummary>)
+
+data class CopyWork(
+    val isToFm1: Boolean,
+    val slot: Int,
+    val progress: Float,
+    /** Before the question: what is there is saved, and the project's samples are looked for. */
+    val isPreparing: Boolean = false,
+    /** The FM-1 waits for its SEL button. */
+    val isAsking: Boolean = false,
+    /** Which one it is of those that were asked for together. */
+    val number: Int = 1,
+    val of: Int = 1,
+)

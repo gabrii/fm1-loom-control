@@ -1,0 +1,356 @@
+package com.gabrii.spool8.backup
+
+import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.hub.FELUCCA
+import com.gabrii.spool8.hub.FULL
+import com.gabrii.spool8.hub.FakeAccess
+import com.gabrii.spool8.hub.FakeExchange
+import com.gabrii.spool8.hub.FakeFiles
+import com.gabrii.spool8.hub.Fm1Work
+import com.gabrii.spool8.hub.NO_FM1
+import com.gabrii.spool8.hub.SPOOL8
+import com.gabrii.spool8.hub.fileOf
+import com.gabrii.spool8.hub.project
+import com.gabrii.spool8.hub.settle
+import com.gabrii.spool8.library.EntryKind
+import com.gabrii.spool8.library.FileLibrary
+import com.gabrii.spool8.library.LibraryEntry
+import com.gabrii.spool8.library.MemoryStore
+import com.gabrii.spool8.library.TakenFile
+import com.gabrii.spool8.library.inTurns
+import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.link.sha256Hex
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.yield
+
+class BackupKeeperTest {
+    private class FakeBackup(val access: FakeAccess) : Fm1Backup {
+        val restored = ArrayList<String>()
+        var problem: String? = null
+        var unplugsAfter: Int? = null
+        var onStep: () -> Unit = {}
+
+        private suspend fun steps(onProgress: (Float) -> Unit) = repeat(4) {
+            if (unplugsAfter == it) access.unplug()
+            access.talk()
+            onProgress((it + 1) / 4f)
+            onStep()
+            yield()
+        }
+
+        override suspend fun save(line: Fm1Line, onProgress: (Float) -> Unit): ByteArray {
+            problem?.let { throw BackupException(it) }
+            steps(onProgress)
+            return fileOf(project(0, 11), project(1, 22))
+        }
+
+        override suspend fun restore(line: Fm1Line, file: ByteArray, onAsked: () -> Unit, onProgress: (Float) -> Unit): String? {
+            problem?.let { throw BackupException(it) }
+            onAsked()
+            onStep()
+            steps(onProgress)
+            restored += file.decodeToString()
+            return "The samples stayed."
+        }
+
+        override fun contentsOf(file: ByteArray) = error("the files know that")
+    }
+
+    private class FakeFull(val access: FakeAccess) : Fm1FullRestore {
+        var look = FullRestoreLook(hasBootloader = true, isItsOwn = true)
+        var unplugsAfter: Int? = null
+        var refusal: FullRestoreException? = null
+        var begun = 0
+        var done = 0
+
+        override suspend fun look(line: Fm1Line, entry: LibraryEntry, file: ByteArray): FullRestoreLook {
+            access.talk()
+            return look
+        }
+
+        override suspend fun restore(line: Fm1Line, file: ByteArray, onProgress: (Float) -> Unit) {
+            begun++
+            refusal?.let { throw it }
+            repeat(4) {
+                if (unplugsAfter == it) access.unplug()
+                access.talk()
+                onProgress((it + 1) / 4f)
+            }
+            done++
+        }
+    }
+
+    private class Rig(val scope: CoroutineScope, val store: MemoryStore = MemoryStore()) {
+        val access = FakeAccess()
+        val files = FakeFiles()
+        val exchange = FakeExchange()
+        val backup = FakeBackup(access)
+        val full = FakeFull(access)
+        val library = FileLibrary(store, { 1_798_900_000_000L }, { sha256Hex(it) })
+        val model = BackupKeeper(
+            scope, Fm1Work(access, access.firmware, scope), library, exchange, files, backup, full, store, { 1_798_900_000_000L },
+        )
+        val state get() = model.state.value
+
+        suspend fun take(name: String, file: ByteArray): LibraryEntry {
+            exchange.toTake = TakenFile(name, file)
+            model.take()
+            settle()
+            model.dismiss()
+            return library.entries.value.single { it.what.name == name.substringBeforeLast('.') }
+        }
+    }
+
+    private fun run(test: suspend Rig.() -> Unit) = inTurns {
+        val rig = Rig(this)
+        settle()
+        rig.test()
+    }
+
+    private val whole = fileOf(project(0, 1), project(1, 2))
+
+    @Test
+    fun aBackupIsMadeAndListed() = run {
+        files.notes = listOf("The card was out.")
+        val seen = ArrayList<Float>()
+        backup.onStep = { state.work?.let { seen += it.progress } }
+        assertNull(state.cannotSave)
+        model.save()
+        model.save() // (one is enough)
+        settle()
+        assertEquals(listOf(0.25f, 0.5f, 0.75f, 1f), seen)
+        val entry = state.entries.single()
+        assertEquals(EntryKind.BACKUP, entry.what.kind)
+        assertEquals("0.48", entry.what.version)
+        assertEquals(listOf("2 projects", "2 presets"), entry.what.contents)
+        assertEquals("\"${entry.what.name}\" is saved here. The card was out.", state.note)
+        assertNull(state.work)
+    }
+
+    @Test
+    fun whyNoneCanBeMade() = run {
+        access.unplug()
+        settle()
+        assertEquals(NO_FM1, state.cannotSave)
+        access.plugIn(SPOOL8, ActiveFm1Transport.BLUETOOTH)
+        settle()
+        assertContains(state.cannotSave!!, "USB cable")
+        access.plugIn(FELUCCA)
+        settle()
+        assertContains(state.cannotSave!!, "Felucca")
+        model.save()
+        settle()
+        assertEquals(emptyList(), state.entries)
+    }
+
+    @Test
+    fun theCableComesOutWhileItIsMade() = run {
+        backup.unplugsAfter = 2
+        model.save()
+        settle()
+        assertEquals("The FM-1 was disconnected. Connect it and try again.", state.error)
+        assertEquals(emptyList(), state.entries)
+        assertNull(state.work)
+    }
+
+    @Test
+    fun aRestoreAsksHereAndOnTheFm1() = run {
+        val entry = take("Gig.loom8", whole)
+        model.restore(entry.id)
+        settle()
+        assertEquals(entry.id, state.question?.id)
+        model.answer(false)
+        settle()
+        assertEquals(emptyList(), backup.restored)
+        model.restore(entry.id)
+        settle()
+        var wasAsking = false
+        backup.onStep = { wasAsking = wasAsking || state.work?.isAsking == true }
+        model.answer(true)
+        settle()
+        assertTrue(wasAsking)
+        assertEquals(1, backup.restored.size)
+        assertEquals("\"Gig\" is back on the FM-1. The samples stayed.", state.note)
+    }
+
+    @Test
+    fun aRestoreThatGoesWrongIsSaid() = run {
+        val entry = take("Gig.loom8", whole)
+        for (problem in listOf("STOP FIRST.", null)) {
+            backup.problem = problem
+            backup.unplugsAfter = 2
+            model.restore(entry.id)
+            settle()
+            model.answer(true)
+            settle()
+            assertEquals(problem ?: "The FM-1 was disconnected. Connect it and try again.", state.error)
+            assertNull(state.work)
+        }
+        assertNull(state.unfinished)
+    }
+
+    @Test
+    fun whatDoesNotFitSaysWhy() = run {
+        val other = take("Other.loom8", fileOf(project(0, 1), project(1, 2), firmware = "Felucca"))
+        assertContains(state.whyNotRestored(other)!!, "made with Felucca")
+        val entry = take("Gig.loom8", whole) // (0.47)
+        assertNull(state.whyNotRestored(entry))
+        access.firmware.value = SPOOL8.copy(version = "0.46")
+        settle()
+        assertContains(state.whyNotRestored(entry)!!, "Update it first")
+        model.restore(entry.id)
+        settle()
+        assertNull(state.question)
+        access.unplug()
+        settle()
+        assertEquals(NO_FM1, state.whyNotRestored(entry))
+    }
+
+    @Test
+    fun aFullBackupNeedsTheBootloader() = run {
+        val entry = take("All.bin", FULL)
+        full.look = FullRestoreLook(hasBootloader = false, isItsOwn = true)
+        assertNull(state.whyNotRestored(entry))
+        model.restore(entry.id)
+        settle()
+        assertNull(state.question)
+        assertNull(state.error)
+        assertEquals(NEEDS_BOOTLOADER, state.whyNotRestored(entry))
+        assertEquals(0, full.begun)
+        access.unplug()
+        settle()
+        access.plugIn() // (maybe with it now)
+        settle()
+        assertNull(state.whyNotRestored(entry))
+    }
+
+    @Test
+    fun aFullBackupOfAnotherFm1GoesBackToo() = run {
+        val entry = take("All.bin", FULL)
+        full.look = FullRestoreLook(hasBootloader = true, isItsOwn = false)
+        model.restore(entry.id)
+        settle()
+        assertEquals(entry.id, state.question?.id)
+        assertTrue(state.isFromAnother)
+        model.answer(true)
+        settle()
+        assertEquals(1, full.done)
+        assertFalse(state.isFromAnother)
+        assertNull(state.unfinished)
+        assertFalse("unfinished-restore" in store.files)
+        assertEquals("\"All\" is back on the FM-1.", state.note)
+    }
+
+    @Test
+    fun oneThatWasCutOffGoesOnAlsoAfterTheAppWasClosed() = run {
+        val entry = take("All.bin", FULL)
+        access.firmware.value = FELUCCA // (any firmware will do)
+        full.unplugsAfter = 2
+        model.restore(entry.id)
+        settle()
+        model.answer(true)
+        settle()
+        assertEquals(entry.id, state.unfinished?.entry?.id)
+        assertEquals(false, state.unfinished?.canGoOn)
+        assertContains(state.error!!, "disconnected")
+        model.remove(entry.id)
+        settle()
+        assertContains(state.error!!, "still needs this backup")
+        assertEquals(1, state.entries.size)
+
+        val later = Rig(scope, store)
+        later.access.unplug()
+        later.library.open()
+        settle()
+        assertEquals(entry.id, later.state.unfinished?.entry?.id)
+        later.model.restore(entry.id)
+        settle()
+        assertEquals(0, later.full.begun)
+        later.access.plugIn(null)
+        later.full.look = FullRestoreLook(hasBootloader = true, isItsOwn = false, isWaiting = true)
+        settle()
+        assertEquals(true, later.state.unfinished?.canGoOn)
+        later.model.restore(entry.id)
+        settle()
+        assertNull(later.state.question)
+        assertEquals(1, later.full.done)
+        assertNull(later.state.unfinished)
+        assertFalse("unfinished-restore" in store.files)
+    }
+
+    @Test
+    fun anFm1ThatWorksIsNeverWrittenOverWithoutAsking() = run {
+        val entry = take("All.bin", FULL)
+        full.unplugsAfter = 1
+        model.restore(entry.id)
+        settle()
+        model.answer(true)
+        settle()
+        model.dismiss()
+        full.unplugsAfter = null
+        access.plugIn(null) // (another one, which hasn't said what it runs)
+        settle()
+        model.restore(entry.id)
+        settle()
+        assertNotNull(state.question)
+        assertEquals(1, full.begun)
+        model.answer(false)
+        access.firmware.value = SPOOL8
+        settle()
+        assertEquals(true, state.unfinished?.isOver)
+        assertEquals(false, state.unfinished?.canGoOn)
+        model.dismiss()
+        settle()
+        assertNull(state.unfinished)
+        assertFalse("unfinished-restore" in store.files)
+    }
+
+    @Test
+    fun aRefusalBeforeAnythingChangedLeavesNothingToFinish() = run {
+        val entry = take("All.bin", FULL)
+        full.refusal = FullRestoreException("It plays. Nothing changed.", isCutOff = false)
+        model.restore(entry.id)
+        settle()
+        model.answer(true)
+        settle()
+        assertEquals("It plays. Nothing changed.", state.error)
+        assertNull(state.unfinished)
+        assertFalse("unfinished-restore" in store.files)
+        full.refusal = FullRestoreException("It stopped half way.", isCutOff = true)
+        model.restore(entry.id)
+        settle()
+        model.answer(true)
+        settle()
+        assertNotNull(state.unfinished)
+        assertTrue("unfinished-restore" in store.files)
+    }
+
+    @Test
+    fun whenTheNoteCannotBeWrittenNothingIsBegun() = run {
+        val entry = take("All.bin", FULL)
+        model.restore(entry.id)
+        settle()
+        store.failsAfter = 2 // (the entry and its file are the two before)
+        model.answer(true)
+        settle()
+        assertEquals(0, full.begun)
+        assertNotNull(state.error)
+    }
+
+    @Test
+    fun oneProjectFromOutsideGoesToTheOtherPage() = run {
+        exchange.toTake = TakenFile("Song.loom8", fileOf(project(0, 5)))
+        model.take()
+        settle()
+        assertEquals("\"Song\" is one project. It's on the Projects tab now.", state.note)
+        assertEquals(emptyList(), state.entries)
+        assertEquals(5L, library.entries.value.single().what.checksum)
+    }
+}
