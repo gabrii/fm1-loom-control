@@ -444,6 +444,7 @@ static void app_sys_text(int32_t x, int32_t y, int face, const char *s, uint16_t
  * the same face. The hints keep the small face (LFONT_XS): they are hints. loom_type(1) switches
  * every FONT_* below at once */
 static const loom_font_t LFONT_L18 = {19, 126, 18, 15, 0}, LFONT_L20 = {20, 126, 20, 16, 0};
+static const loom_font_t LFONT_XXS = {11, 126, 10, 9, 0};   /* (Grid's: the smallest) */
 static uint8_t lt_on;
 static const loom_font_t *lt_f[4] = {&LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M};
 static int loom_type(int large)                      /* -> large type on */

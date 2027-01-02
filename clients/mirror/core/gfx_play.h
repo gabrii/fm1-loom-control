@@ -38,7 +38,8 @@ static void px_round(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint
 }
 static void gl_play(const int16_t *v, int32_t n)
 {
-    static const loom_font_t *const F[] = {&LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_L, &LFONT_L18, &LFONT_L20};
+    static const loom_font_t *const F[] = {&LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_L, &LFONT_L18, &LFONT_L20,
+                                          &LFONT_XXS};
     const int16_t *end = v + n;
     uint32_t rx = 0, ry = 0;
     int open = 0, at = 0;
