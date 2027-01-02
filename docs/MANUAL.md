@@ -190,12 +190,15 @@ Press **SEQ** to write a track's patterns. The 16 cells are one bar, and the whi
 On a drum or melodic track, press **SEQ** and turn **SELECT** to `Grid`. Use the same editing gestures as on Steps.
 
 On drums, each row is a sound. The selected sound's row is highlighted. Symbols on hits show conditions and tricks,
-and a plus means several modifiers. Red dots mark parameter locks.
+and a plus means several modifiers. Red dots mark parameter locks. A dot above a column belongs to the whole step:
+white for a condition or a trick, red for a lock. Small outlines are hits that Euclid adds. If a sound has a shorter
+length of its own, its row ends there.
 
 <img src="img/screen-grid-drums.png" width="240" alt="Drum Grid with a selected sound, modifier symbols on hits and red parameter lock markers" title="Drum Grid">
 
 On melodic tracks, Grid shows a piano roll. Bright marks show where notes start, and shaded bars show their sustain.
-Turn **KNOB 4** to scroll the pitch range. White chevrons mark note starts outside the view.
+Turn **KNOB 4** to scroll the pitch range. White chevrons mark note starts outside the view. The colored keys and rows
+are the notes a press will write. While you play along (tap **SEQ**), they are the keys you hold.
 
 <img src="img/screen-grid-melody.png" width="240" alt="Melodic Grid with piano keys, highlighted pitches and notes extending across several steps" title="Melodic Grid">
 
