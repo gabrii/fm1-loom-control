@@ -36,9 +36,9 @@ internal data class MirrorSays(
 )
 
 /** Null while there is a screen to show. */
-internal fun mirrorSays(case: MirrorCase): MirrorSays? = when {
+internal fun mirrorSays(case: MirrorCase, platform: PlatformWords = platformWords): MirrorSays? = when {
     case.status == MirrorStatus.RUNNING -> null
-    case.link == LinkStatus.LINKED || case.link == LinkStatus.SYNCING -> ofStatus(case)
+    case.link == LinkStatus.LINKED || case.link == LinkStatus.SYNCING -> ofStatus(case, platform)
     else -> ofLink(case)
 }
 
@@ -60,20 +60,20 @@ private fun ofLink(case: MirrorCase): MirrorSays {
     }
 }
 
-private fun ofStatus(case: MirrorCase): MirrorSays? = when (case.status) {
+private fun ofStatus(case: MirrorCase, platform: PlatformWords): MirrorSays? = when (case.status) {
     MirrorStatus.RUNNING -> null
     MirrorStatus.OFF, MirrorStatus.WAITING -> if (case.hasPicture) null else MirrorSays("Waiting for the FM-1's screen…", afterMs = PASSING_MS)
     MirrorStatus.FETCHING -> MirrorSays("Getting your FM-1's screen…", afterMs = PASSING_MS)
     MirrorStatus.NOT_FETCHED -> MirrorSays(
         "The app couldn't get your FM-1's screen",
-        "It comes from the internet, once for each version of SPOOL-8. Check that your ${platformWords.device} is online.",
+        "It comes from the internet, once for each version of SPOOL-8. Check that your ${platform.device} is online.",
         MirrorAction.TRY_AGAIN, "Try again",
     )
     MirrorStatus.NOT_IN_FIRMWARE -> MirrorSays(
         "Your FM-1's SPOOL-8 is too old for this", "Update it to see the FM-1's screen here.", MirrorAction.FIRMWARE, "Update SPOOL-8",
     )
     MirrorStatus.APP_TOO_OLD -> MirrorSays(
-        "This app is too old to show your FM-1's screen", platformWords.newerApp, MirrorAction.NEWER_APP, platformWords.getNewerApp,
+        "This app is too old to show your FM-1's screen", platform.newerApp, MirrorAction.NEWER_APP, platform.getNewerApp,
     )
     MirrorStatus.UNKNOWN_FIRMWARE -> "This app doesn't know your FM-1's SPOOL-8".let { title ->
         if (case.sign != UpdateSign.NEWER) {

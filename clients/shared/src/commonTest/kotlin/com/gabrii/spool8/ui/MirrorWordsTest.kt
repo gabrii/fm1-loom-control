@@ -11,8 +11,16 @@ import kotlin.test.Test
 
 /** What stands in the place of the FM-1's screen while there is none. */
 class MirrorWordsTest {
+    // (each platform has its own, and Android's ask the phone)
+    private val words = PlatformWords(
+        device = "phone", here = "this phone", hasBackgroundService = true, noPower = "", securityTitle = "", securityBody = "",
+        portsReversed = "", newerApp = "Update the app.", getNewerApp = "Get it",
+    )
+
+    private fun says(case: MirrorCase) = mirrorSays(case, words)
+
     private fun linked(status: MirrorStatus, sign: UpdateSign? = null, hasPicture: Boolean = false) =
-        mirrorSays(MirrorCase(status, LinkStatus.LINKED, isConnected = true, sign = sign, hasPicture = hasPicture))
+        says(MirrorCase(status, LinkStatus.LINKED, isConnected = true, sign = sign, hasPicture = hasPicture))
 
     private val none = MirrorCase(MirrorStatus.WAITING, LinkStatus.OFFLINE, isConnected = false)
 
@@ -34,6 +42,7 @@ class MirrorWordsTest {
     fun eachHasTheActionThatHelps() {
         assertEquals(MirrorAction.FIRMWARE, linked(MirrorStatus.NOT_IN_FIRMWARE)?.action)
         assertEquals(MirrorAction.NEWER_APP, linked(MirrorStatus.APP_TOO_OLD)?.action)
+        assertEquals("Get it", linked(MirrorStatus.APP_TOO_OLD)?.button)
         assertEquals(MirrorAction.TRY_AGAIN, linked(MirrorStatus.NOT_FETCHED)?.action)
         assertEquals(MirrorAction.TRY_AGAIN, linked(MirrorStatus.FAILED)?.action)
         // (an unreleased one that is the newest has nothing to be updated to)
@@ -45,20 +54,20 @@ class MirrorWordsTest {
 
     @Test
     fun withoutALinkItSaysHowToGetOne() {
-        assertEquals(MirrorAction.DEVICES, mirrorSays(none)?.action)
-        assertNull(mirrorSays(none.copy(link = LinkStatus.LINKING, isConnected = true))?.action)
-        assertEquals("The bridge is stopped", mirrorSays(none.copy(isStopped = true))?.title)
-        assertEquals("Your FM-1 doesn't have SPOOL-8", mirrorSays(none.copy(isConnected = true, sign = UpdateSign.NO_SPOOL8))?.title)
-        assertEquals(MirrorAction.FIRMWARE, mirrorSays(none.copy(isConnected = true, sign = UpdateSign.CUT_OFF))?.action)
-        assertEquals("SPOOL-8 is being installed", mirrorSays(none.copy(isBusy = true, sign = UpdateSign.WORKING))?.title)
-        assertEquals("Your FM-1 is busy", mirrorSays(none.copy(isBusy = true))?.title)
+        assertEquals(MirrorAction.DEVICES, says(none)?.action)
+        assertNull(says(none.copy(link = LinkStatus.LINKING, isConnected = true))?.action)
+        assertEquals("The bridge is stopped", says(none.copy(isStopped = true))?.title)
+        assertEquals("Your FM-1 doesn't have SPOOL-8", says(none.copy(isConnected = true, sign = UpdateSign.NO_SPOOL8))?.title)
+        assertEquals(MirrorAction.FIRMWARE, says(none.copy(isConnected = true, sign = UpdateSign.CUT_OFF))?.action)
+        assertEquals("SPOOL-8 is being installed", says(none.copy(isBusy = true, sign = UpdateSign.WORKING))?.title)
+        assertEquals("Your FM-1 is busy", says(none.copy(isBusy = true))?.title)
     }
 
     @Test
     fun theLastScreenStaysWhileTheLinkComesBack() {
         assertNull(linked(MirrorStatus.WAITING, hasPicture = true))
-        val lost = mirrorSays(none.copy(hasPicture = true))!!
-        assertTrue("$lost", lost.afterMs > mirrorSays(none)!!.afterMs)
+        val lost = says(none.copy(hasPicture = true))!!
+        assertTrue("$lost", lost.afterMs > says(none)!!.afterMs)
         // and not over a reason that won't pass
         assertEquals(0L, linked(MirrorStatus.APP_TOO_OLD, hasPicture = true)?.afterMs)
     }
