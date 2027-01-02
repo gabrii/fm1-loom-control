@@ -4,14 +4,20 @@ import com.gabrii.spool8.SessionRig
 import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
+import com.gabrii.spool8.backup.BackupException
+import com.gabrii.spool8.backup.Loom8File
 import com.gabrii.spool8.hub.SPOOL8
+import com.gabrii.spool8.samples.FakeBank
+import com.gabrii.spool8.samples.Fm1SampleBank
+import com.gabrii.spool8.samples.SampleVectors
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** [fm1], and between its answers all else that it says: its meters and its screen. */
-private class ChattyFm1(private val fm1: ProjFm1) : FarEnd {
+/** [fm1] with the samples of [bank], and between its answers all else that it says: its meters and its screen. */
+private class ChattyFm1(private val fm1: ProjFm1, private val bank: FakeBank) : FarEnd {
     /** One message waits while it's busy, and no more (base's device/ble_sysex.h). */
     private var waits: ByteArray? = null
     private var quietFor = 0L
@@ -21,16 +27,16 @@ private class ChattyFm1(private val fm1: ProjFm1) : FarEnd {
     }
 
     override fun take(message: ByteArray) {
-        if (ProjFrame.isOne(message) && waits == null) waits = message
+        if (message[2] == 0x46.toByte() && waits == null) waits = message
     }
 
     override fun says(ms: Long, waiting: Int): List<ByteArray> {
-        val answer = waits?.let(fm1::take)
+        val answers = waits?.let { if (ProjFrame.isOne(it)) listOfNotNull(fm1.take(it)) else bank.answer(it) }.orEmpty()
         waits = null
         quietFor += ms
-        if (quietFor < 67 || waiting >= 8) return listOfNotNull(answer)
+        if (quietFor < 67 || waiting >= 8) return answers
         quietFor = 0
-        return listOfNotNull(answer, lcp(0x42, 40), lcp(0x57, 89))
+        return answers + lcp(0x42, 40) + lcp(0x57, 89)
     }
 
     private fun lcp(type: Int, n: Int) =
@@ -42,8 +48,9 @@ class OverBluetoothTest {
     private class Rig(mtu: Int, turnMs: Long) {
         private val rig = SessionRig().start()
         val fm1 = ProjFm1(isSd = false) { rig.loop.nowMs() }
-        val far = FarLink(rig, ChattyFm1(fm1), mtu, turnMs)
-        private val its = FarPage(rig, far, MutableStateFlow(SPOOL8))
+        val samples = SampleVectors.bank
+        val far = FarLink(rig, ChattyFm1(fm1, FakeBank(samples)), mtu, turnMs)
+        private val its = FarPage(rig, far, MutableStateFlow(SPOOL8), Fm1SampleBank())
         val page = its.page
         val state get() = its.state
 
@@ -58,6 +65,8 @@ class OverBluetoothTest {
 
         /** As far as the question whether simB may replace what is in the third place. */
         fun ask() = its.ask(its.take("New", ProjParts.simB), 2)
+
+        fun backup(onProgress: (Float) -> Unit = {}): Result<Loom8File> = its.backup(onProgress).map { Loom8File.of(it.file) }
 
         val isOld get() = bodyOf(fm1.slots[2]) == bodyOf(ProjParts.simA)
         val isNew get() = bodyOf(fm1.slots[2]) == bodyOf(ProjParts.simB)
@@ -172,6 +181,46 @@ class OverBluetoothTest {
                 assertEquals(isDone, isNew)
                 assertNotNull(state.onFm1)
                 assertTruth("done: $isDone")
+            }
+        }
+    }
+
+    /** The projects are read, and the samples: wherever the link goes, the rest comes when it is back. */
+    @Test
+    fun aWholeBackupGoesOnWhenTheLinkIsBack() {
+        fun there() = Rig(247, 15).apply { open() }
+        val (whole, all) = there().run {
+            val before = far.packets
+            val shown = mutableListOf<Float>()
+            val file = backup(shown::add).getOrThrow()
+            assertContentEquals(samples, file.section(Loom8File.BANK))
+            assertEquals(listOf(ProjParts.tiny, ProjParts.simA).map { bodyOf(it).take(7) }, file.projects.map { bodyOf(it.parts) })
+            assertEquals(shown.sorted(), shown.toList())
+            assertEquals(1f, shown.last())
+            file to far.packets - before
+        }
+        for (at in 1..all step maxOf(1, all / 60)) {
+            there().run {
+                far.awayMs = 2_000
+                far.cutAt = far.packets + at
+                val file = backup().getOrThrow()
+                assertTrue("cut at packet $at of $all", far.packets > far.cutAt)
+                assertEquals("cut at packet $at of $all", whole.parts.map { it.data.toList() }, file.parts.map { it.data.toList() })
+                assertContentEquals(samples, file.section(Loom8File.BANK), "cut at packet $at of $all")
+            }
+        }
+    }
+
+    /** Nothing is saved then, and nobody waits for ever. */
+    @Test
+    fun aWholeBackupEndsWhenTheLinkStaysAway() {
+        for (cut in listOf(10, 100)) {
+            Rig(247, 15).run {
+                open()
+                far.cutAt = far.packets + cut
+                val e = backup().exceptionOrNull()
+                assertTrue("$e", e is BackupException)
+                assertEquals("The FM-1 was disconnected. Connect it and try again.", e?.message)
             }
         }
     }

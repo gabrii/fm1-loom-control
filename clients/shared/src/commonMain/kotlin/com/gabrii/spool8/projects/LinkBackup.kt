@@ -40,7 +40,8 @@ class LinkBackup private constructor(
 
     companion object {
         /** For the person, before one is put back over Bluetooth. */
-        const val NEEDS_CABLE = "Restoring a whole backup needs a cable. Over Bluetooth you can put back its projects one by one."
+        const val NEEDS_CABLE = "Restoring a whole backup needs the USB cable. Over Bluetooth you can put back its projects one by one: " +
+            "download it, and add the file on the Projects page."
 
         /** For an older firmware: it tells nothing of this over Bluetooth. */
         const val OLDER = "Update SPOOL-8 on the FM-1 to back it up over Bluetooth. Or connect it with the USB cable."
@@ -50,7 +51,7 @@ class LinkBackup private constructor(
          * for, and the rest is read then. Throws [BackupException].
          */
         suspend fun save(line: Fm1Line, bank: SampleBank, onProgress: (Float) -> Unit): SavedBackup = try {
-            if (!ProjTalk.isKnown(line)) throw BackupException(OLDER)
+            if (!ProjTalk.isKnown(PatientLine(line))) throw BackupException(OLDER)
             val isSd = ProjTalk.about(line) { fm1.isSd }
             val share = if (isSd) 1f else UsbBackup.BEFORE_SAMPLES
             val backup = read(line) { onProgress(it * share) }

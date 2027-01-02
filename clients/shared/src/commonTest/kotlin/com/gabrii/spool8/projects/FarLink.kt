@@ -3,6 +3,7 @@ package com.gabrii.spool8.projects
 import com.gabrii.spool8.SessionRig
 import com.gabrii.spool8.backup.PlainBank
 import com.gabrii.spool8.backup.PlainCard
+import com.gabrii.spool8.backup.SavedBackup
 import com.gabrii.spool8.backup.UsbBackup
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.hub.FakeExchange
@@ -12,6 +13,7 @@ import com.gabrii.spool8.library.FileLibrary
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.library.MemoryStore
 import com.gabrii.spool8.library.TakenFile
+import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.protocol.BleMidiDecoder
@@ -21,6 +23,7 @@ import com.gabrii.spool8.update.Fm1Firmware
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /** What is at the other end of a [FarLink]. */
 internal interface FarEnd {
@@ -117,6 +120,12 @@ internal class FarPage(rig: SessionRig, private val far: FarLink, runs: StateFlo
             check(loop.nowMs() - from < 600_000) { "It never ends" }
         }
         return loop.nowMs() - from - 60
+    }
+
+    fun backup(onProgress: (Float) -> Unit = {}): Result<SavedBackup> {
+        var made: Result<SavedBackup>? = null
+        scope.launch { made = runCatching { work.use(LineUse.ALONE) { LinkBackup.save(this, bank, onProgress) } } }
+        while (true) made?.let { return it } ?: loop.run(20)
     }
 
     fun open() {
