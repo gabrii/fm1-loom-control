@@ -22,11 +22,11 @@ class CardTables(val samples: ByteArray, val instruments: ByteArray) {
     fun sample(place: Int): CardFile? {
         val at = (place - 1) * SAMPLE
         val path = pathAt(samples, at, SAMPLE_PATH) ?: return null
-        return CardFile(path, if (at + SAMPLE > samples.size) null else samples.u32(at + SAMPLE_PATH + 4).takeIf { it != 0L })
+        return CardFile(path.decodeToString(), if (at + SAMPLE > samples.size) null else samples.u32(at + SAMPLE_SIZE).takeIf { it != 0L })
     }
 
     /** The project's instrument at [place], from 1. Null for none. */
-    fun instrument(place: Int): String? = pathAt(instruments, (place - 1) * INSTRUMENT, INSTRUMENT)
+    fun instrument(place: Int): String? = pathAt(instruments, (place - 1) * INSTRUMENT, INSTRUMENT)?.decodeToString()
 
     val isEmpty: Boolean get() = (1..samples.size / SAMPLE).none { sample(it) != null } &&
         (1..instruments.size / INSTRUMENT).none { instrument(it) != null }
@@ -34,9 +34,28 @@ class CardTables(val samples: ByteArray, val instruments: ByteArray) {
     /** As section LTAB has it. */
     fun toSection(): ByteArray = le32(samples.size.toLong()) + samples + instruments
 
+    /**
+     * As the project's eighth part, which [com.gabrii.spool8.projects.projectMark] counts: the numbers in use only, each with
+     * its file's size and date (an instrument has none) and its path after the path's length.
+     */
+    fun toPart(): ByteArray {
+        fun record(number: Int, sizeAndDate: ByteArray, path: ByteArray) =
+            byteArrayOf(number.toByte()) + sizeAndDate + path.size.toByte() + path
+        val inUse = (0 until samples.size / SAMPLE).mapNotNull { n ->
+            val size = n * SAMPLE + SAMPLE_SIZE
+            pathAt(samples, n * SAMPLE, SAMPLE_PATH)?.let { record(n, samples.copyOfRange(size, size + 8), it) }
+        } + (0 until instruments.size / INSTRUMENT).mapNotNull { n ->
+            pathAt(instruments, n * INSTRUMENT, INSTRUMENT)?.let { record(0x80 or n, ByteArray(8), it) }
+        }
+        return inUse.fold(ByteArray(0), ByteArray::plus)
+    }
+
     companion object {
         private const val SAMPLE = 256
         private const val SAMPLE_PATH = 240
+
+        /** After the path, and a number of LOOM-8's own. The date follows. */
+        private const val SAMPLE_SIZE = SAMPLE_PATH + 4
         private const val INSTRUMENT = 232
 
         /** Null for a section cut short. */
@@ -58,10 +77,11 @@ class CardTables(val samples: ByteArray, val instruments: ByteArray) {
             if (e.problem == CardProblem.NOT_THERE) ByteArray(0) else throw e
         }
 
-        private fun pathAt(table: ByteArray, at: Int, most: Int): String? {
-            if (at < 0 || at + most > table.size) return null
-            val length = (0 until most).firstOrNull { table[at + it] == 0.toByte() } ?: most
-            return if (length == 0) null else table.decodeToString(at, at + length)
+        /** The path in [room] bytes, with a 0 after it. */
+        private fun pathAt(table: ByteArray, at: Int, room: Int): ByteArray? {
+            if (at < 0 || at + room > table.size) return null
+            val length = (0 until room - 1).firstOrNull { table[at + it] == 0.toByte() } ?: (room - 1)
+            return if (length == 0) null else table.copyOfRange(at, at + length)
         }
     }
 }

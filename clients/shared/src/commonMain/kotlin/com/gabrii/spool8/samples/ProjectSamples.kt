@@ -24,6 +24,9 @@ data class ProjectSounds(
     /** The kits' 909 cymbals, from 0: [CYMBAL_NAMES]. Files of their own on LOOM-8 SD only. */
     val cymbals: Set<Int>,
 ) {
+    /** Nothing that somebody put on the FM-1: LOOM-8's own sounds at most. */
+    val isOwnOnly: Boolean get() = samples.isEmpty() && wavetables.isEmpty() && instruments.isEmpty()
+
     /**
      * They with what [bank] has at their places. What it has nothing for is left out, as nobody can say what it was, but
      * LOOM-8's own are known by their names.
@@ -60,6 +63,9 @@ data class ProjectSounds(
             "classic", "heat", "choke", "ecstasy", "bowl",
         )
         val CYMBAL_NAMES = listOf("9hh", "9ride", "9crash")
+
+        /** Every number that a project's tables on the card have room for. */
+        val ALL_ON_CARD = ProjectSounds((1..32).toSet(), emptySet(), emptySet(), (1..8).toSet(), emptySet())
 
         /**
          * Of a project as the firmware stores it, and as a `.loom8` file has it: [parts] are its settings, then its patterns
