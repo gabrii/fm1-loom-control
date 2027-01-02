@@ -9,7 +9,7 @@ data class ProjectSummary(
     val bpm: Float? = null,
     val scenes: Int? = null,
     val bytes: Int = 0,
-    /** What tells two projects apart: the same for the same contents. */
+    /** What tells two projects apart: the same for the same contents. 0 only for an empty slot. */
     val checksum: Long = 0,
     /** What it plays from the FM-1's samples. They stay on the FM-1: a project only names them. */
     val samples: List<String> = emptyList(),
@@ -32,9 +32,27 @@ interface Fm1Projects {
 
     /**
      * Writes [file]'s project into [slot]: all of it or, when it breaks off, nothing. What was there is gone after, so whoever
-     * calls this has saved it. Throws [ProjectException] with what to tell the person.
+     * calls this has saved it: [expected] is that copy's [ProjectSummary.checksum], 0 for an empty slot. If the slot holds
+     * something else by now, nothing is written ([ProjectProblem.CHANGED]). When the slot is the open one and has unsaved
+     * changes, they are lost only with [loseChanges]; without it, nothing is written ([ProjectProblem.UNSAVED]).
+     * Returns the checksum that the slot has now: the FM-1 tidies an open project, so it may not be the file's.
      */
-    suspend fun write(line: Fm1Line, slot: Int, file: ByteArray, onProgress: (Float) -> Unit)
+    suspend fun write(
+        line: Fm1Line,
+        slot: Int,
+        file: ByteArray,
+        expected: Long,
+        loseChanges: Boolean,
+        onProgress: (Float) -> Unit,
+    ): Long
 }
 
-class ProjectException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** What stopped it, where a screen can do more than show the message. */
+enum class ProjectProblem { PLAYING, UNSAVED, CHANGED, ROOM, CARD, NEWER_FORMAT, NOT_A_PROJECT, NOT_ALLOWED, BUSY, LINK, OTHER }
+
+/** [message] is for the person: what happened and what to do. */
+class ProjectException(
+    message: String,
+    val problem: ProjectProblem = ProjectProblem.OTHER,
+    cause: Throwable? = null,
+) : Exception(message, cause)
