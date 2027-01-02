@@ -12,6 +12,13 @@ fun contrast(a: Rgb8, b: Rgb8): Double {
     return (lighter + 0.05) / (darker + 0.05)
 }
 
+/** This color for words on any of [grounds]: as it is where it can be read there, and else darker or lighter until it can. */
+fun Rgb8.readableOn(grounds: List<Rgb8>, least: Double = 4.5): Rgb8 {
+    val end = if (grounds.first().isLight()) 0 else 255
+    return (0..10).map { part -> Rgb8(r + (end - r) * part / 10, g + (end - g) * part / 10, b + (end - b) * part / 10) }
+        .let { all -> all.firstOrNull { color -> grounds.all { contrast(color, it) >= least } } ?: all.last() }
+}
+
 /** What to warn of: a hint, which keeps nobody from using the theme. The FM-1's own three pass. */
 fun FmTheme.hardToRead(): List<HardToRead> = READ_ON.mapNotNull { (color, on, least) ->
     HardToRead(color, on, contrast(color(color), color(on)), least).takeIf { it.contrast < least }

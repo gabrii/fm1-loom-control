@@ -171,7 +171,7 @@ fun ConnectionSettingsOverlay(
                         val dotColor = if (connection.bridgeStopped) {
                             palette.faint
                         } else {
-                            dashboard.linkDotRgb.toComposeColor()
+                            palette.linkDot(dashboard.linkDotRgb)
                         }
                         Box(
                             modifier = Modifier

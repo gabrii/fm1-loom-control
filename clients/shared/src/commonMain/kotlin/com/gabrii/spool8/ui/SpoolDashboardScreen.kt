@@ -516,7 +516,7 @@ private fun HeaderBar(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (bridgeStopped) palette.faint else state.linkDotRgb.toComposeColor()),
+                        .background(if (bridgeStopped) palette.faint else palette.linkDot(state.linkDotRgb)),
                 )
                 val linkTag = when {
                     bridgeStopped -> "OFF"

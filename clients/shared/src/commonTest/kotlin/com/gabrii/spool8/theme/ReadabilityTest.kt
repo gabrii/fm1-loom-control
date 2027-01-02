@@ -1,6 +1,7 @@
 package com.gabrii.spool8.theme
 
 import com.gabrii.spool8.assertEquals
+import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.protocol.LcpConstants.Rgb8
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +45,18 @@ class ReadabilityTest {
         )
         assertEquals(listOf(1.2, 3.0, 3.9, 1.7, 3.4), warned.map { (it.contrast * 10 + 0.5).toInt() / 10.0 })
         assertTrue(warned.all { it.contrast < it.least })
+    }
+
+    /** The app's green and amber are as ever in its own themes, and darker on a light ground. */
+    @Test
+    fun theStatusColorsCanBeReadOnAnyGround() {
+        val status = listOf(LcpConstants.STATUS_OK, LcpConstants.STATUS_WARN)
+        for (its in Themes.shipped) for (color in status) assertEquals(color, color.readableOn(listOf(its.theme.bg, its.theme.panel)), its.id)
+        val grounds = listOf(listOf(Rgb8(242, 236, 224), white), listOf(Rgb8(224, 168, 32), Rgb8(240, 188, 64)), listOf(Rgb8(60, 120, 60), Rgb8(40, 90, 40)))
+        for (ground in grounds) for (color in status) {
+            val shown = color.readableOn(ground)
+            assertTrue(shown != color && ground.all { contrast(shown, it) >= 4.5 }, "$color on $ground: $shown")
+        }
     }
 
     @Test
