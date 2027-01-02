@@ -166,7 +166,7 @@ class SpoolSession(
             engine.sendByeIfReady()
             engine.onFm1TransportDisconnected(FM1_TAKEN)
         }
-        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1, usbBridge::findRestarted, usbBridge::countFm1s)
+        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1, usbBridge::findRestarted, usbBridge::countFm1s, bleClient::isSent)
         line = opened
         if (isAway) {
             keepLinkOf(opened)

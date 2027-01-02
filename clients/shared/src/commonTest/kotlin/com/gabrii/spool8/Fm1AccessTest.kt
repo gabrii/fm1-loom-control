@@ -161,6 +161,17 @@ class Fm1AccessTest {
         assertTrue(ended!!.exceptionOrNull() is LineLostException)
     }
 
+    /** Over the cable an answer is there at once, and every question waits for the last one's. */
+    @Test
+    fun onlyOverBluetoothMayAQuestionGoAhead() {
+        rig.linkBle()
+        work(LineUse.BESIDE) { asksAhead }
+        assertEquals(Result.success(true), ended)
+        rig.usb.plug(FakeUsb.FM1)
+        work(LineUse.BESIDE) { asksAhead }
+        assertEquals(Result.success(false), ended)
+    }
+
     /** Bluetooth goes by itself: what has the FM-1 to itself waits for it, also where the person wants no reconnecting. */
     @Test
     fun bluetoothThatGoesIsOpenedAgainForTheWorkAlone() {
@@ -174,6 +185,7 @@ class Fm1AccessTest {
         }
         rig.session.updateConfig { it.copy(keepScreenOn = false) }
         rig.loop.run()
+        assertEquals("another setting leaves it to the work", true, rig.ble.reconnects)
         rig.loop.post { rig.ble.lose() }
         rig.loop.run(2_500)
         assertNull(ended)

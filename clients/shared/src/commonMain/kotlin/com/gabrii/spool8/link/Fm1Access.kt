@@ -42,6 +42,14 @@ interface Fm1Line {
     /** How many FM-1s are on a cable. With more than one, nothing tells which of them is back after a restart. */
     val fm1s: Int get() = 1
 
+    /** A question may go before the last one's answer is there ([readAhead]). Once one got lost, this work asks one by one to its end. */
+    var asksAhead: Boolean
+        get() = false
+        set(_) {}
+
+    /** What was sent has gone out, and waits for nothing here. */
+    val isSent: Boolean get() = true
+
     fun nowMs(): Long
 
     /** [message] from its F0 to its F7. */
