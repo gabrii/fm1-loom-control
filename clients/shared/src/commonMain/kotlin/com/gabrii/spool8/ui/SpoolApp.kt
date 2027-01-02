@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.gabrii.spool8.engine.ApcUi
 import com.gabrii.spool8.engine.ConnectionState
 import com.gabrii.spool8.engine.SpoolConfig
@@ -171,6 +172,8 @@ private fun SpoolScreens(
         )
     }
 
+    // (a screen reader would go through both, the panel and what's under it)
+    val underPanel = if (isOverlaid) Modifier.clearAndSetSemantics {} else Modifier
     val signAction = remember(sign) { sign?.let { UpdateSignAction(it) { app.showUpdate = true } } }
     Box(modifier = Modifier.fillMaxSize().then(keyboard)) {
         CompositionLocalProvider(LocalUpdateSign provides signAction) { SpoolDashboardScreen(
@@ -212,6 +215,7 @@ private fun SpoolScreens(
                 onShowApc = { shown -> svc?.updateConfig { it.copy(showPads = shown) } },
                 onTurnKnob = { knob, clicks -> svc?.turnKnob(knob, clicks) },
             ),
+            modifier = underPanel,
             mirror = MirrorPlace(
                 onShow = { app.showMirror = it },
                 message = if (mirrorMessage == null) null else { place -> MirrorMessage(mirrorMessage, place) },
@@ -236,6 +240,7 @@ private fun SpoolScreens(
                     onBack = { svc?.withEngine { menuBack() } },
                     onClose = { svc?.withEngine { menuClose() } },
                     onConfirm = { svc?.withEngine { menuConfirm() } },
+                    modifier = underPanel,
                 )
             }
         }

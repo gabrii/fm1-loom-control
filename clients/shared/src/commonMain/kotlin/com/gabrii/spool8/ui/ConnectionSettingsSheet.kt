@@ -129,7 +129,7 @@ fun ConnectionSettingsOverlay(
                 if (isLarge) {
                     Modifier
                 } else {
-                    Modifier.background(Color.Black.copy(alpha = 0.74f)).clickable(enabled = !mustStay, onClick = onDismiss).screenPadding(edges)
+                    Modifier.background(Color.Black.copy(alpha = 0.74f)).onBareTap { if (!mustStay) onDismiss() }.screenPadding(edges)
                 },
             ),
         contentAlignment = Alignment.Center,
