@@ -1,0 +1,11 @@
+--- a/m3_config_platforms.h
++++ b/m3_config_platforms.h
+@@ -170,7 +170,7 @@
+ 
+ #if M3_COMPILER_HAS_ATTRIBUTE(preserve_none) && M3_GUARANTEED_TAIL_CALL && \
+   (defined(__x86_64__) || defined(__aarch64__))
+-#  define vectorcall   __attribute__((preserve_none))
++#  define vectorcall   /* (the usual calling convention) */
+ #elif defined(M3_COMPILER_MSVC)
+ #  define vectorcall   // For MSVC, better not to specify any call convention
+ #elif defined(__x86_64__)

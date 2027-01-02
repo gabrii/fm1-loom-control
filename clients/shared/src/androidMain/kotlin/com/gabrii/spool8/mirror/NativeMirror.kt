@@ -7,6 +7,7 @@ import androidx.annotation.Keep
 internal object NativeMirror {
     @JvmStatic external fun standard(): Long
     @JvmStatic external fun card(): Long
+    @JvmStatic external fun build(core: Long): Int
     @JvmStatic external fun reset(core: Long)
     @JvmStatic external fun feed(core: Long, msg: Int, body: ByteArray): Int
     @JvmStatic external fun frame(core: Long, ms: Int, list: ShortArray): Int
@@ -15,6 +16,7 @@ internal object NativeMirror {
 }
 
 private class JniMirrorCore(private val core: Long) : MirrorCore {
+    override val build: Int = NativeMirror.build(core)
     override val list = ShortArray(MirrorCore.LIST_MAX)
     private val asked = ByteArray(16)
 

@@ -73,6 +73,9 @@ endorsed by or derived from teenage engineering; the name is only used descripti
 - The companion app's fonts (`clients/shared/src/commonMain/composeResources/font/`) and the site's
   `tools/installer_page/BarlowSemiCondensed-500.woff2`, the letters of one of them: Barlow Semi Condensed (SIL Open Font
   License 1.1, `clients/shared/src/commonMain/composeResources/files/Barlow-OFL.txt`).
+- wasm3, which the companion app draws other releases' pages with (`clients/mirror/wasm3/`): MIT License, Copyright (c) 2019
+  Steven Massey, Volodymyr Shymanskyy (`clients/mirror/wasm3/LICENSE`, and in the app
+  `clients/shared/src/commonMain/composeResources/files/wasm3-LICENSE.txt`).
 - JieLi's AC79 SDK (Apache-2.0; not part of this tree: see `BUILDING.md`): the package tool (fm1-base's
   `tools/fm1pkg_make.py`) uses three of its files. No JieLi library is linked: Bluetooth runs on fm1-base's own
   stack (fm1.toml `ble_stack = "own"`), and the build checks that nothing of JieLi's is in. The radio's tables and

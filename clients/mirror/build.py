@@ -8,13 +8,15 @@
 into clients/mirror/build/:
   android/ABI/libmirror_{std,card}.so   Android, called through JNI (jni.c)
   ios/{device,simulator}/libmirror.a    iPhone and iPad, and the simulator; core/api.h
-  web/mirror_{std,card}.wasm            a browser
+  web/mirror_{std,card}.wasm            a browser, and the release's for every app whose own version is another (../../tools/release_list.py)
   jvm/libmirror_{std,card}.dylib        this computer's Java (.so on Linux): the app's tests
   test/mirror_{std,card}.dylib          tests/mirror: with the list played back as pixels (gfx_play.h)
   app/mirror_{std,card}.dylib           tests/mirror: the same of what the app shows of it (core/plat_mir.h MIR_APP)
   steps/mirror_{std,card}.wasm          tests/mirror: the browser's, its small signs in steps as test's are
 
 std and card: the firmware's two editions, whose pages differ.
+
+Android, iPhone and jvm get libwasmcore beside them (wasm/wcore.h): wasm3 (wasm3/), an interpreter for a release's .wasm.
 
 Needs: clang and LLD (Apple's clang does; LLD comes with the firmware's own toolchain, ~/.pi32v2-llvm, or $LLD), the
 Python with Pillow that builds the firmware (found by itself, or $PYTHON), base/ (git submodule update --init), and for
@@ -57,13 +59,28 @@ UNITS = ["clients/mirror/core/core.c", "clients/mirror/core/smp.c",
 # the place of each (clang -ivfsoverlay), so that the firmware's sources stay as they are. Another one fails the build (no_gpl)
 STAND_INS = {"app/dsp/bass303.h": "clients/mirror/core/bass303.h", "app/dsp/d909.h": "clients/mirror/core/d909.h"}
 OVERLAY = OUT / "overlay.json"
+# the functions of app/mirror.h that the core alone calls, never a page: their reads say nothing of one (and cost a good part of a frame)
+UNTRACED = "clients/mirror/core/untraced.txt"
 FLAGS = ["-Oz", "-std=gnu99", "-w", "-ffp-contract=off", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-fno-common",
          # (core/guard.h: a text written past its place on the stack is found out, "-fstack-protector-strong")
          # the loads traced (core/api.c), the copies too (core/trace.h): none made by the compiler out of a loop
-         "-fsanitize-coverage=func,trace-loads", "-fno-builtin", "-fno-vectorize", "-fno-slp-vectorize",
+         "-fsanitize-coverage=func,trace-loads", f"-fsanitize-coverage-ignorelist={UNTRACED}", "-fno-builtin", "-fno-vectorize",
+         "-fno-slp-vectorize",
          "-D_FORTIFY_SOURCE=0", "-fstack-protector-strong", "-include", "clients/mirror/core/trace.h"]
 INCS = ["clients/mirror/core", "base/device", "base/include", "base/lib", "app"]
 BARE = ["-ffreestanding", "-nostdlibinc", "-isystem", "clients/mirror/inc"]     # (a target without a C library)
+
+# the interpreter: wasm3 without what a core has no use for, and with no more of the C stack than the smallest thread that calls it has
+# (an iPhone's queue: 512 KB)
+WASM3 = [f"clients/mirror/wasm3/m3_{u}.c" for u in "bind code compile core env exec function info module parse validate".split()]
+WCORE = [*WASM3, "clients/mirror/wasm/wcore.c"]
+WASM3_FLAGS = ["-std=gnu11", "-w", "-DNDEBUG", "-Iclients/mirror/wasm3", "-Iclients/mirror/wasm",
+               *(f"-Dd_m3{x}" for x in ("HasPosixHost=0 GuardedMemory=0 HasMultiMemory=0 HasMemory64=0 HasExceptionHandling=0 HasCompactImports=0 "
+                                        "VerboseErrorMessages=0 MaxNativeStack=262144").split())]
+# what it calls of Android's C library, which is linked through stand-ins with these names alone, as there is no NDK (wasm/bionic has the
+# declarations): one that isn't here, or in no Android, fails the build and not the app
+BIONIC = {"libc": "calloc free malloc memcmp memcpy memmove memset realloc strcmp strncmp".split(),
+          "libm": "ceil ceilf floor floorf rint rintf trunc truncf".split()}
 
 ABIS = {"arm64-v8a": ["--target=aarch64-linux-android30"], "x86_64": ["--target=x86_64-linux-android30"],
         "armeabi-v7a": ["--target=armv7a-linux-androideabi30", "-mthumb", "-mcpu=cortex-a7"]}
@@ -194,19 +211,24 @@ def no_gpl(o):
 
 def objects(ed, name, flags, extra=(), units=()):
     """an edition's units compiled for a target; those whose sources changed"""
-    d = OUT / ed / "obj" / name
-    d.mkdir(parents=True, exist_ok=True)
     base = [*clang(), *FLAGS, *(f"-D{x}" for x in (*DEFS, *EDITION_DEFS[ed])), *(f"-I{i}" for i in INCS),
             f"-I{OUT / ed / 'gen'}", "-ivfsoverlay", str(OVERLAY), *flags]
+    return changed(OUT / ed / "obj" / name, [
+        (u, [*base, *(["-DPLAT_WEB"] if u.endswith("core.c") else []), f"-Iclients/mirror", f"-I{Path(u).parent}"])
+        for u in (*UNITS, *units, *extra)])
+
+
+def changed(d, units):
+    """units' objects in d, and how to compile those whose sources or command changed"""
+    d.mkdir(parents=True, exist_ok=True)
     jobs, objs = [], []
-    for u in (*UNITS, *units, *extra):
+    for u, cc in units:
         o = d / (Path(u).stem + ".o")
-        cmd = [*base, *(["-DPLAT_WEB"] if u.endswith("core.c") else []), f"-Iclients/mirror", f"-I{Path(u).parent}", "-MMD",
-               "-c", u, "-o", str(o)]
+        cmd = [*cc, "-MMD", "-c", u, "-o", str(o)]
         objs.append(o)
         line, dep = o.with_suffix(".cmd"), o.with_suffix(".d")
         if o.exists() and line.is_file() and line.read_text() == repr(cmd) and dep.is_file():
-            if all(f.is_file() and f.stat().st_mtime <= o.stat().st_mtime for f in (OVERLAY, *read_by(o))):
+            if all(f.is_file() and f.stat().st_mtime <= o.stat().st_mtime for f in (OVERLAY, ROOT / UNTRACED, *read_by(o))):
                 continue
         jobs.append((cmd, line))
     return objs, jobs
@@ -235,6 +257,63 @@ def jdk():
     fail("no JDK with include/jni.h: JAVA_HOME=...")
 
 
+def wcore(name, flags, units=(), cc=None):
+    """the interpreter's units compiled for a target"""
+    return changed(OUT / "wcore" / name, [(u, [*(cc or clang()), "-O3", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections",
+                                               *WASM3_FLAGS, *flags]) for u in (*WCORE, *units)])
+
+
+LINK_SO = ["-shared", "--gc-sections", "-z", "defs", "-z", "max-page-size=16384", "-z", "relro", "-z", "now", "--hash-style=gnu",
+           "--build-id=sha1", "-s"]
+
+
+def android_wcore():
+    todo = []
+    for abi, target in ABIS.items():
+        objs, jobs = wcore(f"android-{abi}", [*target, "-ffreestanding", "-nostdlibinc", "-isystem", "clients/mirror/wasm/bionic", "-fPIC",
+                                              "-fno-emulated-tls", "-fno-stack-protector", "-fno-math-errno", *jdk()],
+                           ["clients/mirror/wasm/jni.c", *(["clients/mirror/wasm/arm.c"] if abi == "armeabi-v7a" else [])])
+
+        def link(abi=abi, target=target, objs=objs):
+            d, libs = OUT / "wcore" / f"android-{abi}", []
+            for lib, names in BIONIC.items():
+                (d / f"{lib}.c").write_text("".join(f"void {n}(void) {{}}\n" for n in names))
+                run([*clang(), *target, "-ffreestanding", "-fno-builtin", "-w", "-fPIC", "-c", d / f"{lib}.c", "-o", d / f"{lib}.o"])
+                run([lld("ld.lld"), "-shared", "-soname", f"{lib}.so", "-o", d / f"{lib}.so", d / f"{lib}.o"])
+                libs.append(d / f"{lib}.so")
+            o = OUT / "android" / abi / "libwasmcore.so"
+            o.parent.mkdir(parents=True, exist_ok=True)
+            run([lld("ld.lld"), *LINK_SO, "-soname", o.name, "-o", o, *objs, *libs])
+        todo.append((jobs, link))
+    return todo
+
+
+def jvm_wcore():
+    objs, jobs = wcore("jvm", ["-fPIC", *jdk()], ["clients/mirror/wasm/jni.c"])
+
+    def link():
+        o = OUT / "jvm" / ("libwasmcore" + (".dylib" if MAC else ".so"))
+        o.parent.mkdir(parents=True, exist_ok=True)
+        run([*clang(), *(["-dynamiclib", "-Wl,-dead_strip"] if MAC else ["-shared", "-Wl,--gc-sections"]), "-o", o, *objs, "-lm"])
+    return [(jobs, link)]
+
+
+def ios_wcore():
+    todo = []
+    for name, (sdk, target) in IOS.items():
+        cc = ["xcrun", "--sdk", sdk, "clang", "-target", target]
+        objs, jobs = wcore(f"ios-{name}", ["-fvisibility=default"], cc=cc)
+
+        def link(name=name, cc=cc, objs=objs):           # (one object, whose own names are wcore.h's alone)
+            d, o = OUT / "wcore" / f"ios-{name}", OUT / "ios" / name / "libwasmcore.a"
+            o.parent.mkdir(parents=True, exist_ok=True)
+            run([*cc, "-nostdlib", "-Wl,-r", "-Wl,-exported_symbol,_wcore_*", "-o", d / "all", *objs])
+            o.unlink(missing_ok=True)
+            run(["xcrun", "libtool", "-static", "-o", o, d / "all"])
+        todo.append((jobs, link))
+    return todo
+
+
 def android(ed):
     todo = []
     for abi, target in ABIS.items():
@@ -244,14 +323,14 @@ def android(ed):
         def link(abi=abi, objs=objs):
             o = OUT / "android" / abi / f"libmirror_{ed}.so"
             o.parent.mkdir(parents=True, exist_ok=True)
-            run([lld("ld.lld"), "-shared", "--gc-sections", "-z", "defs", "-z", "max-page-size=16384", "-z", "relro", "-z", "now",
-                 "--hash-style=gnu", "--build-id=sha1", "-s", "-soname", o.name, "-o", o, *objs])
+            run([lld("ld.lld"), *LINK_SO, "-soname", o.name, "-o", o, *objs])
         todo.append((jobs, link))
     return todo
 
 
 def web(ed, name="web", flags=()):
-    objs, jobs = objects(ed, name, ["--target=wasm32", "-mbulk-memory", *BARE, *flags], ["clients/mirror/core/libc.c"])
+    # (-Os: wasm3 takes less time for it than for -Oz. -O2 reads values that a page doesn't show)
+    objs, jobs = objects(ed, name, ["-Os", "--target=wasm32", "-mbulk-memory", *BARE, *flags], ["clients/mirror/core/libc.c"])
 
     def link():
         o = OUT / name / f"mirror_{ed}.wasm"
@@ -303,6 +382,7 @@ def ios_library():
 
 
 PLAY = ["-g", "-DMIR_PLAY", *(["-mno-global-merge"] if MAC else [])]
+WCORES = {"android": android_wcore, "ios": ios_wcore, "jvm": jvm_wcore}
 TARGETS = {"android": android, "ios": ios, "web": web,
            "jvm": lambda ed: native(ed, "jvm", [*jdk(), "-DMIR_JNI"], ["clients/mirror/jni.c"]),
            "test": lambda ed: native(ed, "test", PLAY),
@@ -316,13 +396,14 @@ def main():
         raise SystemExit(__doc__)
     generate()
     todo = [x for t in want if t != "gen" for ed in EDITIONS for x in TARGETS[t](ed)]
+    todo += [x for t in want if t in WCORES for x in WCORES[t]()]
     compile_all([j for jobs, _ in todo for j in jobs])
     for _, link in todo:
         link()
     if "ios" in want:
         ios_library()
     for t in want:
-        for f in sorted((OUT / t).rglob("*mirror*")) if t != "gen" else []:
+        for f in sorted(f for name in ("*mirror*", "libwasmcore*") for f in (OUT / t).rglob(name)) if t != "gen" else []:
             print(f"  mirror  {f.relative_to(OUT)}  {f.stat().st_size:,} B")
 
 
