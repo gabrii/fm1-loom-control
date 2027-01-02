@@ -26,21 +26,25 @@ internal suspend fun Fm1Line.loadersEnd(): Int? {
     // (one that knows the word for a fast install answers it only between installs: the sign that it gave up. An older one
     // would have asked for the bytes before it answers who it is)
     val isFast = agreeOnFast()
-    var tooShort = APP / SECTOR
-    var longEnough = MOST_SECTORS
-    if (takes(longEnough * SECTOR, isFast) != true) return null
-    while (longEnough - tooShort > 1) {
-        val sectors = (tooShort + longEnough) / 2
-        if (takes(sectors * SECTOR, isFast) ?: return null) longEnough = sectors else tooShort = sectors
+    repeat(3) {
+        var tooShort = APP / SECTOR
+        var longEnough = MOST_SECTORS
+        while (longEnough - tooShort > 1) {
+            val sectors = (tooShort + longEnough) / 2
+            if (takes(sectors * SECTOR, isFast) ?: return null) longEnough = sectors else tooShort = sectors
+        }
+        // Once more at the end itself: an answer that came late may have been taken for the next one's. (And last one that it
+        // takes: it forgets the word for a fast install as it begins)
+        if (takes(tooShort * SECTOR, isFast) == false && takes(longEnough * SECTOR, isFast) == true) return longEnough * SECTOR
     }
-    // Once more at the end itself. (And last one that it takes: it forgets the word for a fast install as it begins)
-    val isSure = takes(tooShort * SECTOR, isFast) == false && takes(longEnough * SECTOR, isFast) == true
-    return if (isSure) longEnough * SECTOR else null
+    return null
 }
 
 /** Whether the loader goes on with a firmware that ends at [end]. Null when it can't be told. */
 private suspend fun Fm1Line.takes(end: Int, isFast: Boolean): Boolean? {
     val header = headerOf(end)
+    // (only what it does with this header counts: it may still be at the last one's, and begin with this one after that)
+    var isBegun = false
     var isHeaderRead = false
     fun askIfItGaveUp() = if (isFast) sendFastWord() else send(HS_QUERY)
 
@@ -48,12 +52,20 @@ private suspend fun Fm1Line.takes(end: Int, isFast: Boolean): Boolean? {
     send(UPGRADE)
     // (an install that was cut off just now still asks for its own bytes, for 15 s)
     val until = nowMs() + 20_000
+    var heardAt = nowMs()
     while (nowMs() < until) {
         val message = next(500)
         if (message == null) {
-            if (isHeaderRead) askIfItGaveUp()
+            if (isHeaderRead) {
+                askIfItGaveUp()
+            } else if (nowMs() - heardAt > 6_000) {
+                // (one that had begun would have asked again by now)
+                heardAt = nowMs()
+                send(UPGRADE)
+            }
             continue
         }
+        heardAt = nowMs()
         val request = ReadRequest.of(message)
         when {
             request == null -> if (isHeaderRead && (if (isFast) isFastWord(message) else FirmwareIdentity.of(message) != null)) return false
@@ -62,12 +74,13 @@ private suspend fun Fm1Line.takes(end: Int, isFast: Boolean): Boolean? {
                 send(request.answer(WRONG))
                 // (it takes one message at a time)
                 pause(20)
-                return true
+                if (isHeaderRead) return true
             }
             request.at + request.size <= header.size -> {
                 pause(10)
                 send(request.answer(header.copyOfRange(request.at.toInt(), request.at.toInt() + request.size)))
-                if (request.at + request.size == header.size.toLong()) {
+                if (request.at == 0L) isBegun = true
+                if (isBegun && request.at + request.size == header.size.toLong()) {
                     isHeaderRead = true
                     pause(10)
                     askIfItGaveUp()

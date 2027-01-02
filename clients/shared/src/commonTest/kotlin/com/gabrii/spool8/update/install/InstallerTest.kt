@@ -6,6 +6,7 @@ import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
@@ -321,6 +322,29 @@ class InstallerTest {
         loop.run(30_000)
         assertNull(found!!.getOrThrow())
         assertFalse(fm1.toFm1.any { it.contentEquals(UPGRADE) })
+    }
+
+    /** One message of that, and then the next, lost, said twice or late. */
+    @Test
+    fun whereAWaitingLoaderEndsIsNeverFoundWrong() {
+        for (isFast in listOf(true, false)) for (how in listOf("lost", "twice", "late")) for (at in 1..90 step 7) {
+            val fm1 = waiting(new, isFast)
+            fm1.loadersEnd = 0x97000
+            val line = fm1.line()
+            fm1.cable = { n, m ->
+                val isToFm1 = fm1.toFm1.lastOrNull() === m
+                fun again() = if (isToFm1) fm1.hear(m) else line.hear(m)
+                when {
+                    n != at -> m
+                    how == "twice" -> m.also { loop.post { again() } }
+                    else -> null.also { if (how == "late") loop.postDelayed(LoopTask { again() }, 700) }
+                }
+            }
+            var found: Result<WaitingInstall?>? = null
+            CoroutineScope(LoopDispatcher(loop)).launch { found = runCatching { findWaitingInstall(line) } }
+            loop.run(120_000)
+            assertEquals("$how message $at, fast $isFast", 0x97000, found!!.getOrThrow()?.appEnd)
+        }
     }
 
     @Test
