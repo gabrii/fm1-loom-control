@@ -1,6 +1,6 @@
 # Players on a kit track: the text's full stop is cut off
 
-Status: needs-triage
+Status: fixed upstream in v0.48
 
 **Steps:** a synth track, ARP (the Players page), then NEW PROJECT: the page stays, on track 1, a kit.
 **Seen:** "Kits play sounds, not notes, so they have no player" without its full stop, in small and in large type. The

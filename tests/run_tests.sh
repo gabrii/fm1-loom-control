@@ -103,6 +103,7 @@ else
 fi
 run host-build sh build.sh --host
 run pan "$PY" tests/host/pan_test.py $B/host/loom_host $OUT/pan    # (both ends of a track's pan: #170)
+run manual "$PY" tools/make_manual.py docs/MANUAL.md $OUT/manual.html    # (the site's page: every link has its heading)
 run core2-handoff "$PY" tests/host/c2_test.py $B/host/loom_host
 . tests/fork_tests.sh   # (SPOOL-8's own: LCP, its BLE transport)
 run lookahead sh tests/host/lookahead_test.sh    # (needs the simulator just built)
@@ -143,6 +144,8 @@ fi
 run usb-channels "$PY" tests/usbtracks_check.py "$B/scenarios/usbtracks"
 # the slice engine's picture with a sample's own slice points (customslice.xy's screenshots): the cuts on the stored points
 run custom-slice-picture "$PY" tests/customslice_check.py "$B/scenarios/customslice"
+# pages drawn again when what they show changes (redraw.xy's screenshots): each the same as drawn afresh
+run redraw-pictures "$PY" tests/redraw_check.py "$B/scenarios/redraw"
 # the Slices page: the slice a key selects is the one heard, held keys always end; its picture, and Engine's, as the
 # stored points say
 run slices-keys "$PY" tests/slices_keys.py $B/host/loom_host "$B/scenarios/slices_keys"

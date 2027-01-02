@@ -1,7 +1,7 @@
 # Players: the keys of four notes don't light, or stay lit
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** T2 (not a kit), ARP (Players), a key that plays note 63 (D#4) held; the same with 31, 95 and 127.
 **Seen:** the key stays dark and the line says "held: -" (685 pixels wrong). Held first and let go, it can stay lit.

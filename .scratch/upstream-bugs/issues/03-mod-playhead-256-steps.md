@@ -1,7 +1,7 @@
 # Lanes: the playhead of a MOD pattern of 256 steps moves on every second step only
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps:** a MOD pattern of 256 steps in the scene, the MOD track, SEQ (Lanes), PLAY.
 **Seen:** over 60 steps the picture moved 30 times; 60 times with 128 steps.
