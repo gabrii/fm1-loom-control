@@ -58,6 +58,9 @@ private val notTaken = MutableStateFlow(false)
 /** As the Devices screen says it. */
 private const val FM1_BUSY = "FM-1 busy: installing or copying"
 
+/** As the firmware screen does. */
+private const val FM1_ASKED = "Looking at your FM-1…"
+
 /** The whole app, on any platform. [svc] is null until the platform has it running. */
 @Composable
 fun SpoolApp(
@@ -125,6 +128,11 @@ private fun SpoolScreens(
     val toInstall by remember(update) { update.map { it.copy(isPutOff = false).sign }.distinctUntilChanged() }.collectAsState(null)
     val isInstalling by remember(update) { update.map { it.work?.isRunning == true }.distinctUntilChanged() }.collectAsState(false)
 
+    // (one in its update mode is asked what it waits for, which may take ten seconds)
+    val isOnlyAsked by remember(update) {
+        update.map { it.isLooking && it.work?.isRunning != true && it.fm1?.isUpdating != false }.distinctUntilChanged()
+    }.collectAsState(false)
+
     val isFm1Busy by (svc?.fm1?.isTaken ?: notTaken).collectAsState()
 
     val isScreenKeptOn = config.keepScreenOn || isInstalling
@@ -178,7 +186,10 @@ private fun SpoolScreens(
     val signAction = remember(sign) { sign?.let { UpdateSignAction(it) { app.showUpdate = true } } }
     Box(modifier = Modifier.fillMaxSize().then(keyboard)) {
         CompositionLocalProvider(LocalUpdateSign provides signAction) { SpoolDashboardScreen(
-            state = if (isFm1Busy) dashboard.copy(footerText = FM1_BUSY, footerProminent = true) else dashboard,
+            state = when {
+                isFm1Busy -> dashboard.copy(footerText = if (isOnlyAsked) FM1_ASKED else FM1_BUSY, footerProminent = true)
+                else -> dashboard
+            },
             activeTransport = connection.activeFm1Transport,
             bridgeStopped = connection.bridgeStopped,
             onSelectTrack = { trackNumber1 -> svc?.selectTrack(trackNumber1) },

@@ -35,8 +35,10 @@ internal class CutOffInstalls(private val files: FileStore) {
 
     suspend fun add(install: CutOffInstall) = keep(all().filter { it.edition != install.edition } + install)
 
+    /** The installer's own note goes too, unless it's the other edition's. */
     suspend fun remove(edition: MirrorEdition) {
         if (all().any { it.edition == edition }) keep(all().filter { it.edition != edition })
+        quietly { if (last.read()?.edition == edition) last.write(null) }
     }
 
     /**

@@ -132,6 +132,9 @@ class Updater internal constructor(
     /** [WholeCopy.away] after a cancel, which has no words of its own. */
     private var leftAway: String? = null
 
+    /** The last install's FM-1 is away, and another one came back in its place. */
+    private var isAnothers = false
+
     /** What was downloaded last: an install that is cut off goes on without the site. */
     private var fetched: Fetched? = null
 
@@ -144,7 +147,8 @@ class Updater internal constructor(
     }
 
     override fun check() {
-        looks.update { it + 1 }
+        // (an older loader takes ten seconds to say what it waits for: that isn't begun again for a page that is opened)
+        if (!isAskingFm1) looks.update { it + 1 }
         askSite()
     }
 
@@ -156,6 +160,7 @@ class Updater internal constructor(
     override fun dismiss() {
         if (isWorking) return
         if (_state.value.fm1?.isUpdating != true) fetched = null
+        isAnothers = false
         show { it.copy(work = null) }
     }
 
@@ -217,7 +222,7 @@ class Updater internal constructor(
             try {
                 val seen = identified(says)
                 // (its first start after an install may take long to tell its version)
-                val isAll = seen != null && (seen.firmware.edition == null || seen.firmware.version != null)
+                val isAll = seen != null && !seen.isLeaving && (seen.firmware.edition == null || seen.firmware.version != null)
                 if (isAll || ++tries == LOOKS) return seen
             } catch (_: LineBusyException) {
                 // (somebody's backup: it's asked when that is done)
@@ -228,7 +233,11 @@ class Updater internal constructor(
         }
     }
 
-    private class Seen(val firmware: Fm1Firmware, val waiting: WaitingInstall?, val fm1s: Int)
+    /**
+     * @property isLeaving it's in its update mode and waits for nothing: that was its last question, and it restarts into what it was
+     * given. Or it's the helper of a full backup that was cut off, which stays for minutes.
+     */
+    private class Seen(val firmware: Fm1Firmware, val waiting: WaitingInstall?, val fm1s: Int, val isLeaving: Boolean)
 
     private suspend fun identified(says: SessionSays): Seen? {
         var many = 1
@@ -238,7 +247,8 @@ class Updater internal constructor(
         } ?: return null
         // (one in its update mode plays nothing that this could stop: but no other maker's is asked)
         val canFinish = firmware.isUpdating && many == 1 && whyNot(firmware, isOnCable = true) == null
-        return Seen(firmware, if (canFinish) fm1.use(LineUse.ALONE) { tools.waiting(this) } else null, many)
+        val waiting = if (canFinish) fm1.use(LineUse.ALONE) { tools.waiting(this) } else null
+        return Seen(firmware, waiting, many, isLeaving = canFinish && waiting == null)
     }
 
     private suspend fun see(seen: Seen?) {
@@ -349,7 +359,7 @@ class Updater internal constructor(
         val last = _state.value.work
         val can = _state.value.editions
         // (once more after one that failed because the FM-1 has another: then that one)
-        begin(if (last?.error != null && edition == last.edition && edition !in can) can.first() else edition, last)
+        begin(if (last?.error != null && edition == last.edition && edition !in can && !isAnothers) can.first() else edition, last)
     }
 
     private fun begin(edition: MirrorEdition, last: UpdateWork?) {
@@ -437,12 +447,30 @@ class Updater internal constructor(
     private suspend fun fm1Now(edition: MirrorEdition, told: SessionSays): Fm1Firmware {
         if (fm1.transport.value == ActiveFm1Transport.NONE) throw Ended(InstallProblem.NOT_FOUND.text, AS_IT_WAS)
         if (fm1.transport.value != ActiveFm1Transport.USB) throw Ended(InstallProblem.NEEDS_CABLE.text, AS_IT_WAS)
-        val seen = identified(told) ?: throw Ended(InstallProblem.NOT_FOUND.text, AS_IT_WAS)
+        val first = identified(told) ?: throw Ended(InstallProblem.NOT_FOUND.text, AS_IT_WAS)
+        val seen = if (first.isLeaving) whatComesBack() else first
         see(seen)
         val now = seen.firmware
         whyNot(now, isOnCable = true, waiting)?.let { throw Ended(it, AS_IT_WAS) }
+        if (first.isLeaving && !now.isUpdating) throw Ended(InstallProblem.ANOTHER_FINISHED.unchanged, null)
+        if (isAnothers && (!now.isUpdating || edition !in _state.value.editions)) throw Ended(InstallProblem.ANOTHER_FM1.text, WAITS)
+        isAnothers = false
         if (edition !in _state.value.editions) throw Ended(OTHER_EDITION, AS_IT_WAS)
         return now
+    }
+
+    private suspend fun whatComesBack(): Seen {
+        repeat(COMES_BACK) {
+            pause(2_000)
+            try {
+                identified(says.value)?.let { return it }
+            } catch (_: LineLostException) {
+                // (it restarts)
+            } catch (_: LineBusyException) {
+                // (the session links with it)
+            }
+        }
+        throw Ended(InstallProblem.NO_RETURN.unchanged, IF_NOT)
     }
 
     /** The FM-1 that was looked at, and saved. */
@@ -595,7 +623,10 @@ class Updater internal constructor(
 
     /** What went wrong, in words, and how that leaves the FM-1. */
     private fun end(e: Throwable) {
-        val step = _state.value.work?.step
+        val problem = (e as? InstallException)?.problem
+        if (problem == InstallProblem.ANOTHER_FM1) isAnothers = true
+        // (that restart was the one before's: this install hasn't begun)
+        val step = if (problem == InstallProblem.ANOTHER_FINISHED) UpdateStep.DOWNLOADING else _state.value.work?.step
         val (error, leaves) = when (e) {
             is Ended -> e.message to e.leaves
             is InstallException -> e.message to when {
@@ -615,7 +646,11 @@ class Updater internal constructor(
             is FetchException, is LibraryException -> e.message to AS_IT_WAS
             else -> FAILED to if (step != null && step > UpdateStep.SAVING) null else AS_IT_WAS
         }
-        show { it.copy(work = it.work?.copy(error = error, leaves = leaves, canCancel = false, question = null, detail = null)) }
+        show {
+            val work = it.work ?: return@show it
+            val ended = work.copy(error = error, leaves = leaves, canCancel = false, question = null, detail = null)
+            it.copy(work = ended.copy(step = step ?: work.step))
+        }
     }
 
     private class Ended(override val message: String, val leaves: String?) : Exception(message)
@@ -625,6 +660,9 @@ class Updater internal constructor(
 
     internal companion object {
         private const val LOOKS = 3
+
+        /** An FM-1 that restarts is asked so many times, 2 s apart. */
+        private const val COMES_BACK = 20
 
         /** What an FM-1 still says to a question that nobody waits for any more isn't taken for the next one's answer. */
         private const val LATE_ANSWERS = 300L
