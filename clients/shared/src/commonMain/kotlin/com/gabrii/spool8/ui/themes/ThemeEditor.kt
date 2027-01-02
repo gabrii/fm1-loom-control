@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -395,8 +396,12 @@ private fun HexField(draft: FmTheme, word: Int, palette: SpoolUiPalette, onDraft
             if (FmTheme.rgb565(typed) != latest.words[word]) onDraft(latest.with(word, typed))
         }
     }
-    ThemeField(field, "${colorName(word)} as a number", palette, Modifier.width(112.dp), input = HEX, size = 15)
+    ThemeField(field, "${colorName(word)} as a number", palette, Modifier.width(widthAt(15, 112.dp)), input = HEX, size = 15)
 }
+
+/** [width], which fits a text of [size] at the usual size, for the size that the person has their text at. */
+@Composable
+private fun widthAt(size: Int, width: Dp): Dp = with(LocalDensity.current) { width * (size.sp.toDp() / size.dp) }
 
 private val HEX = InputTransformation { if (length > 7) revertAllChanges() }
 
@@ -414,7 +419,7 @@ private fun Amount(
     onPick: (Float) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().height(48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Text(name, Modifier.width(if (steps > 0) 84.dp else 44.dp), color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(name, Modifier.width(widthAt(14, if (steps > 0) 84.dp else 44.dp)), color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         val slider = remember(steps) { SliderState(value, steps) }
         slider.value = value
         Slider(
