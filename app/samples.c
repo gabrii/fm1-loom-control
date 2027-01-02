@@ -56,18 +56,22 @@
  *   USER_GET   32 slot               -> slot, rc, fmt2, data    user preset slot as saved (packed); rc 1 none there
  *   KIT_GET    33 slot               -> slot, rc, fmt2, data    user kit slot the same (the presets page's export)
  *   KIT_NAMES  34                    -> NUSER_KITS, then their names (0-terminated; "" an empty kit)
+ *   PROJ       42 op tag args.. sum  -> op | 64, tag, rc, .., sum    one project listed, read, replaced (projio.c; the
+ *                                       messages: docs/PROJECT-TRANSFER.md)
  * rc: 0 ok, 1 size / offset, 2 erase, 3 write, 4 not begun (the bank is live), 5 header, 6 CRC, 7 no samples,
  * 8 an update record's mark ("AT" at 0xF06 of a sector in PLAT_XDATA1: the loader would erase it).
  * Every frame is answered (the tool waits for each). The erases and writes run with the interrupts off a
  * sector or a page at a time (the audio drops out while a bank is written): fm1-base's plat_data_erase /
  * plat_data_write (the data area and its extra windows); the bank is read in place (plat_data). Part of the app's
- * unity build, after ui.c; fm1-base hands it the SysEx frames it does not take (app_sysex). */
+ * unity build, after ui.c; fm1-base hands it the SysEx frames it does not take (app_sysex), USB's and, with fm1.toml
+ * ble_sysex, those of a computer's Bluetooth link: of these only the commands that read, and PROJ. */
 #define SB_HDR0 0x7D
 #define SB_HDR1 0x46
 #define SB_HDR2 0x4C
 #include "dsp/bench.h"
 enum { SB_INFO = 1, SB_BEGIN = 11, SB_WRITE, SB_END, SB_ERASE, SB_SINFO, SB_HDR, SB_READ, SB_PING = 25, SB_PROF, SB_BENCH, SB_SOUND,
-       SB_UPUT, SB_UNAMES, SB_KPUT, SB_UGET, SB_KGET, SB_KNAMES, SB_CLOAD, SB_CPARAM, SB_CSTAT, SB_CCHECK, SB_CDRY, SB_CCHUNK, SB_CSTALL };
+       SB_UPUT, SB_UNAMES, SB_KPUT, SB_UGET, SB_KGET, SB_KNAMES, SB_CLOAD, SB_CPARAM, SB_CSTAT, SB_CCHECK, SB_CDRY, SB_CCHUNK, SB_CSTALL,
+       SB_PROJ };
 #define SB_PART 320u                                 /* SMP_HDR: a header part, bytes */
 #define SB_NPART ((SMP_HDR_USED + SB_PART - 1u) / SB_PART)
 #define SB_INFO_K 12u                                /* SMP_INFO: samples a reply (12 x 18 bytes at most) */
@@ -234,6 +238,15 @@ static uint32_t sb_page(uint32_t off, uint32_t len)
     return sb_write(off, sb_buf, len) ? 3u : 0u;
 }
 
+#include "projio.c"                                  /* PROJ: one project read or replaced */
+
+/* over Bluetooth, where anybody near can connect: only what reads, and PROJ, which has rules of its own (projio.c) */
+#define SB_READS (1u << SB_INFO | 1u << SB_SINFO | 1u << SB_READ | 1u << SB_PING | 1u << SB_UNAMES)
+static int sb_near(uint32_t cmd)
+{
+    return cmd < 32u ? SB_READS >> cmd & 1u : cmd == SB_UGET || cmd == SB_KGET || cmd == SB_KNAMES;
+}
+
 /* a frame (between F0 and F7): 1 = ours, answered */
 static int smp_frame(const uint8_t *p, uint32_t n)
 {
@@ -243,6 +256,13 @@ static int smp_frame(const uint8_t *p, uint32_t n)
     if (n < 4u || memcmp(p, ours, sizeof ours))
         return 0;
     cmd = p[3], a = p + 4, na = n - 4u;              /* the command, its arguments */
+    if (cmd == SB_PROJ) {
+        ps_frame(a, na);
+        return 1;
+    }
+    if (plat_sysex_ble() && !sb_near(cmd))
+        return 0;
+    ps.st_k = 0;                                     /* (the reply's buffer: PROJ's STAT waits there) */
     rp_start(cmd);
     switch (cmd) {
     case SB_INFO: {                                  /* (SPOOL-8 too: the samples page finds the FM-1 by this name) */

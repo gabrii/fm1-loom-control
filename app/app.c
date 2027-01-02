@@ -217,14 +217,16 @@ static void card_up(void)                           /* the card (or the USB driv
         plat_sd_cache(efx_pool[lent], CARD_CACHE_NB * sizeof efx_pool[0]);
     if (plat_sd_start() == 0)                       /* the card: the slots' files (main loop from here: docs/SD.md) */
     {
-        if (lproj_mount() && boot_none && !ui_dirty()) {   /* the flash held no project (an install of the other build
-                                                     * erases its data), the card does: the one saved last, as at
-                                                     * power-on, while nothing has been changed since */
+        const int m = lproj_mount(), put = m & 2;   /* (put: one came over SysEx for the open slot) */
+        if ((put ? !seq.playing : m && boot_none) && !ui_dirty()) {   /* the flash held no project (an install of the
+                                                     * other build erases its data), the card does: the one saved last,
+                                                     * as at power-on, while nothing has been changed since */
             engine_transport(0);
             engine_panic();
-            project_load(project_last_slot());
+            project_load(put ? proj_slot : project_last_slot());
             after_load();
-        }
+        } else if (put)
+            ps_apart();
         boot_none = 0;
         cse_check();
         clib_scan();
@@ -446,16 +448,19 @@ void app_ui_init(void)                              /* boot; again after an upda
                                                      * a third of the main loop (six DD4 slices: 270 KB/s, short); 2 since 2026-12-08 */
 #endif
 uint32_t card_dry_start;                            /* dry frames in a start's first 100 ms (card_stat) */
-/* (measuring) main-loop passes past 50 ms: the gap, the part outside app_loop (screen, keys, the rest), and app_loop's
- * parts in the pass before (pump, cse_tick, lcard_fixed_tick, clib_tick), us; at ms */
+static uint8_t redraw_due;                         /* (a full redraw asked for while card samples sounded) */
+#if LOOM_DIAG
+/* main-loop passes past 50 ms: the gap, the part outside app_loop (screen, keys, the rest), and app_loop's
+ * parts in the pass before (pump, cse_tick, lcard_fixed_tick, clib_tick), us; at ms (card_stat) */
 card_stall_t card_stall_log[4];
 uint32_t card_stall_n;
 static uint32_t card_loop_part[4], card_loop_end, card_frame_us;
-uint32_t card_frames_drawn;                       /* (measuring: the screen frames drawn) */
-static uint8_t redraw_due;                         /* (a full redraw asked for while card samples sounded) */
-#if LOOM_DIAG
+uint32_t card_frames_drawn;                       /* (the screen frames drawn) */
+#define CARD_TIMED(...) __VA_ARGS__
 card_dry_t card_dry_log[4];                         /* the last dry starts (card_stat dry; development builds) */
 uint32_t card_dry_n;
+#else
+#define CARD_TIMED(...)
 #endif
 static uint32_t cs_frame_ms;                        /* the last frame's time, while streaming */
 #if FM1B_SD_CHECK
@@ -627,6 +632,7 @@ void app_loop(void)
     const uint32_t now = plat_cycles();
     if (card_streaming() && last && now - last > cs_stat.gap_worst)
         cs_stat.gap_worst = now - last;
+#if LOOM_DIAG
     if (last && now - last > 50u * 24000u) {     /* (a pass past 50 ms: where its time went, card_stall_log) */
         card_stall_t *g = &card_stall_log[card_stall_n++ & 3u];
         g->gap = (now - last) / 24u;
@@ -636,6 +642,7 @@ void app_loop(void)
         g->in[3] = card_frame_us;                /* (the last screen frame's) */
         g->ms = plat_ms();
     }
+#endif
     last = now;
     for (int i = 0; i < NCS; i++) {               /* (the voices' dry frames added up, across their starts) */
         const uint32_t g = smp_cs[i].gen, d = smp_cs[i].dry;
@@ -675,24 +682,20 @@ void app_loop(void)
     }
     card_budget_tick();
     cs_stat.pumps++;
-    uint32_t t0 = plat_cycles(), t1;
+    CARD_TIMED(uint32_t t0 = plat_cycles(), t1;)
     if (plat_sd_state() == 1)
         cs_pump(list, NCS + 1, CS_PUMP_SEC);
-    t1 = plat_cycles();
-    card_loop_part[0] = t1 - t0;
+    CARD_TIMED(t1 = plat_cycles(); card_loop_part[0] = t1 - t0;)
     cse_tick();                                     /* (the slots' slice starts kept as the slice tracks want them) */
 #if FM1B_SD_CHECK
     ck_tick();
 #endif
-    t0 = plat_cycles();
-    card_loop_part[1] = t0 - t1;
+    CARD_TIMED(t0 = plat_cycles(); card_loop_part[1] = t0 - t1;)
     card_files_unlend();                            /* (the card's sector cache, lent while a computer read files) */
     lcard_fixed_tick();                             /* (the factory rows the project uses: their files) */
-    t1 = plat_cycles();
-    card_loop_part[2] = t1 - t0;
+    CARD_TIMED(t1 = plat_cycles(); card_loop_part[2] = t1 - t0;)
     clib_tick();                                    /* (a sample taken in the background: its table entry once in) */
-    card_loop_end = plat_cycles();
-    card_loop_part[3] = card_loop_end - t1;
+    CARD_TIMED(card_loop_end = plat_cycles(); card_loop_part[3] = card_loop_end - t1;)
 }
 /* a card sample sounding (autosave waits: a flash write would hold the pump up and run the streams dry) */
 int card_streaming(void)
@@ -736,6 +739,7 @@ static void usb_host_poll(void)
 #endif
 void app_frame(void)
 {
+    ps_tick();                                      /* (projio.c: a STAT being answered) */
 #if LOOM_CARD
     {   /* a card stream short of frames: no drawing (the screen shares the card's bus), the input still read, for
          * CS_SCREEN_OFF_MS at most */
@@ -783,8 +787,7 @@ void app_frame(void)
     const uint32_t t0 = plat_cycles();
     ui_frame();
     const uint32_t dt = plat_cycles() - t0;
-    card_frame_us = dt / 24u;
-    card_frames_drawn++;
+    CARD_TIMED(card_frame_us = dt / 24u; card_frames_drawn++;)
     cs_frame_ms = card_streaming() ? dt / 24000u : 0u;   /* (plat_cycles: 24 MHz) */
     if (card_streaming() && dt > cs_stat.frame_worst)
         cs_stat.frame_worst = dt;
@@ -889,6 +892,7 @@ void app_backup_hold(int on)
 }
 void app_backup_restored(void)
 {
+    ps_drop();                                      /* (a project coming meanwhile: its slot has another now) */
 #if LOOM_CARD
     if (lp_card)
         lp_staged(1);                               /* (the projects it staged on the card: current, lproj.c) */
