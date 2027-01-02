@@ -21,12 +21,14 @@ Use this skill whenever opening a feature, UX suggestion, bug fix, or optimizati
 
 ## Core Principles
 
-1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `tools/make_before_after.py`, `tools/pr_size_delta.py`, `clients/`, `.agents/`, `.claude/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).
-2. **Keep code simple, small, and idiomatic — never overengineer:**
+1. **Always branch from `upstream/main` in a clean worktree** — never from `loom-control` and never include fork files (`app/controller.*`, `tools/perf/`, `tools/make_before_after.py`, `tools/pr_size_delta.py`, `tools/campaign/`, `clients/`, `.agents/`, `.claude/`, or fork `.gitmodules` changes pointing `base` to `gabrii/fm1-base`).
+2. **Preview on our fork, then upstream:** every PR is first a draft on our own fork, against its `main` (`gabrii/SPOOL-8` or `gabrii/fm1-base`). The user reads that one. It is opened upstream only after they approved it, and the preview is closed then.
+3. **One subject in a PR, and few PRs:** bug fixes are never mixed with new features or enhancements. A batch of corrections is one PR per repository, not one for each fix.
+4. **Keep code simple, small, and idiomatic — never overengineer:**
    - Read surrounding code in `app/pages.c`, `app/ui.c`, `app/seq/seq.c`, and `app/project.c` first and mirror Charles Vestal's exact style (compact static tables, minimal helper layers, concise inline comments, no unnecessary abstractions).
    - Avoid project format bumps (`PROJ_FORMAT`) whenever existing reserved bytes or backward-compatible enum values work cleanly.
    - Check memory impact carefully (`.text`, `.bss`, `.spare`, `.cache_ram`, stack depth).
-3. **Title, tone & PR body structure:**
+5. **Title, tone & PR body structure:**
    - **Suggestions (`Suggestion: <concise summary>`):** Frame humbly as a concrete suggestion / possible implementation. Explicitly note that maintainers are welcome to adjust the UX, wording, layout, or reimplement another way (or close/defer if it doesn't fit their vision).
    - **Bug fixes (`Bugfix: <concise summary>`):** State the root cause, reproduction steps, and how it was discovered (e.g. if a visible LED or test exposed it).
    - **Always open as Draft (`--draft`)** until the user reviews the diff and uploads screenshots:
@@ -40,6 +42,7 @@ Use this skill whenever opening a feature, UX suggestion, bug fix, or optimizati
      5. **Memory impact** (exact table from `tools/pr_size_delta.py` — Standard & SD Card Flash bytes + `%`, Free SRAM, `.cache_ram` app free).
      6. **Verification** (compact list of tests/builds run).
    - **GitHub formatting gotcha:** Never write bare `#1`, `#2`, etc. to refer to commits in PR titles or descriptions — GitHub auto-links `#N` to unrelated upstream issues.
+   - **Links:** a PR that is open already gets its link; don't write that one "will follow". Somebody else's issue or PR gets no number, URL or `@name` in any body, the preview's included, unless the user wants it there: GitHub shows the mention in theirs at once. Name it in words.
    - **Updating an existing upstream PR:** Force-push (`--force-with-lease`) and edit the PR description via `gh pr edit --body` if needed — do **not** post status comments unless the user asks to reply to a reviewer.
 
 ## Step-by-Step Workflow
@@ -99,7 +102,8 @@ python3 "$COLLAGE" --before-dir /tmp/shots_before --after-dir /tmp/shots_after -
   --after-label "<short description>"
 ```
 
-- **Visually inspect every generated PNG** (Normal & Large Type) to verify crisp rendering, legible headers, and zero text clipping/overlap before sharing clickable `file://` paths with the user for upload.
+- **Visually inspect every generated PNG** (Normal & Large Type) to verify crisp rendering, legible headers, and zero text clipping/overlap.
+- **Only the images that the body needs**, usually one or two: one per claim a reader can't picture. Put them alone into a folder of their own, `build/pr_images/<topic>/` in the main checkout, named in the order of the body. When the user is about to upload them, open that folder for them (`open <folder>`).
 
 ### 4. Measure Exact Standard & SD Card Memory Impact (`tools/pr_size_delta.py`)
 
@@ -134,20 +138,26 @@ sh tests/run_tests.sh
 #  all audio, scenario, and layout_sweep checks must pass.)
 ```
 
-### 6. Push to Fork & Open Upstream Draft PR
+### 6. Push to Our Fork & Open the Preview There
 
 ```sh
+gh repo sync gabrii/SPOOL-8 -b main      # (the preview shows only the change if our main is upstream's)
 cd /Users/gab/side/fm1-<topic>
 git status --short        # ensure only intended files are staged (no firmware.json!)
 git push -u origin <topic-branch>
 
 gh pr create \
   --draft \
-  -R charlesvestal/fm1-loom \
-  --head gabrii:<topic-branch> \
+  -R gabrii/SPOOL-8 \
+  --head <topic-branch> \
   --base main \
   --title "Suggestion: <concise summary>" \
-  --body "$(cat <<'EOF'
+  --body-file /tmp/pr_<topic>.md
+```
+
+The body (`/tmp/pr_<topic>.md`) is the one that upstream will get:
+
+```md
 > **[not checked by human yet, pending uploading before/after images]**
 
 <2-3 sentence motivation framed humbly as a suggestion — happy for you to adjust the UX, reimplement another way, or defer/close if it doesn't fit>
@@ -163,13 +173,26 @@ gh pr create \
 
 ## Verification
 - <unit tests / scenarios / layout_sweep / Standard & SD Card release builds + UPKR>
-EOF
-)"
+- <what was not tried on a real FM-1, and why>
 ```
+
+Read the finished page before you hand it over: the diff holds only this change, and the checks are done. If one is red for a reason outside the change, tell the user which and why.
+
+### 7. After the User's Approval: Upstream
+
+1. Fetch `upstream/main`. If it moved, rebase, and run the checks and the sizes again.
+2. Open it there from the same branch, with the body as the user approved it, still as a draft:
+   ```sh
+   gh pr create --draft -R charlesvestal/fm1-loom --head gabrii:<topic-branch> --base main \
+     --title "Suggestion: <concise summary>" --body-file /tmp/pr_<topic>.md
+   ```
+3. Close the preview and keep the branch (the upstream PR comes from it): `gh pr close <N> -R gabrii/SPOOL-8`.
+4. Give the user the link, and open the folder with its images. They upload them, read it once more and mark it ready.
+5. Look at its checks there too, and follow it until it is merged or closed (`tools/campaign/upstream_watch.sh`). Nothing is pushed to the branch meanwhile without the user's word.
 
 *(Once the PR is merged or closed, remove temporary worktrees with `git worktree remove /Users/gab/side/fm1-<topic>` and `git worktree remove /tmp/fm1-main`.)*
 
-### 7. Optional: Dogfooding an Open Upstream PR on Our Fork (`loom-control`)
+### 8. Optional: Dogfooding an Open Upstream PR on Our Fork (`loom-control`)
 
 When the user wants to test an open upstream PR on real hardware alongside SPOOL-8:
 1. Branch off `origin/loom-control` in `/Users/gab/side/fm1-loom-controller` (`feat/merge-upstream-pr<N>`).
@@ -192,10 +215,10 @@ When a change lives inside `base/` (e.g. `base/tools/build.py`, compiler flags, 
    git -C base checkout -b <topic-branch> origin/main
    ```
 2. Verify at both layers: `sh base/tests/run_tests.sh`, LOOM-8 `sh tests/run_tests.sh`, `tools/pr_size_delta.py` (Standard & SD Card + UPKR), and `verify_opt.py` / `verify_hw.py` for optimization PRs.
-3. Push to `gabrii/fm1-base` and open a Draft PR against `charlesvestal/fm1-base:main`:
+3. Push to `gabrii/fm1-base` and open the preview against `gabrii/fm1-base:main`; after the user's approval, the Draft PR against `charlesvestal/fm1-base:main` (steps 6 and 7):
    ```sh
    git -C base push -u fork <topic-branch>
-   gh pr create --draft -R charlesvestal/fm1-base --head gabrii:<topic-branch> --base main \
+   gh pr create --draft -R gabrii/fm1-base --head <topic-branch> --base main \
      --title "Suggestion: <concise summary>" --body "<short summary + memory impact + verification>"
    ```
 4. **Never bump `base` to a fork commit in an upstream `charlesvestal/fm1-loom` PR** — wait for the `fm1-base` PR to merge upstream first (or carry it temporarily on `gabrii/fm1-base:loom-control` via a fork PR).

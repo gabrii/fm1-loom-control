@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ import com.gabrii.spool8.ui.backups.BackupsScreen
 import com.gabrii.spool8.ui.backups.mustStay
 import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
+import com.gabrii.spool8.ui.licences.LicencesPage
 import com.gabrii.spool8.ui.projects.ProjectsScreen
 import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
@@ -138,7 +140,7 @@ fun ConnectionSettingsOverlay(
                 if (isLarge) {
                     Modifier
                 } else {
-                    Modifier.background(Color.Black.copy(alpha = 0.74f)).clickable(enabled = !mustStay, onClick = onDismiss).screenPadding(edges)
+                    Modifier.background(Color.Black.copy(alpha = 0.74f)).onBareTap { if (!mustStay) onDismiss() }.screenPadding(edges)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -1242,6 +1244,8 @@ private fun SettingsTabContent(
     mirrorFacts: (suspend () -> MirrorFacts)?,
     modifier: Modifier = Modifier,
 ) {
+    var showLicences by remember { mutableStateOf(false) }
+    if (showLicences) return LicencesPage(palette, onBack = { showLicences = false }, modifier)
     Row(
         modifier = modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1405,20 +1409,15 @@ private fun SettingsTabContent(
 
             Row(modifier = Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "SPOOL-8 v0.19.0  ·  Typography: Barlow Semi Condensed (SIL OFL 1.1)",
+                    text = "SPOOL-8 v0.19.0",
                     color = palette.faint,
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f),
                 )
                 val links = LocalUriHandler.current
-                Text(
-                    text = "Privacy Policy",
-                    color = palette.dim,
-                    fontSize = 11.sp,
-                    textDecoration = TextDecoration.Underline,
-                    // (a device may have nothing that opens pages)
-                    modifier = Modifier.clickable { runCatching { links.openUri(PRIVACY_POLICY) } }.padding(horizontal = 8.dp, vertical = 10.dp),
-                )
+                FooterLink("Licenses", palette) { showLicences = true }
+                // (a device may have nothing that opens pages)
+                FooterLink("Privacy Policy", palette) { runCatching { links.openUri(PRIVACY_POLICY) } }
             }
         }
     }
@@ -1436,6 +1435,17 @@ private fun MirrorFactsLine(ask: suspend () -> MirrorFacts, palette: SpoolUiPale
     }
     val line = facts?.line ?: return
     Text(text = line, color = palette.faint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
+}
+
+@Composable
+private fun FooterLink(text: String, palette: SpoolUiPalette, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = palette.dim,
+        fontSize = 11.sp,
+        textDecoration = TextDecoration.Underline,
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
+    )
 }
 
 @Composable

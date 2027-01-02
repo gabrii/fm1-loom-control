@@ -101,14 +101,15 @@ If an FM-1 is attached over USB and you plan to validate on real silicon, also c
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
 "$HW_PY" tools/perf/verify_hw.py pack --repo /Users/gab/side/fm1-opt-<topic> --out /tmp/hw_packs
 
-# 2. Flash stock ONCE -> quick gate -> escalate on the SAME flash to deep:
+# 2. Stock: quick gate -> resume to deep (--pkg again: the packs are loaded with the restorer's firmware, and --pkg puts stock back):
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
   --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
   --packs /tmp/hw_packs --tier quick --no-backup
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_base.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
-  --no-flash --resume --packs /tmp/hw_packs --tier deep --no-backup
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
+  --resume --packs /tmp/hw_packs --tier deep --no-backup
 ```
 
 *(Unattended zero-`SEL` session backup/restore: run `backup-user` **once** at campaign start and `restore-user` **once** at campaign end, passing `--no-backup` on all intermediate runs. `verify_hw.py` automatically builds and caches `build/hw_qa/spool-restorer.fwsc` with `-DFM1B_AUTO_RESTORE=1` from this fork so factory pack loads and user backup restores run unattended while tested stock, candidate, and release firmwares stay 100% unmodified. Never ping-pong `stock quick -> cand quick -> stock deep -> cand deep`.)*
@@ -141,7 +142,7 @@ cd /Users/gab/side/fm1-loom-controller
 Bundle multiple virtually-verified commits before flashing the FM-1 to minimize flash wear:
 
 ```sh
-# A. Cycle-accurate 24 MHz DEV A/B comparison (flash candidate ONCE -> quick -> resume deep -> offline compare):
+# A. Cycle-accurate 24 MHz DEV A/B comparison (candidate: quick -> resume deep -> offline compare):
 (cd /Users/gab/side/fm1-opt-<topic> && ./build.sh --dev)
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_cand.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
@@ -149,7 +150,8 @@ Bundle multiple virtually-verified commits before flashing the FM-1 to minimize 
   --packs /tmp/hw_packs --tier quick --no-backup
 "$HW_PY" tools/perf/verify_hw.py save /tmp/hw_cand.json \
   --repo /Users/gab/side/fm1-opt-<topic> \
-  --no-flash --resume --packs /tmp/hw_packs --tier deep --no-backup
+  --pkg /Users/gab/side/fm1-opt-<topic>/app/build/loom-usb.fwsc \
+  --resume --packs /tmp/hw_packs --tier deep --no-backup
 "$HW_PY" tools/perf/verify_hw.py compare /tmp/hw_base.json /tmp/hw_cand.json
 
 # B. Unmodified Release QA (BLE stack active, LOOM_DIAG=0, real OTA flash + stress + expanded UI walk):
