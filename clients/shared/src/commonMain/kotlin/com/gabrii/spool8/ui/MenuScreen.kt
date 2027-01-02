@@ -97,7 +97,7 @@ fun MenuScreen(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(state.themeIx) { spoolPaletteFor(state.themeIx) }
+    val palette = remember(state.theme) { spoolPaletteFor(state.theme) }
     var tapped by remember(menu.gen, menu.isQuestion) { mutableStateOf<Tapped?>(null) }
     val at = tapped
     val options = state.options

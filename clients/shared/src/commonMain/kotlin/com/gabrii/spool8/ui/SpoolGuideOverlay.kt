@@ -64,7 +64,8 @@ import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import com.gabrii.spool8.engine.BACK
 import com.gabrii.spool8.engine.PLAY
-import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.FmTheme
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import com.gabrii.spool8.ui.theme.LocalSpoolFontFamily
 import kotlin.math.PI
@@ -214,14 +215,15 @@ private data class ApcFrameState(
  */
 @Composable
 fun SpoolGuideOverlay(
-    themeIx: Int,
+    theme: FmTheme,
     initialTabIndex: Int = 0,
     initialActionIndex: Int = 0,
     onSelectionChanged: (tabIndex: Int, actionIndex: Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
-    val palette = remember(themeIx) { spoolPaletteFor(themeIx) }
-    val theme = remember(themeIx) { LcpConstants.themeAt(themeIx) }
+    val palette = remember(theme) { spoolPaletteFor(theme) }
+    // (the APC is black: on a light theme it is drawn in the colors of a dark one)
+    val apcPalette = remember(palette) { if (palette.isLight) spoolPaletteFor(Themes.BW.theme) else palette }
     val accent = theme.ink[1].toComposeColor()
 
     var activeTab by remember {
@@ -298,7 +300,7 @@ fun SpoolGuideOverlay(
         actionId = currentAction?.id ?: "",
         timeMs = clampedTimeMs,
         inLoopPause = inPause,
-        palette = palette,
+        palette = apcPalette,
         theme = theme,
     )
 
@@ -412,15 +414,15 @@ fun SpoolGuideOverlay(
                         // (upright, the APC keeps its shape and the cards are a list under it)
                         .then(if (isUpright) Modifier.aspectRatio(1.45f) else Modifier.weight(1f))
                         .clip(apcShape)
-                        .background(palette.panel)
-                        .border(1.dp, palette.line, apcShape)
+                        .background(apcPalette.panel)
+                        .border(1.dp, apcPalette.line, apcShape)
                         .padding(horizontal = 7.dp, vertical = 5.dp),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         ApcHardwareCanvas(
                             frame = frame,
                             highlightZone = if (activeTab == GuideTab.OVERVIEW) selectedZone else null,
-                            palette = palette,
+                            palette = apcPalette,
                             accent = accent,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1722,7 +1724,7 @@ private fun buildFrame(
     timeMs: Long,
     inLoopPause: Boolean,
     palette: SpoolUiPalette,
-    theme: LcpConstants.FmThemePalette,
+    theme: FmTheme,
 ): ApcFrameState {
     val offPad = Color(0xFF1D1F27)
     val dimWhite = Color(0xFF6B7080)
@@ -3212,7 +3214,7 @@ private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 @Composable
 private fun SpoolGuideOverlayPreview() {
     Spool8Theme {
-        SpoolGuideOverlay(themeIx = 2, onDismiss = {})
+        SpoolGuideOverlay(Themes.BW.theme, onDismiss = {})
     }
 }
 
@@ -3223,8 +3225,8 @@ private fun SpoolGuideOverlayPreview() {
 @Composable
 private fun SpoolGuideClonePreview() {
     Spool8Theme {
-        val palette = spoolPaletteFor(2)
-        val theme = LcpConstants.themeAt(2)
+        val theme = Themes.BW.theme
+        val palette = spoolPaletteFor(theme)
         val frame = buildFrame(
             tab = GuideTab.PATTERNS,
             actionId = "pat_clone",

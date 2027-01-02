@@ -90,6 +90,8 @@ import com.gabrii.spool8.engine.PLAY
 import com.gabrii.spool8.engine.TrackRowUi
 import com.gabrii.spool8.engine.TrackStatusKind
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.FmTheme
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import com.gabrii.spool8.ui.update.UpdateSignPlace
 import kotlin.math.roundToInt
@@ -117,7 +119,7 @@ internal fun SpoolDashboardScreen(
     large: LargeScreen = LargeScreen(),
     mirror: MirrorPlace = MirrorPlace(),
 ) {
-    val palette = remember(state.themeIx) { spoolPaletteFor(state.themeIx) }
+    val palette = remember(state.theme) { spoolPaletteFor(state.theme) }
     var tapped by remember { mutableStateOf<Tapped?>(null) }
     val onTapRow: (Int, Rect) -> Unit = { row, bounds ->
         tapped = Tapped(row, bounds)
@@ -516,7 +518,7 @@ private fun HeaderBar(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (bridgeStopped) palette.faint else state.linkDotRgb.toComposeColor()),
+                        .background(if (bridgeStopped) palette.faint else palette.linkDot(state.linkDotRgb)),
                 )
                 val linkTag = when {
                     bridgeStopped -> "OFF"
@@ -1194,8 +1196,8 @@ private fun KnobArea(
                     StatusPill(
                         pill = HeaderPillUi(
                             text = "VEL",
-                            bgRgb = LcpConstants.themeAt(state.themeIx).text,
-                            fgRgb = LcpConstants.themeAt(state.themeIx).bg,
+                            bgRgb = state.theme.text,
+                            fgRgb = state.theme.bg,
                         ),
                         minWidthDp = 38,
                     )
@@ -1276,13 +1278,13 @@ private fun KnobCell(
         ) { onTap(valueBounds) }
         .padding(horizontal = 5.dp)
     val nameColor = when {
-        knob.isTouched && knob.available && knob.isLinked -> Color.White
+        knob.isTouched && knob.available && knob.isLinked -> palette.bright
         !knob.isLinked || knob.available -> palette.dim
         else -> palette.faint
     }
     val valColor = when {
         !knob.isLinked -> palette.faint
-        knob.isTouched && knob.available -> Color.White
+        knob.isTouched && knob.available -> palette.bright
         knob.isLiveLocked -> palette.rec
         else -> palette.text
     }
@@ -1450,7 +1452,7 @@ private fun KnobValueBar(
     palette: SpoolUiPalette,
     modifier: Modifier = Modifier,
 ) {
-    val fillColor = if (knob.isTouched) Color.White else knob.accentRgb.toComposeColor()
+    val fillColor = if (knob.isTouched) palette.bright else knob.accentRgb.toComposeColor()
     val has = knob.showBar && knob.available && knob.isLinked
 
     Canvas(modifier = modifier) {
@@ -1505,7 +1507,7 @@ private fun DrawScope.listBar(knob: KnobCellUi, line: Color, fill: Color, barH: 
  */
 @Composable
 private fun PageDots(knob: KnobCellUi, palette: SpoolUiPalette, modifier: Modifier = Modifier) {
-    val now = if (knob.isTouched) Color.White else knob.accentRgb.toComposeColor()
+    val now = if (knob.isTouched) palette.bright else knob.accentRgb.toComposeColor()
     Canvas(modifier.semantics { contentDescription = "Page ${knob.valueIndex + 1} of ${knob.optionCount}" }) {
         val n = knob.optionCount
         if (n < 1) return@Canvas
@@ -1535,11 +1537,10 @@ private fun PageDots(knob: KnobCellUi, palette: SpoolUiPalette, modifier: Modifi
 // Previews (mirrors docs/img/touchosc-v09-preview.png with Barlow Semi Condensed)
 // -----------------------------------------------------------------------------
 
-private fun sampleLinkedState(themeIx: Int = 2): SpoolDashboardState {
-    val th = LcpConstants.themeAt(themeIx)
+private fun sampleLinkedState(th: FmTheme): SpoolDashboardState {
     val t2 = th.ink[1]
     return SpoolDashboardState(
-        themeIx = themeIx,
+        theme = th,
         linkStatus = LinkStatus.LINKED,
         fwVersion = "v0.43",
         rxCount = 1240,
@@ -1596,7 +1597,7 @@ private fun sampleLinkedState(themeIx: Int = 2): SpoolDashboardState {
 fun SpoolDashboardBwPreview() {
     Spool8Theme {
         SpoolDashboardScreen(
-            state = sampleLinkedState(themeIx = 2),
+            state = sampleLinkedState(Themes.BW.theme),
             activeTransport = ActiveFm1Transport.USB,
             onOpenDevices = {},
             onOpenSettings = {},
@@ -1614,7 +1615,7 @@ fun SpoolDashboardBwPreview() {
 fun SpoolDashboardTapeDeckPreview() {
     Spool8Theme {
         SpoolDashboardScreen(
-            state = sampleLinkedState(themeIx = 0),
+            state = sampleLinkedState(Themes.TAPE_DECK.theme),
             activeTransport = ActiveFm1Transport.BLUETOOTH,
             onOpenDevices = {},
             onOpenSettings = {},
@@ -1632,7 +1633,7 @@ fun SpoolDashboardTapeDeckPreview() {
 fun SpoolDashboardBlueprintPreview() {
     Spool8Theme {
         SpoolDashboardScreen(
-            state = sampleLinkedState(themeIx = 1),
+            state = sampleLinkedState(Themes.BLUEPRINT.theme),
             activeTransport = ActiveFm1Transport.USB,
             onOpenDevices = {},
             onOpenSettings = {},

@@ -33,9 +33,10 @@
 #define LCP_CAP_MENU      (1u << 7)  /* the SEL lists and questions mirrored (LCP_MSG_MENU / MENU_ROW) */
 #define LCP_CAP_MIRROR    (1u << 8)  /* the screen's values can be watched (LCP_CMD_WATCH: mirror.h) */
 #define LCP_CAP_VERSION   (1u << 9)  /* LCP_CMD_VERSION is answered: told only to an app that has the bit in its HELLO */
+#define LCP_CAP_THEME     (1u << 10) /* LCP_CMD_THEME is there: told only to an app that has the bit in its HELLO */
 /* All that this firmware can announce (controller.c checks it) */
 #define LCP_CAP_ALL (LCP_CAP_STATE | LCP_CAP_METERS | LCP_CAP_DRUM_HITS | LCP_CAP_AUTO_SNAP | LCP_CAP_PATSONG | LCP_CAP_MENU | \
-                     LCP_CAP_MIRROR | LCP_CAP_VERSION)
+                     LCP_CAP_MIRROR | LCP_CAP_VERSION | LCP_CAP_THEME)
 
 /* Controller -> Firmware commands (0x01..0x3F) */
 enum {
@@ -81,7 +82,14 @@ enum {
                                        * With the slot alone: 0 ends the mirror, 1 starts it (no chunk watched yet), 2
                                        * and more ask for its clock and sums (nothing else changes); each answered with
                                        * MIRROR_INFO, whose slots are 0 while the mirror is off */
-    LCP_CMD_VERSION          = 0x21   /* req — answered with LCP_MSG_VERSION, a session or not */
+    LCP_CMD_VERSION          = 0x21,  /* req — answered with LCP_MSG_VERSION, a session or not */
+    LCP_CMD_THEME            = 0x22   /* req, op. 0..23, up to 3 x (lo7, mid7, hi2): that word of the theme on screen and
+                                       * those after it, drawn at once and kept nowhere: till another theme is picked, or
+                                       * the app says BYE or is gone. 0x40 + slot (0..2): the theme on screen is that
+                                       * slot's from now on, in the flash. 0x50: the changes dropped. 0x60 + slot:
+                                       * answered with LCP_MSG_THEME. The words: LCP_MSG_THEME. Refused: RANGE (no such
+                                       * slot, color share or letter: none of its words is taken), EMPTY (a theme to keep
+                                       * without a name), STATE (words without a HELLO; the flash did not take it) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -122,9 +130,14 @@ enum {
                                        * what was sent of it, 0x7FFFF nothing yet, the two shifted right by the ask's
                                        * slot & 7: controller.c mir_sum, mir_hash), then the ask's slot.
                                        * Where the app's own differ, a message was lost: it asks again */
-    LCP_MSG_VERSION          = 0x59   /* req, build_lo, build_hi (app.h SPOOL_BUILD), interface (SPOOL_INTERFACE), edition
+    LCP_MSG_VERSION          = 0x59,  /* req, build_lo, build_hi (app.h SPOOL_BUILD), interface (SPOOL_INTERFACE), edition
                                        * (0 standard, 1 SD card), nlen, name..., vlen, version... A later firmware may
                                        * say more after these: an app skips what it doesn't know */
+    LCP_MSG_THEME            = 0x5A   /* slot, 24 x (lo7, mid7, hi2): the theme there. Words 0..9 background, panel, panel 2,
+                                       * line, faint, dim, text, past steps, recording, the project's ink; 10..17 the
+                                       * tracks' inks: RGB565; 18 the ink's share in a tint, and << 8 in a half tint, 0..16
+                                       * each; 19..23 its name, two letters a word (the first in the low byte), 0 after
+                                       * the last of less than ten */
 };
 
 /* ACK / ERROR status codes */

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gabrii.spool8.ui.ALARM
 import com.gabrii.spool8.ui.LocalWindowForm
 import com.gabrii.spool8.ui.SpoolUiPalette
 import kotlin.math.roundToInt
@@ -227,7 +228,9 @@ internal fun Warning(title: String, text: String, palette: SpoolUiPalette, isNow
         Modifier
             .fillMaxWidth()
             .clip(ROW_SHAPE)
-            .background(palette.warn)
+            .background(ALARM)
+            // (on a light ground it's the frame that stands out)
+            .then(if (palette.isLight) Modifier.border(if (isNow) 4.dp else 3.dp, Color.Black, ROW_SHAPE) else Modifier)
             .padding(horizontal = if (isNow) 18.dp else 12.dp, vertical = if (isNow) 16.dp else 10.dp)
             .semantics(mergeDescendants = true) { liveRegion = if (isNow) LiveRegionMode.Assertive else LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(if (isNow) 8.dp else 4.dp),
