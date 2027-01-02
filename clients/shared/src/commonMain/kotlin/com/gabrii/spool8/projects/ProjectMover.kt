@@ -253,7 +253,7 @@ class ProjectMover(
                 error = what + if (it.isMove) unmoved(slot, slots, e, isRemoving) else unsaved(slot, slots),
                 again = { rest.forEach(::come) }.takeIf { e.mayPass || hasChanged },
             )
-            if (hasChanged && isShown) look()
+            if ((hasChanged || (isRemoving && e.isLinkGone)) && isShown) look()
         }
         if (coming.isEmpty()) {
             done.clear()
@@ -369,7 +369,17 @@ class ProjectMover(
     private fun startWriting(it: Asked) {
         _state.update { s -> s.copy(work = CopyWork(isToFm1 = true, it.question.slot, 0f)) }
         scope.launch {
-            jobs.withLock { trying(again = { startWriting(it) }) { write(it) } }
+            jobs.withLock {
+                trying(again = { startWriting(it) }) {
+                    try {
+                        write(it)
+                    } catch (e: Throwable) {
+                        // (the FM-1 may have done it, and its answer got lost: the list says which one is there)
+                        if (e.isLinkGone && isShown) look()
+                        throw e
+                    }
+                }
+            }
             _state.update { s -> s.copy(work = null) }
         }
     }
