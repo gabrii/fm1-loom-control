@@ -128,7 +128,7 @@ internal fun ApcPanel(apc: ApcUi, palette: SpoolUiPalette, actions: ApcActions, 
                         onHold = { actions.onPress(ApcKeys.PLAY, it) },
                     ) { ink, _ -> playOrPause(apc.isPlaying, ink) }
                     HeldKey(
-                        "Record", apc.record == RecordState.RECORDING, palette, tall, lit = palette.rec, litInk = palette.text,
+                        "Record", apc.record == RecordState.RECORDING, palette, tall, lit = palette.rec, litInk = palette.lighter,
                         ring = palette.rec.takeIf { apc.record == RecordState.ARMED },
                         onHold = { actions.onPress(ApcKeys.RECORD, it) },
                     ) { ink, on -> drawCircle(if (on) ink else palette.rec, size.minDimension * 0.42f) }
@@ -222,14 +222,16 @@ private fun Pad(
             .holdable(if (pad.label.isEmpty()) name else "$name, ${pad.label}", { isDown = it }, onHold),
         contentAlignment = Alignment.Center,
     ) {
-        val ink = when {
-            pad.level >= 0.7f && isOn -> if (steady.luminance() > 0.18f) palette.bg else palette.text
-            steady.luminance() > 0.28f -> palette.bg
-            pad.rgb != null && pad.level > 0.2f -> lerp(color, palette.text, 0.45f)
-            else -> palette.faint
-        }
-        KeyLabel(pad.label, ink, 20.dp)
+        KeyLabel(pad.label, padInk(pad, isOn, steady, palette), 20.dp)
     }
+}
+
+/** What a pad's name is written in, on [ground], its light just now. */
+internal fun padInk(pad: ApcPadUi, isOn: Boolean, ground: Color, palette: SpoolUiPalette): Color = when {
+    pad.level >= 0.7f && isOn -> if (ground.luminance() > 0.18f) palette.darker else palette.lighter
+    pad.rgb == null || pad.level <= 0.2f -> palette.faint
+    ground.luminance() > 0.28f -> palette.darker
+    else -> lerp(pad.rgb.toComposeColor(), palette.text, 0.45f)
 }
 
 @Composable
@@ -243,7 +245,7 @@ private fun Key(key: ApcKeyUi, apc: ApcUi, phase: State<Float>?, palette: SpoolU
         palette = palette,
         modifier = modifier,
         lit = if (key.note == ApcKeys.REC_ARM) palette.rec else palette.text,
-        litInk = if (key.note == ApcKeys.REC_ARM) palette.text else palette.bg,
+        litInk = if (key.note == ApcKeys.REC_ARM) palette.lighter else palette.bg,
         label = key.label,
         arrow = key.arrow,
         onHold = { actions.onPress(key.note, it) },

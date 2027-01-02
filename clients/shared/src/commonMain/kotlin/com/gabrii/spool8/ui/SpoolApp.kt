@@ -65,11 +65,13 @@ fun SpoolApp(
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     hub: SpoolHub? = null,
+    /** The app's ground became light, or dark again: what the system draws over it has to follow. */
+    onLightGround: (Boolean) -> Unit = {},
 ) {
     Spool8Theme {
         InWindow {
             CompositionLocalProvider(LocalScreenEdges provides screenEdges()) {
-                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn, hub)
+                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn, hub, onLightGround)
             }
         }
     }
@@ -85,11 +87,13 @@ private fun SpoolScreens(
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     hub: SpoolHub?,
+    onLightGround: (Boolean) -> Unit,
 ) {
     val dashboard by (svc?.dashboardState ?: noDashboard).collectAsState()
     val connection by (svc?.connectionState ?: noConnection).collectAsState()
     val config by (svc?.config ?: noConfig).collectAsState()
-    val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
+    val palette = remember(dashboard.theme) { spoolPaletteFor(dashboard.theme) }
+    LaunchedEffect(palette.isLight) { onLightGround(palette.isLight) }
     val isLarge = LocalWindowForm.current.isLarge
     val isApcShown = isLarge && config.showPads
     DisposableEffect(svc, isApcShown) {
@@ -272,7 +276,7 @@ private fun SpoolScreens(
 
         if (app.showGuide) {
             SpoolGuideOverlay(
-                themeIx = dashboard.themeIx,
+                theme = dashboard.theme,
                 initialTabIndex = app.lastGuideTabIndex,
                 initialActionIndex = app.lastGuideActionIndex,
                 onSelectionChanged = { tabIdx, actionIdx ->

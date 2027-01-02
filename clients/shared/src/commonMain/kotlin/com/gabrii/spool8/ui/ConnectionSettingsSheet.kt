@@ -52,7 +52,6 @@ import com.gabrii.spool8.engine.Fm1TransportPreference
 import com.gabrii.spool8.engine.LinkStatus
 import com.gabrii.spool8.engine.SpoolConfig
 import com.gabrii.spool8.engine.SpoolDashboardState
-import com.gabrii.spool8.engine.ThemeOverride
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
 import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.protocol.LcpConstants
@@ -60,6 +59,7 @@ import com.gabrii.spool8.ui.backups.BackupsScreen
 import com.gabrii.spool8.ui.library.Tabs
 import com.gabrii.spool8.ui.library.TopBar
 import com.gabrii.spool8.ui.projects.ProjectsScreen
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 
 /** The app's privacy policy (tools/installer_page/privacy.html), which the stores want in the app too. */
@@ -111,8 +111,8 @@ fun ConnectionSettingsOverlay(
     /** An install or a copy has the FM-1 to itself: what would cut it off is off meanwhile. */
     isFm1Busy: Boolean = false,
 ) {
-    val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
-    val accent = remember(dashboard.themeIx) { LcpConstants.themeAt(dashboard.themeIx).ink[1].toComposeColor() }
+    val palette = remember(dashboard.theme) { spoolPaletteFor(dashboard.theme) }
+    val accent = remember(dashboard.theme) { dashboard.theme.ink[1].toComposeColor() }
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     val edges = LocalScreenEdges.current
     val shape = edges.panelShape(12.dp)
@@ -1308,13 +1308,12 @@ private fun SettingsTabContent(
             SectionCard(title = "DISPLAY, METERS & APP", palette = palette) {
                 ConfigCycleRow(
                     label = "Display Theme",
-                    value = config.themeOverride.label,
+                    value = Themes.find(config.displayTheme)?.label ?: "Follow FM-1",
                     palette = palette,
                     onClick = {
                         onUpdateConfig {
-                            val all = ThemeOverride.entries
-                            val next = all[(all.indexOf(it.themeOverride) + 1) % all.size]
-                            it.copy(themeOverride = next)
+                            val all = listOf(null, Themes.BW.id, Themes.TAPE_DECK.id, Themes.BLUEPRINT.id)
+                            it.copy(displayTheme = all[(all.indexOf(it.displayTheme) + 1) % all.size])
                         }
                     },
                 )
@@ -1578,7 +1577,6 @@ fun DevicesTabPreview() {
     Spool8Theme {
         ConnectionSettingsOverlay(
             dashboard = SpoolDashboardState(
-                themeIx = 2,
                 linkStatus = LinkStatus.LINKED,
                 fwVersion = "v0.43",
                 linkDotRgb = LcpConstants.STATUS_OK,
@@ -1639,7 +1637,6 @@ fun DevicesStoppedPreview() {
     Spool8Theme {
         ConnectionSettingsOverlay(
             dashboard = SpoolDashboardState(
-                themeIx = 2,
                 linkStatus = LinkStatus.OFFLINE,
                 linkDotRgb = LcpConstants.STATUS_WARN,
             ),
@@ -1680,7 +1677,7 @@ fun DevicesStoppedPreview() {
 fun SettingsTabPreview() {
     Spool8Theme {
         ConnectionSettingsOverlay(
-            dashboard = SpoolDashboardState(themeIx = 2, linkStatus = LinkStatus.LINKED, fwVersion = "v0.43"),
+            dashboard = SpoolDashboardState(linkStatus = LinkStatus.LINKED, fwVersion = "v0.43"),
             connection = ConnectionState(serviceRunningInBackground = true),
             config = SpoolConfig(),
             hasBluetoothPermissions = true,

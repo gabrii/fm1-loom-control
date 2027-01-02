@@ -6,6 +6,7 @@ import com.gabrii.spool8.engine.SpoolEngine
 import com.gabrii.spool8.engine.PadMotion
 import com.gabrii.spool8.engine.SustainState
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.bottomKeys
 import com.gabrii.spool8.ui.sideKeys
 import kotlin.test.Test
@@ -38,8 +39,8 @@ class ApcUiTest {
         assertTrue(pads[1].level < 0.3f) // (an empty one)
         assertEquals("T1", pads[32].label)
         // The color of the theme, not the nearest of the APC's own
-        assertEquals(LcpConstants.themeAt(2).ink[0], pads[32].rgb)
-        assertEquals(LcpConstants.themeAt(2).ink[7], pads[39].rgb)
+        assertEquals(Themes.BW.theme.ink[0], pads[32].rgb)
+        assertEquals(Themes.BW.theme.ink[7], pads[39].rgb)
     }
 
     @Test

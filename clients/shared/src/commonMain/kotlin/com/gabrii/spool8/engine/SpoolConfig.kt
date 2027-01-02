@@ -1,5 +1,7 @@
 package com.gabrii.spool8.engine
 
+import com.gabrii.spool8.theme.Themes
+
 enum class EncoderFormat(val wireName: String, val label: String) {
     SIGNED("signed", "Signed (1..63 / 127..65)"),
     OFFSET("offset", "Offset 64 (64 +/- d)");
@@ -7,17 +9,6 @@ enum class EncoderFormat(val wireName: String, val label: String) {
     companion object {
         fun fromWireName(value: String?): EncoderFormat =
             entries.firstOrNull { it.wireName == value } ?: SIGNED
-    }
-}
-
-enum class ThemeOverride(val id: Int, val label: String) {
-    FOLLOW_FM1(-1, "Follow FM-1"),
-    BW(2, "B/W"),
-    TAPE_DECK(0, "Tape Deck"),
-    BLUEPRINT(1, "Blueprint");
-
-    companion object {
-        fun fromId(id: Int): ThemeOverride = entries.firstOrNull { it.id == id } ?: FOLLOW_FM1
     }
 }
 
@@ -45,7 +36,8 @@ data class SpoolConfig(
     val keepScreenOn: Boolean = true,
     val autoReconnectBle: Boolean = true,
     val swapApcPorts: Boolean = false,
-    val themeOverride: ThemeOverride = ThemeOverride.FOLLOW_FM1,
+    /** The theme that the app shows whatever the FM-1 does, by its id (AppTheme), or null to follow the FM-1. */
+    val displayTheme: String? = null,
     /** The APC's pads and buttons on a large screen, to play on. */
     val showPads: Boolean = true,
     val fm1TransportPreference: Fm1TransportPreference = Fm1TransportPreference.AUTO,
@@ -77,7 +69,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, true),
         autoReconnectBle = prefs.getBoolean(KEY_AUTO_RECONNECT_BLE, true),
         swapApcPorts = prefs.getBoolean(KEY_SWAP_APC_PORTS, false),
-        themeOverride = ThemeOverride.fromId(prefs.getInt(KEY_THEME_OVERRIDE, ThemeOverride.FOLLOW_FM1.id)),
+        displayTheme = loadDisplayTheme(),
         showPads = prefs.getBoolean(KEY_SHOW_PADS, true),
         fm1TransportPreference = Fm1TransportPreference.fromWireName(
             prefs.getString(KEY_FM1_TRANSPORT_PREF, null),
@@ -85,6 +77,11 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         lastBleAddress = prefs.getString(KEY_LAST_BLE_ADDRESS, null),
         lastBleName = prefs.getString(KEY_LAST_BLE_NAME, null),
     )
+
+    private fun loadDisplayTheme(): String? {
+        val id = prefs.getString(KEY_DISPLAY_THEME, null) ?: return Themes.originals.getOrNull(prefs.getInt(KEY_OLD_THEME, -1))?.id
+        return id.takeIf { it != FOLLOW_FM1 }
+    }
 
     fun save(config: SpoolConfig) {
         prefs.putAll(
@@ -99,7 +96,7 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
                 KEY_KEEP_SCREEN_ON to config.keepScreenOn,
                 KEY_AUTO_RECONNECT_BLE to config.autoReconnectBle,
                 KEY_SWAP_APC_PORTS to config.swapApcPorts,
-                KEY_THEME_OVERRIDE to config.themeOverride.id,
+                KEY_DISPLAY_THEME to (config.displayTheme ?: FOLLOW_FM1),
                 KEY_SHOW_PADS to config.showPads,
                 KEY_FM1_TRANSPORT_PREF to config.fm1TransportPreference.wireName,
                 KEY_LAST_BLE_ADDRESS to config.lastBleAddress,
@@ -120,7 +117,10 @@ class SpoolConfigStore(private val prefs: KeyValueStore) {
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_AUTO_RECONNECT_BLE = "auto_reconnect_ble"
         private const val KEY_SWAP_APC_PORTS = "swap_apc_ports"
-        private const val KEY_THEME_OVERRIDE = "theme_override"
+        private const val KEY_DISPLAY_THEME = "display_theme"
+        // (before it: 0 to 2, one of the FM-1's three themes, or -1 to follow it)
+        private const val KEY_OLD_THEME = "theme_override"
+        private const val FOLLOW_FM1 = "fm1"
         private const val KEY_SHOW_PADS = "show_pads"
         private const val KEY_FM1_TRANSPORT_PREF = "fm1_transport_pref"
         private const val KEY_LAST_BLE_ADDRESS = "last_ble_address"

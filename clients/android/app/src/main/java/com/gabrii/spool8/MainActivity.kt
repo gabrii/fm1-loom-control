@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 onRequestPermissions = ::requestRequiredPermissions,
                 onStartBridge = ::startOrRestartBridgeFromUi,
                 onStopBridge = { boundService?.stopBridgeAndService() },
+                onLightGround = ::colorBars,
                 onKeepScreenOn = { on ->
                     if (on) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -125,6 +126,14 @@ class MainActivity : ComponentActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    /** The system's icons, for when a swipe brings its bars: dark on a light theme. */
+    private fun colorBars(isLight: Boolean) {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = isLight
+            isAppearanceLightNavigationBars = isLight
+        }
     }
 
     private fun startOrRestartBridgeFromUi() {
