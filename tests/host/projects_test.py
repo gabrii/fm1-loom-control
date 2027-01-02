@@ -679,7 +679,7 @@ def test_formats():
     d.done()
     import glob
     n = k = 0
-    for f in sorted(glob.glob(FIX + "/store_v*.bin")):
+    for f in [*sorted(glob.glob(FIX + "/store_v*.bin")), FIX + "/store_eight.bin"]:   # (the last: steps of up to eight notes)
         o = store_read(f)
         for slot in range(3):
             p = (o[2 + 7 * slot:9 + 7 * slot] + NONE8)[:7] + [b""]
@@ -702,7 +702,7 @@ def test_formats():
                 k += s.value("tempo") == t and x == y
                 n += 1
             a_.done(), b_.done()
-    check(f"{n} projects of older LOOM-8s (tests/fixtures): the same once open as from its own flash", n and k == n)
+    check(f"{n} projects of older LOOM-8s, and one with steps of eight notes (tests/fixtures): the same once open as from its own flash", n and k == n)
 
 
 # ---- 12. nonsense
