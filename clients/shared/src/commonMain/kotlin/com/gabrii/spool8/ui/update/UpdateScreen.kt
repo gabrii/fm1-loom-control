@@ -278,7 +278,7 @@ private fun Working(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalett
 
 /** What would cut an install off, where the app is. */
 @Composable
-private fun stayWords(): String = "It takes a few minutes. Don't unplug the FM-1 or switch it off until it's done. " + when {
+private fun stayWords(): String = "It takes about a minute. Don't unplug the FM-1 or switch it off until it's done. " + when {
     LocalBrowserLinks.current != null -> "Keep this page open and in view."
     !losesFm1Behind() -> "Keep this app open."
     else -> "Stay in this app: your ${platformWords.device} lets go of the FM-1 when you leave it."

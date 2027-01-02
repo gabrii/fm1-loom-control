@@ -41,3 +41,6 @@ data class BackupContents(
 )
 
 open class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** Not a damaged one, or a newer: another kind of file. */
+class NoBackupException(message: String) : BackupException(message)
