@@ -30,7 +30,7 @@ abstract class RealPrograms {
     protected fun cc(name: String, source: String, vararg flags: String): String {
         val out = File(dir, name)
         val common = arrayOf("-std=c11", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE", "-O1", "-w", "-I$root/base/bsp/chip")
-        run("cc", *common, *flags, "-o", out.path, source)
+        run("cc", *common, "-include", "tests/install/one_by_one.h", *flags, "-o", out.path, source)
         return out.path
     }
 
