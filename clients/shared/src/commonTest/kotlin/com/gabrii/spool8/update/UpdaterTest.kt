@@ -78,22 +78,28 @@ class UpdaterTest {
     }
 
     @Test
-    fun overBluetoothItNeedsTheCableAndNothingIsSaidOfWhatIsKept() {
-        val rig = UpdaterRig().start(ActiveFm1Transport.BLUETOOTH, spool8 = true)
-        rig.says.value = rig.says.value.copy(version = "0.48")
-        rig.loop.run(5_000)
-        assertEquals("0.48", rig.state.fm1?.version)
-        assertTrue(rig.state.isConnected && !rig.state.isOnCable)
-        assertEquals(UpdateSign.NEWER, rig.state.sign)
-        assertEquals(InstallProblem.NEEDS_CABLE.text, rig.state.whyNot)
-        assertTrue("its edition isn't known", rig.state.notices.isEmpty())
-        rig.install()
-        assertEquals(InstallProblem.NEEDS_CABLE.text, rig.work?.error)
-        rig.assertNothingWasSent()
+    fun overBluetoothItIsOfferedAndATapAsksForTheCable() {
+        for (tellsBuild in listOf(true, false)) {
+            val rig = UpdaterRig()
+            rig.tools.tellsBuild = tellsBuild
+            rig.start(ActiveFm1Transport.BLUETOOTH, spool8 = true)
+            assertEquals("0.48", rig.state.fm1?.version)
+            assertTrue(rig.state.isConnected && !rig.state.isOnCable)
+            assertEquals("0.49", rig.state.offer?.version)
+            assertEquals(UpdateSign.NEWER, rig.state.sign)
+            assertNull(rig.state.whyNot)
+            assertTrue("the cable may be in another one", rig.state.notices.isEmpty())
+            rig.install()
+            assertEquals(InstallProblem.NEEDS_CABLE.text, rig.state.whyNot)
+            assertNull(rig.work)
+            rig.assertNothingWasSent()
 
-        rig.fm1.transport.value = ActiveFm1Transport.USB
-        rig.loop.run(5_000)
-        assertEquals("with the cable it's asked again", InstallNotice.KEEPS_ALL.text, rig.state.notices[STANDARD])
+            rig.plug()
+            assertNull(rig.state.whyNot)
+            assertEquals("with the cable it's asked again", listOf(STANDARD), rig.state.editions)
+            assertEquals(InstallNotice.KEEPS_ALL.text, rig.state.notices[STANDARD])
+            assertEquals(UpdateStep.DONE, rig.install().work?.step)
+        }
     }
 
     @Test
@@ -176,14 +182,42 @@ class UpdaterTest {
 
     @Test
     fun itsOwnVersionIsntOfferedAgainBeforeItToldItsBuild() {
-        val rig = spool8("FM-1_10004900")
+        val rig = UpdaterRig("FM-1_10004900")
+        rig.says.value = SessionSays(usbName = "SPOOL-8 FM-1")
+        rig.start()
+        assertEquals("SPOOL-8", rig.state.fm1?.name)
         assertTrue(rig.state.offer == null && rig.state.sign == null)
         rig.site.offer("0.49-2" to 50, "0.49" to 49)
         rig.tap { check() }
         assertNull("it may be this one", rig.state.offer)
-        rig.says.value = rig.says.value.copy(build = 49)
+        rig.tools.isSpool8 = true
+        rig.link()
         rig.loop.run(5_000)
+        assertEquals(49, rig.state.fm1?.build)
         assertEquals("now it isn't", "0.49-2", rig.state.offer?.version)
+    }
+
+    @Test
+    fun anEarlierSpool8WithoutABuildIsOfferedTheNewest() {
+        val rig = UpdaterRig("FM-1_10004700")
+        rig.tools.tellsBuild = false
+        rig.start(spool8 = true)
+        assertNull(rig.state.fm1?.build)
+        assertEquals("0.49", rig.state.offer?.version)
+        assertEquals(UpdateStep.DONE, rig.install().work?.step)
+    }
+
+    @Test
+    fun loom8IsntToldBeforeItsSureThatItIsntSpool8() {
+        val rig = UpdaterRig().start()
+        rig.unplug()
+        rig.tools.isSpool8 = true
+        rig.fm1.transport.value = ActiveFm1Transport.USB
+        rig.loop.run(3_000)
+        assertTrue(rig.state.fm1 == null && rig.state.isLooking)
+        rig.link()
+        rig.loop.run(1_000)
+        assertEquals("SPOOL-8", rig.state.fm1?.name)
     }
 
     @Test
@@ -234,7 +268,7 @@ class UpdaterTest {
         assertTrue(rig.work!!.notes.isEmpty() && rig.work!!.error == null)
         assertFalse(rig.fm1.isTaken.value)
         assertEquals("0.49", rig.state.fm1?.version)
-        assertNull("nothing left of it on the disk", rig.store.files[BegunInstalls.FILE])
+        assertNull("nothing left of it on the disk", rig.store.files[CutOffInstalls.FILE])
         rig.tap { dismiss() }
         assertTrue(rig.work == null && rig.state.sign == null)
     }
@@ -420,7 +454,7 @@ class UpdaterTest {
             assertEquals("$step", isBegun, rig.state.sign == UpdateSign.CUT_OFF)
             if (!isBegun) continue
             assertEquals("$step: only the one that was begun", listOf(SD_CARD), rig.state.editions)
-            assertEquals(InstallNotice.FINISHES.text, rig.state.notices[SD_CARD])
+            assertTrue(rig.state.notices.isEmpty())
             rig.install(STANDARD)
             assertEquals("$step", 1, rig.tools.installs.size)
             rig.install(SD_CARD)
@@ -484,7 +518,7 @@ class UpdaterTest {
         assertEquals(listOf(SD_CARD), rig.state.editions)
         rig.install(STANDARD)
         assertEquals(Updater.OTHER_EDITION, rig.work?.error)
-        rig.assertNothingWasSent()
+        assertEquals(emptyList<String>(), rig.tools.installs)
         rig.install(SD_CARD)
         assertEquals(UpdateStep.DONE, rig.work?.step)
     }
@@ -511,7 +545,7 @@ class UpdaterTest {
         rig.install()
         assertEquals(InstallProblem.REFUSED.text, rig.work?.error)
         assertEquals(Updater.AS_IT_WAS, rig.work?.leaves)
-        assertNull(rig.store.files[BegunInstalls.FILE])
+        assertNull(rig.store.files[CutOffInstalls.FILE])
     }
 
     @Test
@@ -519,9 +553,18 @@ class UpdaterTest {
         val rig = spool8()
         rig.tools.comesBackAs = "FM-1_10004800"
         rig.install()
+        assertEquals("the build that it had", InstallProblem.OTHER_IDENTITY.text, rig.work?.error)
+        assertNull(rig.store.files[CutOffInstalls.FILE])
+    }
+
+    @Test
+    fun oneThatDoesntComeBackIsDoneOnceItDoes() {
+        val rig = spool8()
+        rig.tools.comesBackAs = "ota-FM-1_900"
+        rig.install()
         assertEquals(InstallProblem.NO_RETURN.text, rig.work?.error)
         assertEquals(Updater.IF_NOT, rig.work?.leaves)
-        assertTrue("it may still wait", rig.store.files[BegunInstalls.FILE] != null)
+        assertTrue("it may still wait", rig.store.files[CutOffInstalls.FILE] != null)
         rig.tap { check() }
         assertTrue(rig.work?.error != null)
         rig.unplug()
@@ -529,10 +572,10 @@ class UpdaterTest {
         rig.plug()
         assertEquals("switched off and on it's there", UpdateStep.DONE, rig.work?.step)
         assertTrue(rig.work!!.error == null && rig.work!!.notes.isEmpty())
-        assertNull(rig.store.files[BegunInstalls.FILE])
+        assertNull(rig.store.files[CutOffInstalls.FILE])
 
         val first = mvaves()
-        first.tools.comesBackAs = "FM-1_015"
+        first.tools.comesBackAs = "ota-FM-1_900"
         first.install().tap { answer(true) }
         first.tools.runs = "FM-1_10004900"
         first.tap { check() }
@@ -542,8 +585,9 @@ class UpdaterTest {
     @Test
     fun oneThatIsSlowToTellItsVersionIsAskedAgain() {
         val rig = UpdaterRig("FM-1_100")
+        rig.says.value = SessionSays(usbName = "SPOOL-8 FM-1")
         rig.fm1.onUse = { if (rig.tools.identified == 2) rig.tools.runs = "FM-1_10004900" }
-        rig.start(spool8 = true)
+        rig.start()
         assertEquals("0.49", rig.state.fm1?.version)
         assertNull(rig.state.offer)
     }
@@ -586,7 +630,7 @@ class UpdaterTest {
             assertEquals("$at", 0, rig.fm1.open)
             assertFalse("$at", rig.fm1.isTaken.value)
             assertEquals("$at", "FM-1_10004800", rig.tools.runs)
-            assertNull("$at", rig.store.files[BegunInstalls.FILE])
+            assertNull("$at", rig.store.files[CutOffInstalls.FILE])
             rig.install()
             assertEquals("$at: and begun again", UpdateStep.DONE, rig.work?.step)
         }

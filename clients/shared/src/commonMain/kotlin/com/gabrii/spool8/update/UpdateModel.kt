@@ -55,9 +55,9 @@ data class UpdateState(
      * the FM-1 unable to start.
      */
     val mustSayEdition: Boolean = false,
-    /** What the install does with what is saved on the FM-1. None while that can't be told, as over Bluetooth. */
+    /** What the install does with what is saved on the FM-1. None on Bluetooth: the cable may be in another one. */
     val notices: Map<MirrorEdition, String> = emptyMap(),
-    /** Why this FM-1 can't be given SPOOL-8 as it is now, and what to do. Null when it can. */
+    /** Why this FM-1 can't be given SPOOL-8 as it is now, and what to do. Null when it can, or on Bluetooth until it's wanted. */
     val whyNot: String? = null,
     /** The site couldn't be asked, and why. */
     val error: String? = null,

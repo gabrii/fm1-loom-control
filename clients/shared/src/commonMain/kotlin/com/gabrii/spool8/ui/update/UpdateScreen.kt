@@ -152,7 +152,8 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
             {
                 Label(if (fm1?.isUpdating == true) "To finish it" else if (state.isPutOff) "Put off until later" else "For your FM-1", palette)
                 Title(if (state.editions.size == 1) "${state.editions[0].title} ${offer.version}" else "SPOOL-8 ${offer.version}", palette)
-                if (canInstall && state.editions.size > 1) Editions(state, picked, palette) { picked = it }
+                // (on Bluetooth an earlier SPOOL-8 doesn't tell which it is: the cable does, and it isn't to choose)
+                if (canInstall && state.isOnCable && state.editions.size > 1) Editions(state, picked, palette) { picked = it }
                 if (fm1?.isUpdating != true) {
                     if (edition != null) state.notices[edition]?.let { Body(it, palette) }
                     offer.notes.forEach { Point(it, palette) }
@@ -178,7 +179,7 @@ private fun Editions(state: UpdateState, picked: MirrorEdition?, palette: SpoolU
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (state.mustSayEdition) {
             Text("Which one was being installed?", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Body("SPOOL-8 SD is for an FM-1 with an SD card board in it. The other one could leave your FM-1 unable to start.", palette)
+            Body("SPOOL-8 SD is for an FM-1 with an SD card board in it. The wrong one could leave your FM-1 unable to start.", palette)
         }
         state.editions.forEach { edition ->
             val isPicked = edition == picked

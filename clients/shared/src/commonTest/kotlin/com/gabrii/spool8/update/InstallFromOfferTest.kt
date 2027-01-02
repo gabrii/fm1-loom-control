@@ -12,8 +12,10 @@ import com.gabrii.spool8.link.LoopDispatcher
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.midi.MidiDeviceDesc
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.install.FakeFm1
 import com.gabrii.spool8.update.install.InstallProblem
+import com.gabrii.spool8.update.install.LoomIdentity
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
@@ -36,10 +38,25 @@ class InstallFromOfferTest {
     private var id = 10
 
     init {
-        rig.usb.onSent = { device, message -> if (device == plugged) fm1.hear(message) }
+        rig.usb.onSent = { device, message ->
+            if (device == plugged && message.getOrNull(5)?.toInt() == LcpConstants.CMD_VERSION && fm1.loader == null) {
+                rig.usb.says(device, 0, version())
+            } else if (device == plugged) {
+                fm1.hear(message)
+            }
+        }
         fm1.onSaid = { message -> plugged?.let { rig.usb.says(it, 0, message) } }
         fm1.onLinkChanged = ::follow
         follow()
+    }
+
+    /** MSG_VERSION, from the identity: its build is its version's second number. */
+    private fun version(): ByteArray {
+        val loom = LoomIdentity.of(fm1.runs)!!
+        val version = loom.version!!
+        val head = byteArrayOf(0xF0.toByte(), 0x7D, 0x4C, 0x50, 1, LcpConstants.MSG_VERSION.toByte(), 1)
+        return head + version.substringAfter('.').toByte() + 0 + 1 + loom.edition.ordinal.toByte() +
+            7 + "SPOOL-8".encodeToByteArray() + version.length.toByte() + version.encodeToByteArray() + 0xF7.toByte()
     }
 
     private fun follow() {

@@ -34,6 +34,7 @@ import com.gabrii.spool8.update.install.InstallProblem
 import com.gabrii.spool8.update.install.InstallProgress
 import com.gabrii.spool8.update.install.InstallStep
 import com.gabrii.spool8.update.install.Installed
+import com.gabrii.spool8.update.install.LoomIdentity
 import com.gabrii.spool8.update.install.TestPackage
 import com.gabrii.spool8.update.install.firmwareOf
 import kotlin.coroutines.EmptyCoroutineContext
@@ -54,7 +55,7 @@ internal class UpdaterRig(runs: String? = "FM-1_10004800", val store: MemoryStor
     val loop = FakeLoop()
     val site = ReleaseSite()
     val says = MutableStateFlow(SessionSays())
-    val fm1 = FakeAccess(loop)
+    val fm1 = FakeAccess(loop, onTaken = ::link)
     val tools = FakeTools(fm1, runs)
     val backup = FakeBackup()
     val sounds = FakeSounds()
@@ -68,11 +69,19 @@ internal class UpdaterRig(runs: String? = "FM-1_10004800", val store: MemoryStor
     val work: UpdateWork? get() = state.work
     val kept: List<LibraryEntry> get() = library.entries.value
 
+    /** The session links with a SPOOL-8 that it has, and has no link while somebody's work has the FM-1. */
+    fun link() {
+        val isLinked = fm1.transport.value != ActiveFm1Transport.NONE && !fm1.isTaken.value
+        says.value = says.value.copy(firmware = if (isLinked) tools.version() else null)
+    }
+
     /** The app is opened, the FM-1 plugged in or on Bluetooth, and both it and the site asked. */
-    fun start(on: ActiveFm1Transport = ActiveFm1Transport.USB, spool8: Boolean? = null): UpdaterRig {
+    fun start(on: ActiveFm1Transport = ActiveFm1Transport.USB, spool8: Boolean = false): UpdaterRig {
+        tools.isSpool8 = spool8
         library = FileLibrary(store, now = { 1_798_000_000_000 }, sum = { sha256Hex(it) })
-        says.value = SessionSays(speaksLcp = spool8, onCable = if (on == ActiveFm1Transport.USB) 1 else 0)
+        says.value = says.value.copy(onCable = if (on == ActiveFm1Transport.USB) 1 else 0)
         fm1.transport.value = on
+        link()
         updater = Updater(
             scope, fm1, says, ReleaseFeed(site, store, ReleaseSite.AT, emptyList()), library, store, exchange, backup, sounds, whole, tools,
             EmptyCoroutineContext, { loop.sleep(it) },
@@ -88,6 +97,7 @@ internal class UpdaterRig(runs: String? = "FM-1_10004800", val store: MemoryStor
     }
 
     fun tap(ms: Long = 60_000, what: Updater.() -> Unit): UpdaterRig {
+        link()
         loop.post { updater.what() }
         loop.run(ms)
         return this
@@ -96,12 +106,14 @@ internal class UpdaterRig(runs: String? = "FM-1_10004800", val store: MemoryStor
     fun unplug() {
         fm1.transport.value = ActiveFm1Transport.NONE
         says.value = says.value.copy(onCable = 0)
+        link()
         loop.run(1_000)
     }
 
     fun plug() {
         says.value = says.value.copy(onCable = 1)
         fm1.transport.value = ActiveFm1Transport.USB
+        link()
         loop.run(10_000)
     }
 }
@@ -172,7 +184,7 @@ internal class ReleaseSite : Fetcher {
 }
 
 /** The session's side: who has the FM-1, and whether it's always given back. */
-internal class FakeAccess(private val loop: FakeLoop) : Fm1Access {
+internal class FakeAccess(private val loop: FakeLoop, private val onTaken: () -> Unit) : Fm1Access {
     override val transport = MutableStateFlow(ActiveFm1Transport.NONE)
     override val isTaken = MutableStateFlow(false)
     val uses = mutableListOf<LineUse>()
@@ -186,13 +198,18 @@ internal class FakeAccess(private val loop: FakeLoop) : Fm1Access {
         uses += use
         onUse()
         open++
-        isTaken.value = use == LineUse.ALONE
+        if (use == LineUse.ALONE) take(true)
         try {
             return Line().work()
         } finally {
             open--
-            isTaken.value = false
+            if (use == LineUse.ALONE) take(false)
         }
+    }
+
+    private fun take(isIt: Boolean) {
+        isTaken.value = isIt
+        onTaken()
     }
 
     private inner class Line : Fm1Line {
@@ -213,8 +230,11 @@ internal class FakeAccess(private val loop: FakeLoop) : Fm1Access {
 
 /** The installer as [InstallTools] has it, and the FM-1 it works on: [runs] is its identity, null for one that says nothing. */
 internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : InstallTools() {
-    /** What it calls itself to a screen reader. */
-    var called: String? = null
+    /** And not LOOM-8, which has the same identities. */
+    var isSpool8 = false
+
+    /** One from before the version message tells only its version. */
+    var tellsBuild = true
 
     /** What an FM-1 in its update mode says of the install it waits for. */
     var waitsFor: MirrorEdition? = null
@@ -234,12 +254,25 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
     override suspend fun identify(line: Fm1Line, says: SessionSays): Fm1Firmware? {
         identified++
         line.pause(200)
-        val isSpool8 = says.speaksLcp ?: says.usbName.orEmpty().contains("SPOOL-8")
-        if (line.transport == ActiveFm1Transport.BLUETOOTH) return firmwareOf(null, called, isSpool8)
-        return runs?.let { firmwareOf(FirmwareIdentity.named(it), called, isSpool8) }
+        val isOnCable = line.transport == ActiveFm1Transport.USB
+        val sure = says.firmware ?: if (isOnCable && fm1.isTaken.value) version() else null
+        val who = if (isOnCable) FirmwareIdentity.named(runs ?: return null) else null
+        val found = firmwareOf(who, null, sure != null || says.usbName.orEmpty().contains("SPOOL-8")) ?: return null
+        if (sure == null || found.isUpdating) return found
+        return found.copy(version = sure.version ?: found.version, build = sure.build, edition = sure.edition ?: found.edition)
     }
 
-    override suspend fun editionBegun(line: Fm1Line): MirrorEdition? = waitsFor
+    /** What it says to the session: its build is its version's second number. */
+    fun version(): Fm1Firmware? {
+        val loom = runs?.takeIf { isSpool8 }?.let(LoomIdentity::of) ?: return null
+        val all = Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", loom.version, loom.version?.substringAfter('.')?.toInt(), 1, loom.edition)
+        return if (tellsBuild) all else all.copy(build = null, interfaceNumber = null, edition = null)
+    }
+
+    override suspend fun editionBegun(line: Fm1Line): MirrorEdition? {
+        check(fm1.isTaken.value && runs == "ota-FM-1_900")
+        return waitsFor
+    }
 
     override suspend fun install(
         line: Fm1Line,
@@ -247,7 +280,7 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
         resources: FirmwareResources,
         onProgress: (InstallProgress) -> Unit,
     ): Installed {
-        check(line.transport == ActiveFm1Transport.USB && fm1.uses.last() == LineUse.ALONE)
+        check(line.transport == ActiveFm1Transport.USB && fm1.isTaken.value)
         job = currentCoroutineContext()[Job]
         installs += firmware.identity
         if (!runs!!.startsWith("ota-")) {
@@ -256,7 +289,10 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
         }
         return withContext(NonCancellable) {
             for (step in listOf(InstallStep.RESTARTING_TO_UPDATE, InstallStep.WRITING)) go(line, step, onProgress)
-            go(line, InstallStep.RESTARTING, onProgress) { runs = comesBackAs ?: firmware.identity }
+            go(line, InstallStep.RESTARTING, onProgress) {
+                runs = comesBackAs ?: firmware.identity
+                isSpool8 = true
+            }
             if (missing == null) go(line, InstallStep.RESOURCES, onProgress)
             Installed(runs!!, missing)
         }

@@ -11,9 +11,12 @@ import com.gabrii.spool8.update.install.identify as identifyFm1
 
 /** What [Updater] has done to an FM-1 by the installer. Tests have their own. */
 internal open class InstallTools {
-    open suspend fun identify(line: Fm1Line, says: SessionSays): Fm1Firmware? = identifyFm1(line, says.speaksLcp, says.usbName)
+    open suspend fun identify(line: Fm1Line, says: SessionSays): Fm1Firmware? = identifyFm1(line, says.firmware, says.usbName)
 
-    /** Of which edition the install is that an FM-1 in its update mode waits for the rest of. Null when it doesn't say. */
+    /**
+     * Of which edition the install is that an FM-1 in its update mode waits for the rest of. Null when it doesn't say. [line] is
+     * for this work alone.
+     */
     open suspend fun editionBegun(line: Fm1Line): MirrorEdition? = null
 
     open suspend fun install(
