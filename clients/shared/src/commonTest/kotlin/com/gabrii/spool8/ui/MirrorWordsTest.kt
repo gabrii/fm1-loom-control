@@ -61,6 +61,8 @@ class MirrorWordsTest {
         assertEquals(MirrorAction.FIRMWARE, says(none.copy(isConnected = true, sign = UpdateSign.CUT_OFF))?.action)
         assertEquals("SPOOL-8 is being installed", says(none.copy(isBusy = true, sign = UpdateSign.WORKING))?.title)
         assertEquals("Your FM-1 is busy", says(none.copy(isBusy = true))?.title)
+        // (one in its update mode, which takes its time to answer: nothing is installed yet)
+        assertEquals(FM1_ASKED, says(none.copy(isBusy = true, isOnlyAsked = true, sign = UpdateSign.CUT_OFF))?.title)
     }
 
     @Test

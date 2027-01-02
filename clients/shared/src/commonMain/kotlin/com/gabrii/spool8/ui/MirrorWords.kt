@@ -16,6 +16,8 @@ internal data class MirrorCase(
     val isStopped: Boolean = false,
     /** An install or a copy has the FM-1 to itself. */
     val isBusy: Boolean = false,
+    /** ([isBusy]) It is only asked what it waits for. */
+    val isOnlyAsked: Boolean = false,
     /** What there is to install on it, put off or not. */
     val sign: UpdateSign? = null,
     /** The FM-1's last screen is still here. */
@@ -48,6 +50,7 @@ private fun ofLink(case: MirrorCase): MirrorSays {
     return when {
         case.sign == UpdateSign.WORKING ->
             MirrorSays(case.sign.words, "The FM-1's screen comes back when that is done.", MirrorAction.FIRMWARE, "Show it")
+        case.isBusy && case.isOnlyAsked -> MirrorSays(FM1_ASKED, afterMs = PASSING_MS)
         case.isBusy -> MirrorSays("Your FM-1 is busy", "Its screen comes back when that is done.")
         case.isStopped ->
             MirrorSays("The bridge is stopped", "Start it again to play with your FM-1 and see its screen here.", MirrorAction.DEVICES, "Devices", afterMs)

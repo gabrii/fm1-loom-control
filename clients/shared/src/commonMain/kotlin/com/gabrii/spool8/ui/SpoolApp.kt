@@ -59,7 +59,7 @@ private val notTaken = MutableStateFlow(false)
 private const val FM1_BUSY = "FM-1 busy: installing or copying"
 
 /** As the firmware screen does. */
-private const val FM1_ASKED = "Looking at your FM-1…"
+internal const val FM1_ASKED = "Looking at your FM-1…"
 
 /** The whole app, on any platform. [svc] is null until the platform has it running. */
 @Composable
@@ -226,7 +226,7 @@ private fun SpoolScreens(
                     val status by (svc?.mirrorStatus ?: noMirrorStatus).collectAsState()
                     val isConnected = connection.activeFm1Transport != ActiveFm1Transport.NONE || connection.bleState == BleConnectionState.CONNECTING
                     val case = MirrorCase(
-                        status, dashboard.linkStatus, isConnected, connection.bridgeStopped, isFm1Busy, toInstall, picture.regions.isNotEmpty(),
+                        status, dashboard.linkStatus, isConnected, connection.bridgeStopped, isFm1Busy, isOnlyAsked, toInstall, picture.regions.isNotEmpty(),
                     )
                     val links = LocalUriHandler.current
                     val onAct: (MirrorAction) -> Unit = {
