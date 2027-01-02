@@ -190,8 +190,8 @@ const char *card_pick_name(int trk, int p);      /* the file the sample knob sho
 extern uint8_t loom_io_buf[];
 /* the cache RAM (fm1.toml cache_ram_ways; plat.h plat_cache_ram): what only the first core's code reads, the main loop's
  * and the audio interrupt's (no DMA, nothing the second core's jobs read, no audio buffer): the project, the
- * sequencer, project.c's object buffer, the undo, the SEL list. app_init stops when its test failed. The host:
- * plain memory */
+ * sequencer, project.c's object buffer, the undo, the SEL list, a SysEx frame from Bluetooth (the radio's interrupt is
+ * the first core's too). app_init stops when its test failed. The host: plain memory */
 #ifdef PLAT_HOST
 #define LOOM_CR
 #else
@@ -224,6 +224,9 @@ void app_redraw(void);
 int app_cpu_396(void);
 #define APP_SYSEX                       /* the user sample bank, presets and projects over SysEx (samples.c: F0 7D 46 4C) */
 int app_sysex(const uint8_t *p, uint32_t n);
+#if !LOOM_CARD
+#define APP_BLE_SYSEX_AT LOOM_CR        /* a frame from Bluetooth waits in the cache RAM (the card build has no room there) */
+#endif
 #define APP_WEB                         /* the browser build's own exports (web.c: the WAV export page's render) */
 #ifdef PLAT_WEB
 int loom_render_open(int slot);         /* render.c: a slot loaded, its song's slots (-1 empty) */
