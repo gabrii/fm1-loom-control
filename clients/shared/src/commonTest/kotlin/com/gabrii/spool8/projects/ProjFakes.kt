@@ -8,9 +8,6 @@ import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
 import kotlin.io.encoding.Base64
 
 /** What an FM-1 that knows PROJ does with its messages, both editions: the states of its sessions, without the flash's own. */
@@ -172,7 +169,11 @@ internal class ProjFm1(val isSd: Boolean, private val nowMs: () -> Long = { 0 })
         if (isPlaying) return no(ProjCode.PLAYING)
         if (isSd && !isCardIn) return no(ProjCode.CARD).also { session = null }
         if (at == 0) {
-            val bad = if (bytes.u32(0) != 0x384D4F4CL || bytes.u32(4) < 10) ProjCode.BAD else if (bytes.u32(4) > NEWEST) ProjCode.FORMAT else null
+            val bad = when {
+                bytes.u32(0) != 0x384D4F4CL || bytes.u32(4) < 10 -> ProjCode.BAD
+                bytes.u32(4) > NEWEST -> ProjCode.FORMAT
+                else -> null
+            }
             if (bad != null) return no(bad).also { session = null }
         }
         if (part == 1 && at == starts[1]) {
@@ -301,13 +302,6 @@ internal class ProjLine(
 
 internal class ProjClock(var now: Long = 1_000)
 
-/** What [block] gives, which never really waits. */
-internal fun <T> atOnce(block: suspend () -> T): T {
-    var result: Result<T>? = null
-    block.startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
-    return result!!.getOrThrow()
-}
-
 /** The projects of the vectors (0F-spec's "tiny", "sim A", "sim B"), as they were sent in them. */
 internal object ProjParts {
     val tinyFrames = framesOf(ProjVectors.TINY)
@@ -334,7 +328,8 @@ internal object ProjParts {
         val said = frames.map { ProjFrame.of(it) }
         val begin = said.indices.first {
             val f = said[it]
-            it % 2 == 0 && f?.op == ProjOp.BEGIN.ordinal && f.body[0].toInt() == slot && f.body.septets(6, 2) > 0 && said[it + 1]!!.body[0].toInt() == 0
+            it % 2 == 0 && f?.op == ProjOp.BEGIN.ordinal && f.body[0].toInt() == slot && f.body.septets(6, 2) > 0 &&
+                said[it + 1]!!.body[0].toInt() == 0
         }
         val image = generateSequence(begin + 2) { it + 2 }.map { said[it]!! }.takeWhile { it.op == ProjOp.DATA.ordinal }
             .map { unpacked(it.body, 4) }.reduce(ByteArray::plus)
@@ -346,12 +341,11 @@ internal object ProjParts {
     }
 }
 
-/** Without what an FM-1 writes into a project that it stores. */
-internal fun bodyOf(parts: List<ByteArray>): List<List<Byte>> = parts.mapIndexed { i, part ->
-    val own = part.copyOf()
-    if (i == 0 && own.size > 41) {
-        own.fill(0, 36, 40)
-        own[32] = (own[32].toInt() and 15).toByte()
+/** Each part's length and sum, without what an FM-1 writes into a project that it stores. */
+internal fun bodyOf(parts: List<ByteArray>): List<PartSum> = parts.mapIndexed { i, part ->
+    val own = if (i > 0 || part.size < 42) part else part.copyOf().also {
+        it.fill(0, 36, 40)
+        it[32] = (it[32].toInt() and 15).toByte()
     }
-    own.toList()
+    PartSum.of(own)
 }

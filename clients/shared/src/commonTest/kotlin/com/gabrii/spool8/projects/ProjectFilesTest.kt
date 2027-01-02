@@ -8,6 +8,7 @@ import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.sha256Hex
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
+import com.gabrii.spool8.samples.ProjectSounds
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -45,9 +46,12 @@ class ProjectFilesTest {
         val project = files.projectIn(page)
         assertEquals(1, project.slot)
         assertEquals(listOf("a kick"), project.samples)
-        val own = OneProjectFiles { listOf(PlacedSample(1, "a kick")) }
+        val own = OneProjectFiles { parts -> ProjectSounds.of(parts)!!.samples.map { PlacedSample(it - 1, "a kick") } }
         assertArrayEquals(page, own.fileOf(project))
-        assertEquals(ProjectSummary(1, 127.5f, 2, project.parts.sumOf { it.size }, projectMark(project.parts), project.samples!!), project.summary)
+        val bytes = project.parts.sumOf { it.size }
+        assertEquals(ProjectSummary(1, 127.5f, 2, bytes, projectMark(project.parts), project.samples!!), project.summary)
+        // (what the list has of a project, its settings, is enough for that)
+        assertEquals(setOf(2), ProjectSounds.of(listOf(project.parts[0]) + List(7) { EMPTY })!!.samples)
     }
 
     @Test

@@ -81,9 +81,15 @@ class ProjMessagesTest {
     @Test
     fun whatAnswersSay() {
         val hello = ProjHello.of(Proj.answer(ProjParts.sdFrames[1], ProjOp.HELLO, 1)!!)
-        assertEquals(listOf(1, true, 16, 0, false, true, 192, 40), with(hello) { listOf(version, isSd, slots, open, isPlaying, canWrite, most, newestFormat) })
+        assertEquals(
+            listOf(1, true, 16, 0, false, true, 192, 40),
+            with(hello) { listOf(version, isSd, slots, open, isPlaying, canWrite, most, newestFormat) },
+        )
         val stat = ProjStat.of(Proj.answer(ProjParts.tinyFrames[15], ProjOp.STAT, 8)!!)
-        assertEquals(listOf(2, true, false, false, false, 127.5f, 2, 0xE81DA259), with(stat) { listOf(slot, isThere, isOpen, isUnsaved, isAway, bpm, scenes, mark) })
+        assertEquals(
+            listOf(2, true, false, false, false, 127.5f, 2, 0xE81DA259),
+            with(stat) { listOf(slot, isThere, isOpen, isUnsaved, isAway, bpm, scenes, mark) },
+        )
         assertEquals(listOf(92, 212, 0, 0, 0, 0, 0, 0), stat.sums.map { it.length })
         assertEquals(PartSum.of(ProjParts.tiny[1]), stat.sums[1])
     }

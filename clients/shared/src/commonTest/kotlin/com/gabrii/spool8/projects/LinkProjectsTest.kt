@@ -5,6 +5,7 @@ import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
+import com.gabrii.spool8.atOnce
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineUse
@@ -52,7 +53,8 @@ class LinkProjectsTest {
         val projects = LinkProjects(samplesOf = { asked += it; listOf("kick") })
         val slots = atOnce { projects.list(ProjLine(fm1, clock)) }
         assertEquals(listOf(0, 1, 2), slots.map { it.slot })
-        assertEquals(ProjectSummary(0, 133f, null, 11_300, markB, listOf("kick")).copy(scenes = slots[0].project!!.scenes), slots[0].project)
+        val scenes = simB[0][40].toInt().takeIf { it > 0 }
+        assertEquals(ProjectSummary(0, 133f, scenes, 11_300, markB, listOf("kick")), slots[0].project)
         assertEquals(ProjectSlot(1, null), slots[1])
         assertEquals(listOf(true, true), listOf(slots[2].isOpen, slots[2].isChanged))
         assertArrayEquals(simB[0], asked[0][0])
@@ -134,6 +136,7 @@ class LinkProjectsTest {
         val no = "The FM-1 didn't accept this."
         val busy = "The FM-1 is busy. Try again in a moment."
         val stop = "Stop the music on the FM-1 first."
+        val open = "Project 3 is open and has changes that aren't saved. Replace it anyway?"
         val cases = listOf(
             Triple(ProjOp.STAT, 2, ProjectProblem.OTHER to no),
             Triple(ProjOp.BEGIN, 2, ProjectProblem.OTHER to no),
@@ -144,7 +147,7 @@ class LinkProjectsTest {
             Triple(ProjOp.BEGIN, 7, ProjectProblem.PLAYING to stop),
             Triple(ProjOp.DATA, 7, ProjectProblem.PLAYING to stop),
             Triple(ProjOp.END, 7, ProjectProblem.PLAYING to stop),
-            Triple(ProjOp.END, 8, ProjectProblem.UNSAVED to "Project 3 is open and has changes that aren't saved. Replace it anyway?"),
+            Triple(ProjOp.END, 8, ProjectProblem.UNSAVED to open),
             Triple(ProjOp.BEGIN, 9, ProjectProblem.CHANGED to "Project 3 was saved again on the FM-1 in the meantime."),
             Triple(ProjOp.END, 9, ProjectProblem.CHANGED to "Project 3 was saved again on the FM-1 in the meantime."),
             Triple(ProjOp.BEGIN, 10, ProjectProblem.ROOM to "The FM-1's memory is full. Delete a project you don't need first."),
@@ -169,7 +172,7 @@ class LinkProjectsTest {
             assertEquals("$op $code", bodyOf(simA), bodyOf(fm1.slots[2]))
             val tries = fm1.asked.count { it == op }
             when (code) {
-                5 -> assertEquals("a part goes again three times, and it is told to forget", 4 to 1, tries to fm1.asked.count { it == ProjOp.DROP })
+                5 -> assertEquals("a part goes again three times, then it forgets", 4 to 1, tries to fm1.asked.count { it == ProjOp.DROP })
                 6 -> assertTrue("$tries times, for ten seconds", tries in 20..21 && clock.now - began in 10_000..12_000)
                 14 -> assertEquals("once more", 2, tries)
                 7, 8, 9 -> assertEquals("$op $code", 1, tries)
@@ -229,7 +232,7 @@ class LinkProjectsTest {
                 for (isHeard in listOf(false, true)) {
                     // it comes back on the same line
                     val fm1 = fm1(isSd)
-                    var atCut = emptyList<List<Byte>>()
+                    var atCut = emptyList<PartSum>()
                     fun lineFor(use: LineUse) = ProjLine(fm1, clock, use = use).apply {
                         cutAt = cut
                         this.isHeard = isHeard
@@ -377,7 +380,13 @@ class LinkProjectsTest {
         override suspend fun list(line: Fm1Line) = error("not asked")
         override suspend fun read(line: Fm1Line, slot: Int, onProgress: (Float) -> Unit) = error("not asked")
         override suspend fun write(
-            line: Fm1Line, slot: Int, file: ByteArray, expected: Long, loseChanges: Boolean, onAsked: () -> Unit, onProgress: (Float) -> Unit,
+            line: Fm1Line,
+            slot: Int,
+            file: ByteArray,
+            expected: Long,
+            loseChanges: Boolean,
+            onAsked: () -> Unit,
+            onProgress: (Float) -> Unit,
         ) = error("not asked")
     }
 
@@ -430,8 +439,10 @@ class LinkProjectsTest {
         val now = atOnce { projects.list(ProjLine(fm1, clock)) }[2]
         fm1.asked.clear()
         suspend fun replace(slot: ProjectSlot, steps: MutableList<Float>, keep: suspend (ByteArray) -> Unit) =
-            projects.replace(ProjLine(fm1, clock), slot, fileOf(simB), loseChanges = false, keep, onAsked = {}, onProgress = { steps += it })
-        assertFailsWith<IllegalArgumentException> { atOnce { replace(now, mutableListOf()) { throw IllegalArgumentException("no space left") } } }
+            projects.replace(ProjLine(fm1, clock), slot, fileOf(simB), loseChanges = false, keep, {}, { steps += it })
+        assertFailsWith<IllegalArgumentException> {
+            atOnce { replace(now, mutableListOf()) { throw IllegalArgumentException("no space left") } }
+        }
         assertFalse(ProjOp.BEGIN in fm1.asked)
         fm1.refuses[ProjOp.GET] = 2
         assertFailsWith<ProjectException> { atOnce { replace(now, mutableListOf()) { error("there is none") } } }
@@ -470,7 +481,8 @@ class LinkProjectsTest {
 
     @Test
     fun aProjectOfTheOtherEditionGoesWithoutItsFilesAndSaysSo() {
-        val sdParts = newFor(isSd = true).let { listOf(it[0].copyOf().also { s -> s[32] = (s[32].toInt() and 15 or 0x50).toByte() }) + it.drop(1) }
+        val settings = simB[0].copyOf().also { it[32] = (it[32].toInt() and 15 or 0x50).toByte() } // (from slot 5)
+        val sdParts = listOf(settings) + newFor(isSd = true).drop(1)
         val standard = fm1()
         val toStandard = LinkProjects().put(ProjLine(standard, clock), fileOf(sdParts, isSd = true))
         assertEquals("It comes from SPOOL-8 SD, whose samples are files on its card. Choose samples for its tracks again.", toStandard.note)

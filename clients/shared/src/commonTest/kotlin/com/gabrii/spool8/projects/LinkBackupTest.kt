@@ -3,6 +3,7 @@ package com.gabrii.spool8.projects
 import com.gabrii.spool8.assertEquals
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
+import com.gabrii.spool8.atOnce
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
