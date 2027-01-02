@@ -9,8 +9,11 @@
  *   0x01..0x3F  Controller -> FM-1 commands
  *   0x40..0x7F  FM-1 -> Controller replies & state notifications
  *
- * Completely silent until a controller sends HELLO. Keeps normal MIDI, sample SysEx (7D 46 4C),
- * fm1-base remote/debug SysEx (7D 4C 43/47/48/53/57), and project storage (PROJ_FORMAT 38) unchanged. */
+ * Completely silent until a controller sends HELLO. Keeps normal MIDI, sample and project SysEx (7D 46 4C),
+ * fm1-base remote/debug SysEx (7D 4C 43/47/48/53/57), and project storage (PROJ_FORMAT) unchanged.
+ *
+ * Over Bluetooth the project SysEx (projio.c) is put together by fm1-base's ble_sysex.h, one frame at a time; LCP's
+ * frames, several of which may come at once, stay with the MIDI input (app.h APP_BLE_SYSEX_LEFT, ctl_midi_pkt). */
 #pragma once
 #include <stdint.h>
 

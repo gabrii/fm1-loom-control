@@ -81,6 +81,7 @@ class HubParts internal constructor(
     private val fullRestore: Fm1FullRestore? = null
     private val keeper = BackupKeeper(
         scope, work, library, platform.exchange, files, backup, fullRestore ?: NoFullRestore, platform.files, platform.now,
+        updater.state,
     )
 
     private val fm1Themes = HubThemes(scope)

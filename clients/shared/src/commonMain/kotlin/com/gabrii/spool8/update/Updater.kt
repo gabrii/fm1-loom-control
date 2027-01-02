@@ -140,6 +140,8 @@ class Updater internal constructor(
 
     init {
         scope.launch {
+            begun.all()
+            show()
             news = ReleaseNews(withContext(elsewhere) { feed.kept() })
             combine(fm1.transport, says, looks) { transport, says, _ -> transport to says }
                 .collectLatest { (transport, says) -> turn.withLock { if (!isWorking) look(transport, says) } }
@@ -313,6 +315,7 @@ class Updater internal constructor(
             },
             aboutFullBackup = if (!isToBegin) emptyList() else wholeCopyOf(firmware)?.noticesFor(firmware).orEmpty(),
             whyNot = whyNot,
+            cutOffBackups = begun.known.flatMap { it.backups }.toSet(),
         )
     }
 
@@ -397,6 +400,7 @@ class Updater internal constructor(
                 isWorking = false
                 cancellable = null
                 answer = null
+                show()
                 looks.update { it + 1 }
             }
         }
@@ -425,7 +429,8 @@ class Updater internal constructor(
             // (it's the one that the FM-1 waits for, by what this app remembers or the person says)
             val isChosen = now.isUpdating && waiting?.appEnd == null
             if (isChosen && begun.known.size != 1) begun.forgetLast()
-            val installed = installed(files, begun.of(CutOffInstall(edition, release, plan)), isChosen)
+            val saved = was?.backups.orEmpty() + _state.value.work?.backups.orEmpty().map { it.id }
+            val installed = installed(files, begun.of(CutOffInstall(edition, release, plan, saved.distinct())), isChosen)
             requireToRun(release, files.firmware.identity, installed)
             putBack(edition, plan, files, installed)
         }
