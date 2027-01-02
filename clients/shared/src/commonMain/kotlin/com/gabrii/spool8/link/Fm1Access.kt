@@ -39,6 +39,9 @@ enum class LineUse {
 interface Fm1Line {
     val transport: ActiveFm1Transport
 
+    /** How many FM-1s are on a cable. With more than one, nothing tells which of them is back after a restart. */
+    val fm1s: Int get() = 1
+
     fun nowMs(): Long
 
     /** [message] from its F0 to its F7. */

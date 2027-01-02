@@ -15,6 +15,9 @@ static uintptr_t stack_top;
 #if defined __wasm__
 extern char __heap_base[];
 #define IMAGE_LO 16u
+#define MIR_OWN(a) ((a) < place_lo && (a) >= IMAGE_LO)   /* (the stack, constants) */
+extern char __global_base[];
+#define SEEN_LO ((uintptr_t)__global_base)
 #define IMAGE_HI ((uintptr_t)__heap_base)            /* (constants, data and the stack) */
 #define MIR_MARK() 0
 #define mir_leave() __builtin_trap()
@@ -30,6 +33,8 @@ extern const char image_lo[] __asm("__ehdr_start") __attribute__((visibility("hi
 extern const char image_hi[] __asm("_end") __attribute__((visibility("hidden")));
 #endif
 #define IMAGE_LO ((uintptr_t)image_lo)
+#define MIR_OWN(a) ((a) - IMAGE_LO < place_lo - IMAGE_LO)   /* (constants, and data before the FM-1's) */
+#define SEEN_LO place_lo
 #define IMAGE_HI ((uintptr_t)image_hi)
 /* the registers that a call keeps, the stack and the way back */
 #if defined __aarch64__

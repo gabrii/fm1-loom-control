@@ -507,6 +507,15 @@ class SpoolClipboardEngineTest {
     }
 
     @Test
+    fun pagesOfALaterFirmwareAreNumberedAndNotMixedUp() {
+        boot(); selected(0, 57); select(2, 0); tick(600); sent()
+        pageNames(0, 57, 58); assertEquals(PagesUi(listOf("Page 57", "Page 58"), 0), pages())
+        engine.openSection(FmSection.ENV); assertEquals("it may be any section's", listOf(nav(LcpConstants.UI_NAV_ENV)), sent())
+        selected(0, 61); select(2, 0)
+        assertEquals("in another section, for all the app knows", PagesUi(listOf("Page 61", ""), 0), pages())
+    }
+
+    @Test
     fun withoutNamesThePagesAreNumbered() {
         boot(); selected(0, 24); select(3, 0); tick(600)
         ack(LcpConstants.CMD_MENU_ROW, 1, tx.drainLcpCommands().single()[6].toInt())

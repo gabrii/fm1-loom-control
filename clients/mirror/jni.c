@@ -12,6 +12,7 @@ FN(jlong, card)(JNIEnv *e, jclass c) { return (void)e, (void)c, (jlong)(intptr_t
 #else
 FN(jlong, standard)(JNIEnv *e, jclass c) { return (void)e, (void)c, (jlong)(intptr_t)&mir_std; }
 #endif
+FN(jint, build)(JNIEnv *e, jclass c, jlong at) { return (void)e, (void)c, CORE(at)->build; }
 FN(void, reset)(JNIEnv *e, jclass c, jlong at) { (void)e, (void)c, CORE(at)->reset(); }
 FN(jint, feed)(JNIEnv *e, jclass c, jlong at, jint msg, jbyteArray body)
 {

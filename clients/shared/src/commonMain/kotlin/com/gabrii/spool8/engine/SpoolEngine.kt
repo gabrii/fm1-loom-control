@@ -3,9 +3,12 @@ package com.gabrii.spool8.engine
 import com.gabrii.spool8.mirror.ScreenMirror
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.protocol.LcpConstants.Rgb8
+import com.gabrii.spool8.update.Fm1Firmware
+import com.gabrii.spool8.update.LinkedFirmware
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Hardware MIDI output ports matching TouchOSC v0.9 Connections 1 (APC Control) & 2 (FM-1).
@@ -38,6 +41,11 @@ class SpoolEngine(
     var isFm1ScreenShown: Boolean = false
 
     val mirror: ScreenMirror = ScreenMirror(send = { cmd, args -> if (sink.isFm1TransportReady()) sendLcp(cmd, *args) })
+
+    private val linkedFirmware = LinkedFirmware(send = { cmd -> if (sink.isFm1TransportReady()) sendLcp(cmd) })
+
+    /** What the linked FM-1 runs, null while none is or it hasn't told yet. */
+    val firmware: StateFlow<Fm1Firmware?> get() = linkedFirmware.firmware
 
     // --- Link & firmware metadata ---
     private var link: LinkStatus = LinkStatus.OFFLINE
@@ -561,7 +569,10 @@ class SpoolEngine(
     }
 
     private fun pagesPlace() = PageNames.Place(
-        uiTrack, tracks[instTrack - 1].eng, LcpConstants.sectionFor(r2Page, uiTrack), isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
+        uiTrack, tracks[instTrack - 1].eng,
+        // (two pages that this app doesn't know may be in two sections)
+        LcpConstants.sectionFor(r2Page, uiTrack).ifEmpty { "#$r2Page" },
+        isStepHeld = r2Page == LcpConstants.PAGE_STEP_EDIT,
     )
 
     /** SELECT turns the rows of a list while one is open, not the pages. */
@@ -813,7 +824,9 @@ class SpoolEngine(
      */
     fun tick(nowMs: Long) {
         lastTickNowMs = nowMs
+        mirror.onFirmware(firmware.value)
         mirror.tick(nowMs)
+        linkedFirmware.tick(nowMs)
 
         // 0. Flush any coalesced continuous knob deltas (<= 1 frame / 18 ms per param)
         flushPendingParamDeltas(nowMs)
@@ -1535,8 +1548,8 @@ class SpoolEngine(
             pendingHelloReqId = 0
             prevHelloReqId = 0
         }
-        // (not the mirror's own answers: the FM-1 gives them to an app it has dropped too, and nothing else would follow)
-        if (mtype != LcpConstants.MSG_MIRROR_INFO) {
+        // (not these two: the FM-1 gives them to an app it has dropped too, and nothing else would follow)
+        if (mtype != LcpConstants.MSG_MIRROR_INFO && mtype != LcpConstants.MSG_VERSION) {
             lastRxMs = nowMs
             pingSentMs = 0L
             pingCount = 0
@@ -1556,7 +1569,10 @@ class SpoolEngine(
                 lastSyncRxMs = nowMs
                 if (link == LinkStatus.LINKED) mirror.onHelloAgain()
                 if (link != LinkStatus.LINKED) {
-                    if (link != LinkStatus.SYNCING) mirror.onLinked(caps)
+                    if (link != LinkStatus.SYNCING) {
+                        mirror.onLinked(caps)
+                        linkedFirmware.onLinked(caps, fwMaj, fwMin)
+                    }
                     projGen = gen
                     projSlot = slot
                     rev = newRev
@@ -1641,6 +1657,11 @@ class SpoolEngine(
                     padsDirty = false
                     uiDirty = true
                 }
+                return
+            }
+
+            LcpConstants.MSG_VERSION -> {
+                linkedFirmware.onVersion(msg.copyOfRange(6, len - 1))
                 return
             }
 
@@ -3082,7 +3103,8 @@ class SpoolEngine(
             LcpConstants.CAP_METERS or
             LcpConstants.CAP_DRUM_HITS or
             LcpConstants.CAP_PATSONG or
-            LcpConstants.CAP_MENU
+            LcpConstants.CAP_MENU or
+            LcpConstants.CAP_VERSION
         if (autoSnap) reqCaps = reqCaps or LcpConstants.CAP_AUTO_SNAP
         lastHelloMs = nowMs
         val sentReq = sendLcp(
@@ -3215,6 +3237,7 @@ class SpoolEngine(
         val wasLinked = link == LinkStatus.LINKED || link == LinkStatus.SYNCING
         link = LinkStatus.OFFLINE
         mirror.onUnlinked()
+        linkedFirmware.onUnlinked()
         inSnap = false
         pendingHelloReqId = 0
         prevHelloReqId = 0

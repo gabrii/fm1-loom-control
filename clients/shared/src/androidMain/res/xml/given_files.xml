@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one folder that other apps are given a file from: a copy of what the person shares -->
+<paths>
+    <cache-path name="given" path="given/" />
+</paths>

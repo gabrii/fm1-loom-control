@@ -1,5 +1,8 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -47,7 +50,7 @@ kotlin {
         val library = firmware.resolve("clients/mirror/build/ios/$sdk")
         it.compilations.getByName("main").cinterops.create("mirror") {
             defFile(project.file("mirror.def"))
-            includeDirs(firmware.resolve("clients/mirror/core"))
+            includeDirs(firmware.resolve("clients/mirror/core"), firmware.resolve("clients/mirror/wasm"))
             extraOpts("-libraryPath", library.path)
             tasks.named(interopProcessingTaskName) {
                 dependsOn(mirrorIos)
@@ -84,6 +87,9 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
         }
+        androidMain.dependencies {
+            implementation(libs.androidx.core.ktx)
+        }
         wasmJsMain {
             resources.srcDir(mirrorWeb)
             dependencies {
@@ -100,9 +106,35 @@ compose.resources {
     packageOfResClass = "com.gabrii.spool8.resources"
 }
 
-// (the tests on this computer run the mirror's core too)
+/** Whose libraries are in an app's build: the licences page speaks for each (LicencesTest). */
+fun librariesIn(configuration: String): Provider<Set<String>> =
+    configurations.named(configuration).flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+        val seen = linkedSetOf(root)
+        val next = ArrayDeque(seen)
+        while (next.isNotEmpty()) {
+            next.removeFirst().dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { if (seen.add(it.selected)) next += it.selected }
+        }
+        seen.mapNotNull { (it.id as? ModuleComponentIdentifier)?.group }.toSortedSet()
+    }
+
+// The tests run the mirror's cores too, the app's own and, as a release's, the browser's two files. Those of tests/mirror/record.py
+// are played when $MIRROR_RECORDINGS says where they are.
+val cores: File = firmware.resolve("clients/mirror/build")
+val recordings = providers.environmentVariable("MIRROR_RECORDINGS")
 tasks.withType<Test>().configureEach {
-    dependsOn(mirrorJvm)
-    systemProperty("java.library.path", firmware.resolve("clients/mirror/build/jvm").path)
-    inputs.dir(firmware.resolve("clients/mirror/build/jvm"))   // (a new one: the tests run again)
+    dependsOn(mirrorJvm, mirrorWeb)
+    systemProperty("java.library.path", cores.resolve("jvm").path)
+    systemProperty("mirror.cores", cores.resolve("web").path)
+    inputs.dir(cores.resolve("jvm"))   // (new ones: the tests run again)
+    inputs.dir(cores.resolve("web"))
+    inputs.property("recordings", recordings).optional(true)
+    val libraries = listOf("androidRuntimeClasspath", "iosArm64CompileKlibraries", "wasmJsRuntimeClasspath").map(::librariesIn)
+    inputs.property("libraries", libraries)
+    jvmArgumentProviders.add { listOf("-Dapp.libraries=" + libraries.flatMap { it.get() }.distinct().joinToString(",")) }
+}
+tasks.withType<KotlinNativeTest>().configureEach {
+    dependsOn(mirrorWeb)
+    environment("SIMCTL_CHILD_MIRROR_CORES", cores.resolve("web").path)
+    recordings.orNull?.let { environment("SIMCTL_CHILD_MIRROR_RECORDINGS", it) }
+    inputs.dir(cores.resolve("web"))
 }

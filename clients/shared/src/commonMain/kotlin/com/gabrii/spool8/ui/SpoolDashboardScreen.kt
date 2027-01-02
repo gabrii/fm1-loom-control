@@ -91,6 +91,7 @@ import com.gabrii.spool8.engine.TrackRowUi
 import com.gabrii.spool8.engine.TrackStatusKind
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import com.gabrii.spool8.ui.update.UpdateSignPlace
 import kotlin.math.roundToInt
 
 /**
@@ -532,6 +533,8 @@ private fun HeaderBar(
             }
         }
 
+        UpdateSignPlace(palette)
+
         Spacer(modifier = Modifier.width(5.dp))
 
         // The FM-1's screen, there or not: a screen with what stands on it
@@ -732,7 +735,7 @@ internal fun TrackAndSectionBadges(state: SpoolDashboardState, palette: SpoolUiP
             ),
             contentAlignment = Alignment.Center,
         ) {
-            ButtonBadge(state.headerSectionText, palette)
+            ButtonBadge(state.headerSectionText.ifEmpty { "–" }, palette)
         }
     }
 }

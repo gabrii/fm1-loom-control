@@ -79,7 +79,7 @@ static struct {                                  /* (the bytes first, then the h
     uint8_t c_sel[4], c_smask[5], c_scene[6], c_trans[8], c_mute[11];
     uint8_t mpeak[NTRK], msent[NTRK];
     uint8_t c_pdesc[LCP_NPARAM], c_pval[LCP_NPARAM], c_plive[LCP_NPARAM], c_pflags[LCP_NPARAM];
-    uint8_t hello_req;
+    uint8_t hello_req, hello_caps;               /* (of the HELLO whose reply waits: its number, and its caps_hi) */
     uint16_t c_trk_h[NTRK], menu_id, menu_row_h[LIST_ROWS];
     uint8_t rx[CTL_RX_MAX];
 } ctl;
@@ -379,14 +379,20 @@ static void ctl_emit(uint32_t to, uint8_t msg, const uint8_t *body, uint32_t n, 
     }
 }
 
-static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
+/* hi: the HELLO's caps_hi. Only an app that asks for it there is told that LCP_CMD_VERSION is answered: to one from before it,
+ * the reply is what it always was */
+static void ctl_emit_hello_reply(uint32_t to, uint8_t req, uint8_t hi)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 48u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+    uint8_t rep[12] = {req, LCP_VER, 0u, 48u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7 | (hi & LCP_CAP_VERSION >> 7),
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
+
+/* the two numbers as a text in the image, for the tool that makes a release (tools/release_list.py) */
+static const char spool_numbers[] __attribute__((used, retain)) = SPOOL_NUMBERS;
+static const char pages_id[] __attribute__((used, retain)) = MIR_ID_TEXT;
 
 static int ctl_diff_emit(uint32_t to, uint8_t msg, const uint8_t *cur, uint8_t *cache, uint32_t n, int force)
 {
@@ -1898,8 +1904,8 @@ static void ctl_mirror(uint32_t to)
 }
 
 /* Minimum argument count per command (0xFF = unsupported) */
-static const uint8_t CTL_MIN_NA[0x21] = {
-    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2, 7, 3, 3, 1
+static const uint8_t CTL_MIN_NA[0x22] = {
+    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2, 7, 3, 3, 1, 0
 };
 
 __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint32_t src)
@@ -1941,10 +1947,11 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         /* Defer HELLO_REPLY if sx_out_q is still draining stale packets after a force-close */
         if (ctl_tx_room(src, 20u)) {
             ctl.hello_pend &= (uint8_t)~src;
-            ctl_emit_hello_reply(src, req);
+            ctl_emit_hello_reply(src, req, (uint8_t)(caps >> 7));
         } else {
             ctl.hello_pend |= (uint8_t)src;
             ctl.hello_req = req;
+            ctl.hello_caps = (uint8_t)(caps >> 7);
         }
         if (caps & LCP_CAP_AUTO_SNAP)
             ctl_snap_start(req, 0x7Fu, src);
@@ -1976,6 +1983,13 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
             for (uint32_t k = 0, c = ctl_u14(a + 2); k < a[1] && s < MIR_SLOTS; k++, s++, c++)
                 mir_slot[s].chunk = c < MIR_N ? c : MIR_OFF, mir_slot[s].sent = MIR_NEW;
         return;                                      /* (its answer: the chunks) */
+    }
+    case LCP_CMD_VERSION: {
+        uint8_t m[5 + sizeof APP_NAME + sizeof APP_VERSION] = {req, SPOOL_BUILD & 0x7Fu, SPOOL_BUILD >> 7, SPOOL_INTERFACE, LOOM_CARD};
+        uint32_t k = 5u + ctl_put_str(m + 5, APP_NAME, sizeof APP_NAME - 1u);
+        k += ctl_put_str(m + k, APP_VERSION, sizeof APP_VERSION - 1u);
+        ctl_emit(src, LCP_MSG_VERSION, m, k, 0);
+        return;
     }
     case LCP_CMD_GET_STATE:
         ctl.ports |= (uint8_t)src;
@@ -2520,7 +2534,7 @@ __attribute__((noinline)) static void ctl_frame(void)
         ctl.hello_pend &= (uint8_t)to;
         for (int i = 0; i < 2; i++)
             if ((ctl.hello_pend & HP[i]) && ctl_tx_room(HP[i], 20u)) {
-                ctl_emit_hello_reply(HP[i], ctl.hello_req);
+                ctl_emit_hello_reply(HP[i], ctl.hello_req, ctl.hello_caps);
                 ctl.hello_pend &= (uint8_t)~HP[i];
             }
         if (ctl.hello_pend)

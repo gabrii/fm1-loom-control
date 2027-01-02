@@ -63,6 +63,7 @@ endorsed by or derived from teenage engineering; the name is only used descripti
 | The x models in `app/dsp/drumline.c` (x kick, x snare, x hat, x clap, x tom, x rim, x fm, x noise: `x_start`, `x_render`) | ported from [MACHINEDRUM](https://github.com/Omodaka9375/machinedrum) (`src/drums.js`, `src/audio.js`), Copyright (c) 2026 Branislav Đalić | MIT (below) |
 | sophie in `app/dsp/drumline.c` (`sophie_start`, `sophie_render`) | ported from [Sophie](https://github.com/mestela/schwung-sophie) (`src/dsp/sophie.c`), Copyright (c) 2026 Matt Estela and the digisophie contributors, through SPH-16's port | MIT (below) |
 | `app/dsp/digisophie.c`, `digisophie.h`, `digisophie_sin.inc` (clang) | [digisophie](https://github.com/soejrd/digisophie) (`sophie.c`), Copyright (c) 2026 Matt Estela, unchanged | MIT (below) |
+| The companion app's full backup (`clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/fullbackup/`: how it talks to the helper, how it names a firmware, the backup's names) and the helper's two packages (its `HelperFiles.kt`, unchanged) | ported from [M-Flasher](https://github.com/tidelands/m-flasher)'s web page (`web/lib/`, `web/app.js`), which also has the packages, built from [m-bootloader](https://github.com/tidelands/m-bootloader), Copyright (c) 2026 Julius Vitkauskas | MIT (`clients/shared/src/commonMain/composeResources/files/M-Flasher-MIT.txt`) |
 
 ## Third-party material
 
@@ -72,6 +73,16 @@ endorsed by or derived from teenage engineering; the name is only used descripti
 - The companion app's fonts (`clients/shared/src/commonMain/composeResources/font/`) and the site's
   `tools/installer_page/BarlowSemiCondensed-500.woff2`, the letters of one of them: Barlow Semi Condensed (SIL Open Font
   License 1.1, `clients/shared/src/commonMain/composeResources/files/Barlow-OFL.txt`).
+- wasm3, which the companion app draws other releases' pages with (`clients/mirror/wasm3/`): MIT License, Copyright (c) 2019
+  Steven Massey, Volodymyr Shymanskyy (`clients/mirror/wasm3/LICENSE`, and in the app
+  `clients/shared/src/commonMain/composeResources/files/wasm3-LICENSE.txt`).
+- The libraries in the companion app's builds, and what is in them, each with its notice in
+  `clients/shared/src/commonMain/composeResources/files/`, which the app shows under Settings, Licenses
+  (`ui/licences/Notices.kt` lists them all, and `LicencesTest` fails when a build has a library that isn't there): Kotlin with
+  its kotlinx libraries, Compose Multiplatform, Skiko and AndroidX (Apache-2.0); with Skiko, on the iPhone and in the browser,
+  Skia and libwebp (BSD-3-Clause), HarfBuzz and Expat (MIT), ICU (Unicode License), libjpeg-turbo (IJG and BSD), libpng and zlib
+  (their own licences), on the iPhone Adobe's DNG SDK (its own licence), and in the browser FreeType (the FreeType License,
+  not the GPL it can also be had under); js-joda (BSD-3-Clause), Emscripten and musl (MIT) in the browser.
 - JieLi's AC79 SDK (Apache-2.0; not part of this tree: see `BUILDING.md`): the package tool (fm1-base's
   `tools/fm1pkg_make.py`) uses three of its files. No JieLi library is linked: Bluetooth runs on fm1-base's own
   stack (fm1.toml `ble_stack = "own"`), and the build checks that nothing of JieLi's is in. The radio's tables and

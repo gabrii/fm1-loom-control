@@ -1,6 +1,5 @@
 package com.gabrii.spool8.service
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
@@ -21,9 +19,9 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.gabrii.spool8.MainActivity
 import com.gabrii.spool8.R
+import com.gabrii.spool8.SpoolApplication
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.engine.HandlerLoop
 import com.gabrii.spool8.engine.BleConnectionState
@@ -36,6 +34,9 @@ import com.gabrii.spool8.engine.SharedPreferencesStore
 import com.gabrii.spool8.midi.AndroidMidiSystem
 import com.gabrii.spool8.midi.BleMidiClient
 import com.gabrii.spool8.session.SpoolSession
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Foreground Service keeping the APC Key 25 MK2 (USB MIDI) <-> FM-1 (USB MIDI or BLE MIDI)
@@ -58,6 +59,12 @@ class SpoolService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var isForegroundStarted = false
+    private var isStarted = false
+
+    /** Only [keepForWork] started it. */
+    private var isKeptForWork = false
+    private val scope = MainScope()
+    private val parts get() = (application as SpoolApplication).parts
     private val bridgeStopped: Boolean get() = session.isBridgeStopped()
     @Volatile
     private var lastNotificationText = ""
@@ -99,9 +106,13 @@ class SpoolService : Service() {
             host = host,
         )
         session.start()
+        parts.onSession(session)
+        scope.launch { parts.isWorking.collect { if (it) keepForWork() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        isKeptForWork = intent?.action == ACTION_KEEP && (isKeptForWork || !isStarted)
+        isStarted = true
         when (intent?.action) {
             ACTION_STOP_BRIDGE -> {
                 stopBridgeAndService()
@@ -115,10 +126,28 @@ class SpoolService : Service() {
         if (!bridgeStopped) {
             ensureForegroundStarted()
         }
-        return START_STICKY
+        return if (isKeptForWork) START_NOT_STICKY else START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
+
+    /** True: told of the next time too. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (isKeptForWork && !parts.isWorking.value) stopSelf()
+        return true
+    }
+
+    /**
+     * Without Bluetooth nobody has started this, and it ends when the screen is left or another app's is on top, the share sheet's
+     * say: not in the middle of an install. What came of that is there until the screen was seen again.
+     */
+    private fun keepForWork() {
+        try {
+            startService(startServiceIntent(this).setAction(ACTION_KEEP))
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Unable to go on without the screen", e)
+        }
+    }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(notificationPostRunnable)
@@ -128,6 +157,8 @@ class SpoolService : Service() {
             latch.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
+        scope.cancel()
+        parts.onSession(null)
         releaseWakeLock()
         engineThread.quitSafely()
         isForegroundStarted = false
@@ -136,10 +167,6 @@ class SpoolService : Service() {
 
     fun ensureForegroundStarted() {
         if (bridgeStopped || isForegroundStarted) return
-        if (!canStartConnectedDeviceFgs()) {
-            Log.i(TAG, "Deferring connectedDevice FGS until Bluetooth permission or USB MIDI device is ready")
-            return
-        }
         val notification = buildNotification(notificationSummary(session.dashboardState.value, session.connectionState.value))
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -159,31 +186,22 @@ class SpoolService : Service() {
         }
     }
 
-    /** Lets go of the FM-1 and the APC, and ends the service. */
+    /** Lets go of the FM-1 and the APC, and ends the service. Not in the middle of an install or a copy. */
     fun stopBridgeAndService() {
-        session.stopBridge()
+        if (!session.stopBridge()) return
         releaseWakeLock()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
         }
         isForegroundStarted = false
+        isStarted = false
         stopSelf()
     }
 
     // -------------------------------------------------------------------------
     // Internals
     // -------------------------------------------------------------------------
-
-    private fun canStartConnectedDeviceFgs(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
-        val hasConnect = ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasScan = ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasUsb = ::session.isInitialized && session.hasAnyUsbMidiConnected()
-        return hasConnect || hasScan || hasUsb
-    }
 
     private fun updateWakeLock(needed: Boolean) {
         if (needed) {
@@ -234,6 +252,7 @@ class SpoolService : Service() {
             ActiveFm1Transport.NONE -> ""
         }
         val fm1 = when {
+            session.fm1.isTaken.value -> "FM-1 busy: installing or copying"
             dash.linkStatus == LinkStatus.LINKED ->
                 "FM-1 $via · ${dash.headerTrackText} · ${dash.sceneText} · ${dash.bpmText}"
             conn.activeFm1Transport != ActiveFm1Transport.NONE -> "FM-1 $via syncing..."
@@ -293,6 +312,7 @@ class SpoolService : Service() {
         private const val CHANNEL_ID = "spool8_midi_bridge"
         private const val NOTIFICATION_ID = 8001
         const val ACTION_START_BRIDGE = "com.gabrii.spool8.ACTION_START_BRIDGE"
+        private const val ACTION_KEEP = "com.gabrii.spool8.ACTION_KEEP"
         const val ACTION_STOP_BRIDGE = "com.gabrii.spool8.ACTION_STOP_BRIDGE"
 
         fun startServiceIntent(context: Context): Intent =

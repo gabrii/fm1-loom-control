@@ -13,6 +13,7 @@ VERSION=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
 CODE=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
 OUT=build/play/spool-8-$VERSION
 
+"${PYTHON:-python3}" ../../tools/release_key.py apps     # (the releases that this app will take)
 ./gradlew -q bundleRelease
 mkdir -p build/play
 cp app/build/outputs/bundle/release/app-release.aab "$OUT-unsigned.aab"

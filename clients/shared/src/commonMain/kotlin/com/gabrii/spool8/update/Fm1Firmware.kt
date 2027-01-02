@@ -13,6 +13,12 @@ data class Fm1Firmware(
     val build: Int? = null,
     val interfaceNumber: Int? = null,
     val edition: MirrorEdition? = null,
+    /** The package it came from, as it answers an installer: "FM-1_10004800". Null over Bluetooth, where nothing does. */
+    val identity: String? = null,
+    /** An update was cut off: [maker]'s update loader waits for the rest of it, and nothing else runs until it's finished. */
+    val isUpdating: Boolean = false,
+    /** M-VAVE's Open firmware, which takes only M-VAVE's own in its place. */
+    val isOpen: Boolean = false,
 )
 
 enum class FirmwareMaker {

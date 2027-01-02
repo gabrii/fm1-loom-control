@@ -53,6 +53,9 @@ class UsbMidiBridge(
     private var usbFm1In: MidiSender? = null
     private val usbFm1Parser = MidiStreamParser()
 
+    /** What the person said is the FM-1, whatever it's called: it's known by that name when it comes back from a restart. */
+    private var chosenFm1Name: String? = null
+
     private val knownDevices = LinkedHashMap<Int, MidiDeviceDesc>()
     private var callbackRegistered = false
 
@@ -63,7 +66,7 @@ class UsbMidiBridge(
             if (paused) return
             if (apcDeviceInfo == null && isApcDevice(device)) {
                 openApcDevice(device)
-            } else if (autoConnectFm1 && usbFm1Info == null && isFm1Device(device)) {
+            } else if (autoConnectFm1 && usbFm1Info == null && isOurFm1(device)) {
                 openUsbFm1Device(device)
             }
         }
@@ -101,7 +104,7 @@ class UsbMidiBridge(
         autoConnectFm1 = enabled
         if (enabled && !paused && usbFm1Info == null) {
             val candidate = knownDevices.values.firstOrNull { info ->
-                info.id != apcDeviceInfo?.id && isFm1Device(info)
+                info.id != apcDeviceInfo?.id && isOurFm1(info)
             }
             if (candidate != null) {
                 openUsbFm1Device(candidate)
@@ -109,11 +112,25 @@ class UsbMidiBridge(
         }
     }
 
-    fun refreshDevices() {
+    fun refreshDevices() = refresh { true }
+
+    /**
+     * Looks for the FM-1 that restarted, of which there may have been no notice. With more than one there none is opened: the
+     * other would get what was meant for it.
+     */
+    fun findRestarted() = refresh { countFm1s() == 1 }
+
+    /** How many FM-1s there are to open. */
+    fun countFm1s(): Int = knownDevices.values.filter { it.id != apcDeviceInfo?.id && isOurFm1(it) }.sumOf { it.count }
+
+    private fun refresh(mayOpenFm1: () -> Boolean) {
         knownDevices.clear()
         for (info in system.devices()) {
             knownDevices[info.id] = info
         }
+        // (one that went is told of here only, when it was looked for before its notice came)
+        if (apcDeviceInfo.let { it != null && it.id !in knownDevices }) closeApcInternal()
+        if (usbFm1Info.let { it != null && it.id !in knownDevices }) closeUsbFm1Internal()
         publishDeviceList()
 
         if (paused) return
@@ -129,9 +146,9 @@ class UsbMidiBridge(
         }
 
         // Auto-attach FM-1 over USB if present, enabled, and not already open
-        if (autoConnectFm1 && usbFm1Info == null) {
+        if (autoConnectFm1 && usbFm1Info == null && mayOpenFm1()) {
             val candidate = knownDevices.values.firstOrNull { info ->
-                info.id != apcDeviceInfo?.id && isFm1Device(info)
+                info.id != apcDeviceInfo?.id && isOurFm1(info)
             }
             if (candidate != null) {
                 openUsbFm1Device(candidate)
@@ -170,13 +187,14 @@ class UsbMidiBridge(
             closeApcInternal()
         }
         closeUsbFm1Internal()
+        chosenFm1Name = info.displayName
         openUsbFm1Device(info)
     }
 
     fun connectFirstDetectedUsbFm1(): Boolean {
         if (paused) return false
         val candidate = knownDevices.values.firstOrNull { info ->
-            info.id != apcDeviceInfo?.id && isFm1Device(info)
+            info.id != apcDeviceInfo?.id && isOurFm1(info)
         } ?: return false
         closeUsbFm1Internal()
         openUsbFm1Device(candidate)
@@ -184,17 +202,16 @@ class UsbMidiBridge(
     }
 
     fun disconnectUsbFm1() {
+        chosenFm1Name = null
         closeUsbFm1Internal()
     }
 
     fun hasDetectedUsbFm1(): Boolean =
-        knownDevices.values.any { info -> info.id != apcDeviceInfo?.id && isFm1Device(info) }
+        knownDevices.values.any { info -> info.id != apcDeviceInfo?.id && isOurFm1(info) }
 
     fun isApcConnected(): Boolean = apcDevice != null && (apcControlIn != null || apcControlHeard)
 
     fun isUsbFm1Connected(): Boolean = usbFm1Device != null && usbFm1In != null
-
-    fun hasAnyUsbMidiConnected(): Boolean = isApcConnected() || isUsbFm1Connected()
 
     fun sendToApcControl(message: ByteArray) {
         apcControlIn?.send(message)
@@ -214,6 +231,9 @@ class UsbMidiBridge(
         }
         knownDevices.clear()
     }
+
+    private fun isOurFm1(info: MidiDeviceDesc): Boolean =
+        isFm1Device(info) || (info.isUsb && !isApcDevice(info) && info.displayName == chosenFm1Name)
 
     private fun openApcDevice(info: MidiDeviceDesc) {
         apcDeviceInfo = info
@@ -365,7 +385,9 @@ class UsbMidiBridge(
 
     companion object {
         private const val FM1_USB_VID = 0x1209
-        private const val FM1_USB_PID = 0x0001
+
+        /** The firmware's, and its update loader's ("Felucca Update"). */
+        private val FM1_USB_PIDS = setOf(0x0001, 0x0002)
         private const val AKAI_USB_VID = 0x09E8
 
         fun isApcDevice(info: MidiDeviceDesc): Boolean {
@@ -399,17 +421,18 @@ class UsbMidiBridge(
             manufacturer: String?,
         ): Boolean {
             if (matchesApcDescriptor(vendorId, productId, name, product, manufacturer)) return false
-            if (vendorId == FM1_USB_VID && productId == FM1_USB_PID) return true
+            if (vendorId == FM1_USB_VID && productId in FM1_USB_PIDS) return true
             val hay = listOfNotNull(name, product, manufacturer).joinToString(" ").lowercase()
-            return hay.contains("spool-8") ||
-                hay.contains("loom-8") ||
-                hay.contains("loom8") ||
-                hay.contains("fm-1") ||
-                hay.contains("fm1") ||
-                hay.contains("felucca") ||
-                hay.contains("hügelton") ||
-                hay.contains("hugelton")
+            return FM1_NAMES.any { it in hay } || UPDATE_LOADER.containsMatchIn(hay)
         }
+
+        /** The FM-1's own and those of the firmwares made for it, which name its port (base/web/fm1ports.js). */
+        private val FM1_NAMES = listOf(
+            "spool-8", "loom-8", "loom8", "fm-1", "fm1", "felucca", "hügelton", "hugelton", "optimist", "sloop", "melodee", "sinco",
+        )
+
+        /** M-VAVE's own. */
+        private val UPDATE_LOADER = Regex("\\bota\\b")
 
         /**
          * Resolves Akai APC Key 25 MK2 Control & Keys output ports:

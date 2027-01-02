@@ -230,3 +230,8 @@ static uint32_t mir_at(uint32_t i, uint8_t **p)
 #define MIR_IDR(id, p, n) + (MC_##id + 1u) * (uint32_t)(n) * 7u
 #define MIR_ID (((0u MIR_RUNS(MIR_IDR)) + ((MIR_N * 31u + (uint32_t)sizeof proj) * 31u + PROJ_FORMAT) * 31u + \
                  (uint32_t)sizeof BPE_TEXT * 5u + NPAGES * 64u + NEF * 8u + NENGINE + MIR_REV * 131u) % 16381u)
+/* as a text in the image (controller.c), and so in the app's core of these pages: the tool that makes a release
+ * (tools/release_list.py) compares the two. "SPOOL-8 pages 03921" */
+#define MIR_ID_DIGIT(n) (char)('0' + MIR_ID / (n) % 10u)
+#define MIR_ID_TEXT {'S', 'P', 'O', 'O', 'L', '-', '8', ' ', 'p', 'a', 'g', 'e', 's', ' ', MIR_ID_DIGIT(10000u), \
+                     MIR_ID_DIGIT(1000u), MIR_ID_DIGIT(100u), MIR_ID_DIGIT(10u), MIR_ID_DIGIT(1u), 0}
