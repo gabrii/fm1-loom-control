@@ -1394,6 +1394,18 @@ static void kit_pitch(int trk, int s, int e)
     else if (!alone)
         pats.lane[on].val[LV(s)] = (uint8_t)v;
 }
+static int step_shift(step_t *st, int d)         /* its notes d semitones on: 1; 0: one would leave MIDI's range, none moves */
+{
+    uint8_t nt[SNOTES];
+    const int n = step_notes(st, nt);
+    for (int i = 0; i < n; i++) {
+        const int v = nt[i] + d;
+        if (v < 1 || v > 127)
+            return 0;
+        nt[i] = (uint8_t)v;
+    }
+    return step_put(st, nt, n);
+}
 /* KNOB 4 on a held step: its pitch. A synth step's notes move together by semitones (a chord keeps its shape, and
  * stops at the keyboard's ends); a kit's, the sound shown's (kit_pitch) */
 static void step_pitch(int trk, int s, int e)
@@ -1411,12 +1423,7 @@ static void step_pitch(int trk, int s, int e)
             }
         return;
     }
-    for (int i = 0; i < SN; i++)
-        if (st->note[i] && (st->note[i] + e < 1 || st->note[i] + e > 127))
-            return;
-    for (int i = 0; i < SN; i++)
-        if (st->note[i])
-            st->note[i] = (uint8_t)(st->note[i] + e);
+    step_shift(st, e);
 }
 /* KNOB 1 on a held kit step: the velocity of the sound shown (ui.dsound). With other sounds on the step its own (a
  * LANE_VEL0 lane, only while it differs from the step's), alone (or not on the step) the step's */
@@ -1564,16 +1571,13 @@ static int step_add(int trk, int pt, int s, const step_t *a, const lane_t *L, in
     if (!is_drum(trk)) {
         if (step_empty(b))
             *b = *a;
-        else
-            for (int i = 0; i < SN && a->note[i]; i++) {
-                int j = 0;
-                while (j < SN && b->note[j] && b->note[j] != a->note[i])
-                    j++;
-                if (j == SN)
+        else {
+            uint8_t nt[SNOTES];
+            const int nn = step_notes(a, nt);
+            for (int i = 0; i < nn; i++)
+                if (step_add_note(b, nt[i], step_most(trk)) < 0)
                     r = ADD_FULL;
-                else
-                    b->note[j] = a->note[i];
-            }
+        }
     } else if (step_empty(a)) {
         if (step_empty(b))
             *b = *a;                                 /* (its jump) */
@@ -1676,7 +1680,7 @@ static int mv_put(int d)
 static void mv_said(int r, const char *did, const char *what)
 {
     if (r == ADD_FULL)
-        say_no_bb(S_STEP_FULL, S_N_4_NOTES_AT_MOST);
+        say_no_bb(S_STEP_FULL, S_SOME_NOTES_LEFT_OUT);
     else if (r == ADD_LANES)
         locks_left(smv.copy ? smv.strk : sel_trk(), sel_trk(), S_LOCKS_FULL);
     else
@@ -2013,14 +2017,7 @@ static void step_rec_key(int v)
         if (!st->vel)
             st->vel = 100;
     } else {
-        int has = 0, k;
-        for (k = 0; k < SN; k++)
-            has |= st->note[k] == v;
-        for (k = 0; !has && k < SN; k++)
-            if (!st->note[k]) {
-                st->note[k] = (uint8_t)v;
-                break;
-            }
+        step_add_note(st, v, step_most(trk));
         if (!st->vel)
             st->vel = 100;
     }
@@ -2096,18 +2093,11 @@ static void step_chord_key(int v)
     for (int i = 0; i < 16; i++)
         if (ui.chord_held >> i & 1u) {
             step_t *st = chord_step(trk, i);
-            int has = 0, k;
             if (!ui.chord_down)
-                memset(st->note, 0, sizeof st->note);
+                st->notes = 0;
             if (!st->vel)
                 st->vel = 100;
-            for (k = 0; k < SN; k++)
-                has |= st->note[k] == v;
-            for (k = 0; !has && k < SN; k++)
-                if (!st->note[k]) {
-                    st->note[k] = (uint8_t)v;
-                    break;
-                }
+            step_add_note(st, v, step_most(trk));
         }
     ui.chord_down++;
     ui.held_used = 1;
@@ -2139,15 +2129,15 @@ static void chord_add(int note)
     for (int i = 0; i < ui.nchord; i++)
         if (ui.chord[i] == note)
             return;
-    if (ui.nchord < 8)
+    if (ui.nchord < SNOTES)
         ui.chord[ui.nchord++] = (uint8_t)note;
 }
 static void chord_remember(int note)   /* the key's note into the chord down, and the chord is what a step writes next */
 {
     chord_add(note);
-    for (int i = 0; i < SN && i < ui.nchord; i++)
+    for (int i = 0; i < ui.nchord; i++)
         ui.rem[i] = ui.chord[i];
-    ui.nrem = (uint8_t)(ui.nchord > SN ? SN : ui.nchord);
+    ui.nrem = ui.nchord;
 }
 static void chord_del(int note)
 {
@@ -2943,7 +2933,7 @@ static void key_down(int k)
 /* what key_down(k) would play now: 1, the track and the note, when the press goes to keyboard_down's own note (KM_PLAY).
  * key_down's order and conditions, nothing else (no side effects): the tick plays it at once (app_tick). Keep in step
  * with key_down and keyboard_down: the host counts a press predicted wrongly (tk_miss) and the scenarios expect none */
-static int key_plays(int k, int *tr, int *nt)
+static int key_sounds(int k, int *tr, int *nt)   /* (step record too, whose notes are the main loop's; the glow: leds) */
 {
     int trk = sel_trk(), w = ordinal(WHITE_K, 16, k), b = ordinal(BLACK_K, 11, k), p = ui.page;
     const int recording = (ui.btn >> B_SEQ & 1u) || ui.rec_armed || seq.rec || seq.rec_wait;
@@ -2979,8 +2969,6 @@ static int key_plays(int k, int *tr, int *nt)
     /* keyboard_down */
     if (trk == AUX_BRAIN || trk == AUX_WEAVE || trk == AUX_PUNCH)
         return 0;
-    if (ui.rec_armed && !playing())             /* (step record: the main loop's) */
-        return 0;
     if (is_aux(trk))
         trk = inst_trk();
     if (b >= 0 && is_drum(trk) && (ui.btn >> B_SEQ & 1u) && !seq.rec && !seq.rec_wait && !steps_page(ui.page))
@@ -2988,6 +2976,10 @@ static int key_plays(int k, int *tr, int *nt)
     *tr = trk;
     *nt = is_drum(trk) ? key_sound(k) : key_note(k);
     return 1;
+}
+static int key_plays(int k, int *tr, int *nt)
+{
+    return !(ui.rec_armed && !playing()) && key_sounds(k, tr, nt);   /* (step record: the main loop's) */
 }
 static void step_keys_up(uint16_t steps)
 {
@@ -3506,17 +3498,17 @@ static int pattern_shift(int t, int n, uint32_t ms)
         return 0;
     }
     tp = &pats.pat[t][pt];
-    for (int s = 0; s < NSTEP; s++)
-        for (int k = 0; k < SN; k++)
-            if (pst(tp, s)->note[k] && (pst(tp, s)->note[k] + n < 1 || pst(tp, s)->note[k] + n > 127)) {
-                say_no_bb(S_OUT_OF_RANGE, n > 0 ? S_A_NOTE_IS_TOO_HIGH : S_A_NOTE_IS_TOO_LOW);
-                return 0;
-            }
+    for (int s = 0; s < NSTEP; s++) {
+        step_t a = *pst(tp, s);
+        if (!step_shift(&a, n)) {
+            say_no_bb(S_OUT_OF_RANGE, n > 0 ? S_A_NOTE_IS_TOO_HIGH : S_A_NOTE_IS_TOO_LOW);
+            return 0;
+        }
+    }
     undo_pat(t, pt, ms);
     for (int s = 0; s < NSTEP; s++)
-        for (int k = 0; k < SN; k++)
-            if (pst(tp, s)->note[k])
-                pstw(tp, s)->note[k] = (uint8_t)(pst(tp, s)->note[k] + n);
+        if (!step_empty(pst(tp, s)))
+            step_shift(pstw(tp, s), n);
     mark_dirty();
     return 1;
 }
@@ -3865,7 +3857,7 @@ static void slot_turn(int pg, int j, int32_t e)
 static void setup_knob(int k, int32_t e)
 {
     if (k == 0)
-        proj.lights = (uint8_t)clampi(proj.lights + e, 0, 2);
+        proj.lights = (uint8_t)clampi(proj.lights + e, 0, 3);
     else if (k == 1)
         seq.clock = proj.clock = CLOCK_AT[clampi(CLOCK_POS[proj.clock % SEQ_NCLK] + (e > 0 ? 1 : -1), 0, SEQ_NCLK - 1)];
     else if (k == 2)
@@ -6753,11 +6745,11 @@ static void act_remove_note(int note)
             continue;
         const int step = step_shown(i);
         const step_t *st = pst(tp, step);
-        int j = 0;
-        if (!kit)
-            while (j < SN && st->note[j] != note)
-                j++;
-        if (kit ? !kit_has(st, note) : j == SN)
+        uint8_t nt[SNOTES];
+        int j = kit ? 0 : step_notes(st, nt);
+        while (j > 0 && nt[j - 1] != note)
+            j--;
+        if (kit ? !kit_has(st, note) : !j)
             continue;
         step_t *edit = pstw(tp, step);
         if (kit) {
@@ -7618,6 +7610,8 @@ static void leds(void)
                 int s = ui.bar * 16 + (int)i;
                 if ((steps_page(ui.page) ? step_on(pst(tp, s), trk) : kit_has(pst(tp, s), ui.dsound + 1)) && s < slen)
                     mid |= 1u << WHITE_K[i];
+                else if (proj.lights == 3 && s < slen)   /* (night: the empty steps glow) */
+                    dim |= 1u << WHITE_K[i];
                 if (playing() && s == ph)
                     k |= 1u << WHITE_K[i];
             }
@@ -7774,6 +7768,14 @@ static void leds(void)
                     dim |= 1u << PXB_KEY;
             }
         }
+        if (proj.lights == 3 && ui.page != P_ARRANGE && !(steps_page(ui.page) && is_drum(trk))) {
+            /* night: the keys that play glow, to find them in the dark (one held that Players had glow: mid) */
+            int t, n;
+            mid |= dim & ui.keys;
+            for (i = 0; i < 27; i++)
+                if (key_sounds((int)i, &t, &n) || (ui.page == P_STEPS && ui.chordmode))
+                    dim |= 1u << i;
+        }
         if (ui.sel_steps) {                      /* the steps SEL works on flash, held or let go */
             uint32_t m = 0;
             for (i = 0; i < 16; i++)
@@ -7784,7 +7786,8 @@ static void leds(void)
                 k |= m;
         }
     }
-    loom_lights(b, k, proj.lights == 1, (dim | mid) & ~k, rec);
+    plat_dim_ns(proj.lights == 3 ? 1000u : 0u);   /* (night: many keys lit, so a fainter glow, and the notes stand out) */
+    loom_lights(b, k, proj.lights & 1, (dim | mid) & ~k, rec);
     plat_lights_mid(0, mid & ~k);
 }
 
@@ -8480,7 +8483,7 @@ static void speak_dump(void)
         {"NOTHING TO REDO", 0}, {"COUNT-IN", "then recording"}, {"RECORDING", "press REC to stop"}, {"RECORDING", "play a note to start"}, {"SOLO", "T1"}, {"PLAY FROM BAR", "2"},
         {"SOLO OFF", 0}, {"RECORDING", "play to start"},
         {"RECORD OFF", 0}, {"STEP RECORD", "play to add notes"},
-        {"LENGTH", "to step 4"}, {"MOVED", "step 18"}, {"NOTHING TO MOVE", 0}, {"NOT ON THIS STEP", "snare"}, {"STEP FULL", "4 notes at most"},
+        {"LENGTH", "to step 4"}, {"MOVED", "step 18"}, {"NOTHING TO MOVE", 0}, {"NOT ON THIS STEP", "snare"}, {"STEP FULL", "some notes left out"},
         {"CAN'T MOVE", "clear locks first"}, {"CAN'T MOVE", "NO ROOM"}, {"LOCKS FULL", "some locks left out"},
         {"NO LANE LEFT", "clear locks first"}, {"LOCKS CLEARED", 0}, {"NEW SCENE", "S3"}, {"MUTED", "T1"}, {"UNMUTED", "T1"},
         {"INSERTED", "S2"}, {"T3", 0}, {"SOUND", "snare"}, {"KEY", "snare"}, {"SCALE", "1/2"}, {"BAR", "2"}, {"CURSOR", "5"},
