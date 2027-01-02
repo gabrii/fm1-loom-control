@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -285,10 +286,16 @@ private fun Step(step: UpdateStep, work: UpdateWork, palette: SpoolUiPalette) {
     val isLeftOut = step == UpdateStep.SAVING && work.isWithoutBackup
     val isDone = step < work.step && !isLeftOut
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { if (isNow) liveRegion = LiveRegionMode.Polite },
+        Modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = work.spoken(step)
+            if (isNow) {
+                liveRegion = LiveRegionMode.Polite
+                work.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo((it * 100).toInt() / 100f, 0f..1f) }
+            }
+        },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Canvas(Modifier.padding(top = 3.dp).size(16.dp).semantics { contentDescription = if (isDone) "Done:" else if (isNow) "Now:" else if (isLeftOut) "Left out:" else "Next:" }) {
+        Canvas(Modifier.padding(top = 3.dp).size(16.dp)) {
             val line = 2.dp.toPx()
             when {
                 isDone -> {
@@ -323,12 +330,9 @@ private fun Step(step: UpdateStep, work: UpdateWork, palette: SpoolUiPalette) {
 private fun Bar(progress: Float, palette: SpoolUiPalette) {
     val percent = (progress * 100).toInt()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Canvas(
-            Modifier.weight(1f).height(10.dp).semantics {
-                contentDescription = "Progress"
-                progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f)
-            },
-        ) { amountBar(progress, isBipolar = false, track = palette.panel2, fill = palette.text, height = size.height) }
+        Canvas(Modifier.weight(1f).height(10.dp)) {
+            amountBar(progress, isBipolar = false, track = palette.panel2, fill = palette.text, height = size.height)
+        }
         Text("$percent%", color = palette.text, fontSize = 14.sp, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 40.dp))
     }
 }

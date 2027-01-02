@@ -61,6 +61,20 @@ internal fun UpdateWork.titleOf(step: UpdateStep): String = when (step) {
     UpdateStep.DONE -> "Done"
 }
 
+/**
+ * A step's whole row, for a screen reader: in a browser it reads a row's label, and none of the texts in it. Without the percents, which
+ * would be said one by one.
+ */
+internal fun UpdateWork.spoken(of: UpdateStep): String {
+    val mark = when {
+        of == UpdateStep.SAVING && isWithoutBackup -> "Left out"
+        of < step -> "Done"
+        of == step -> "Now"
+        else -> "Next"
+    }
+    return listOfNotNull("$mark: ${titleOf(of)}", detail.takeIf { of == step }).joinToString(". ")
+}
+
 /** Past the place for it there is none: the person said so, or an FM-1 whose install was cut off gives nothing. */
 internal val UpdateWork.isWithoutBackup: Boolean get() = step > UpdateStep.SAVING && backups.isEmpty()
 
