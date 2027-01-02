@@ -323,14 +323,14 @@ void lproj_gone(void)
 static void lp_ident(void)
 {
     static const char t[] =
-        "LOOM-8 SD\r\n"
-        "A groovebox for the M-VAVE FM-1\r\n\r\n"
-        "LOOM-8 SD made this folder and keeps your projects in it.\r\n"
+        "SPOOL-8 SD\r\n"
+        "A groovebox for the M-VAVE FM-1, from LOOM-8 SD\r\n\r\n"
+        "SPOOL-8 SD keeps your projects in this folder. LOOM-8 SD uses it too.\r\n"
         "Please don't rename or delete it. To back up your work, copy the\r\n"
         "FM1 and samples folders to your computer.\r\n\r\n"
-        "Website: https://charlesvestal.github.io/fm1-loom/\r\n"
-        "Manual:  https://charlesvestal.github.io/fm1-loom/manual/\r\n"
-        "GitHub:  https://github.com/charlesvestal/fm1-loom\r\n";
+        "Website: https://gabrii.com/spool/\r\n"
+        "Manual:  https://gabrii.com/spool/manual/\r\n"
+        "GitHub:  https://github.com/gabrii/SPOOL-8\r\n";
     FILINFO fi;
     FIL f;
     UINT put;
