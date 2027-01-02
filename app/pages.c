@@ -6282,37 +6282,33 @@ static void steps_head(int trk, char *nm, char *t)
         e = note_name(ui.rem[i], e);
     }
 }
-static void seq_caption(const char *name, const char *summary, int compact)
+/* the line over SEQ's steps: the track's name and what a step takes (steps_head), the bars */
+static void seq_caption(const char *nm, const char *t)
 {
-    const felucca_font_t *font = compact ? &LFONT_XS : &FONT_XS;
-    const int32_t lim = 175, tw = summary[0] ? text_w(font, summary) + 8 : 0;
+    const uint32_t f = COMPACT ? FT_LXS : FT_XS;
+    const int32_t lim = 175, tw = t[0] ? ui_tw(f, t) + 8 : 0;   /* (the note whole, the name in what is left: a long name
+                                                      * cut C4 to C) */
     int32_t x = 1;
-    if (name[0])
-        x = ui_tf(x, 0, name, FWCAP(compact ? FT_LXS : FT_XS, clampi(lim - x - tw, 24, 96), CK_TEXT, 0)) + 8;
-    if (summary[0])
-        ui_tf(x, 0, summary, FWCAP(compact ? FT_LXS : FT_XS, lim - x, CK_DIM, 0));
+    if (nm[0])
+        x = ui_tf(x, 0, nm, FWCAP(f, clampi(lim - x - tw, 24, 96), CK_TEXT, 0)) + 8;
+    if (t[0])
+        ui_tf(x, 0, t, FWCAP(f, lim - x, CK_DIM, 0));
 }
-
-static __attribute__((noinline)) void seq_bars(int len, int play, int loop, int trk)
+static void seq_bars(int trk, int ph)
 {
-    const int first = ui.bar / NBAR * NBAR;
-    const int compact = COMPACT;
-    const int height = compact ? 12 : 15, radius = compact ? 3 : 4;
-    for (int i = 0; i < NBAR; i++) {
-        const int b = first + i, x = 181 + i * 15;
-        const uint32_t c = b == play ? CK_NOW : b * 16 < len ? CK_DIM : CK_LINE;
-        const uint32_t ink = b == ui.bar || b == play ? CK_BG : CK_TEXT;
-        char text[4];
-        ui_r(x, 0, 14, HRC(height, radius, c));
+    const int nb = (tp_len(tpat(trk)) + 15) / 16, pb = playing() ? ph / 16 : -1, g = ui.bar / NBAR * NBAR, small = COMPACT;
+    for (int b = g; b < g + NBAR; b++) {
+        const int32_t x = 181 + (b - g) * 15, h = small ? 12 : 15;   /* (14 wide: two digits from bar 10) */
+        const uint32_t c = b == pb ? CK_NOW : b < nb ? CK_DIM : CK_LINE;
+        char t[4];
+        ui_r(x, 0, 14, HRC(h, 4 - small, c));
         if (b == ui.bar)
-            ui_fr(x, 0, 14, HFR(height, radius, CK_SEL, c));
-        num_s((uint32_t)b + 1u, text);
-        if (compact)
-            text_c(x + 7, 1, ui_font(FT_XXS), text, ui_col(ink));
-        else
-            ui_t(x + 7, 0, text, FCAP(FT_XS, AL_C, ink, 15));
-        if (b == loop)
-            cv_rect(x + (compact ? 2 : 1), height + 2, 12, 2, trk_ink(trk));
+            ui_fr(x, 0, 14, HFR(h, 4 - small, CK_SEL, c));
+        if (b == bar_loop(trk))                      /* (LOOP BAR: this one over and over) */
+            cv_box(x + 1 + small, h + 2, WHR(12, 2, 0), trk_ink(trk));
+        num_s((uint32_t)b + 1u, t);
+        ui_t(x + 7, 0, t, (small ? FCAP(FT_XXS, AL_C, 0, 6) : FCAP(FT_XS, AL_C, 0, 15)) |
+                          (b == ui.bar || b == pb ? CK_BG : CK_TEXT));
     }
 }
 
@@ -6373,8 +6369,8 @@ static __attribute__((noinline)) void draw_steps_as(void)
     if (!LARGE) {                         /* the sound and what a step takes (large type: on the tag) */
         char nm[NAME_LEN + 2];
         steps_head(trk, nm, t);
-        seq_caption(nm, t, 0);
-        seq_bars(tp_len(tp), playing() ? ph / 16 : -1, bar_loop(trk), trk);
+        seq_caption(nm, t);
+        seq_bars(trk, ph);
     }
     enum { ST_MAX_LANE = 6 };
     int plen = tp_len(tp) < 1 ? 1 : tp_len(tp) > NSTEP ? NSTEP : tp_len(tp), b0 = ui.bar * 16;
@@ -10250,8 +10246,8 @@ static __attribute__((noinline)) void grid_paint(const grid_frame_t *f, int trk,
             if (drum)
                 ui_t(1, 0, f->name, FSPEC(FT_LXS, AL_L, CK_TEXT));
             else
-                seq_caption(f->name, f->summary, 1);
-            seq_bars(len, play >= 0 ? play / GRID_COLS : -1, loop, trk);
+                seq_caption(f->name, f->summary);
+            seq_bars(trk, play);
         }
         for (int i = 0; i < GRID_COLS; i++) {
             const int x = grid_column_x(left, cw, i);
