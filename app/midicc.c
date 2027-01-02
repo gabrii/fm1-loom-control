@@ -179,7 +179,7 @@ static void cc_step(int n, int on)
  *  - step record (REC tapped while stopped, ui.c rec_tap): it writes the cursor step through step_rec_key /
  *    step_rec_key_up as the keys do: held together, a chord; the last release moves on; the first note's velocity the
  *    step's (the keys write 100); a kit's sounds on notes 36-46 (C1 up);
- *  - chord mode (a step held, SEQ tapped: ui.chordmode on Steps): it writes the chord onto the held steps
+ *  - chord mode (a step held, SEQ tapped: ui.chordmode on Steps and Grid): it writes the chord onto the held steps
  *    (step_chord_key; with the pool picker, the pitch class);
  *  - else the notes a step writes: the notes down are what the next step tap writes (chord_add, ui.rem: what the
  *    keys do with SEQ held, "the line above the grid says the notes a step will write"; a MIDI keyboard needs no SEQ,
@@ -191,7 +191,7 @@ static uint8_t md[128];
 static void key_midi(int ch, int note, int on, int vel)
 {
     int trk = sel_trk(), t = engine_ch_tracks(ch) >> trk & 1 ? trk : -1, raw = note;
-    int srec = ui.rec_armed && !playing(), cmode = ui.chordmode && ui.page == P_STEPS && !is_drum(trk);
+    int srec = ui.rec_armed && !playing(), cmode = ui.chordmode && step_note_page(ui.page) && !is_drum(trk);
     uint8_t *m = &md[note & 127];
     if (is_drum(trk))                              /* a kit: sound i on its first note + i, the key i + 1 */
         note = note - kit_note0(proj.trk[trk].par) + 1;

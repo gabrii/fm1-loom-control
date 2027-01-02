@@ -853,6 +853,30 @@ def test_v038_adaptations():
     print("  ok   0.38 adaptations: kit FIRST NOTE, kit Amp Env + MIDI LFO + P_EUC(38), scene '-' (PAT_NONE)")
 
 
+def test_grid_page():
+    """Grid, SEQ's fourth page: its number, the tracks that have none picked from a controller, and SEQ from there."""
+    nav = lambda req, op: [sx(CMD_UI_NAV, req, op), "wait 80"]
+    pick = lambda req, trk: [sx(CMD_SELECT_TRACK, req, trk), "wait 80"]
+    def pages(*more):
+        out, msgs = run_scenario([
+            "wait 100", sx(CMD_HELLO, 1, 0x1F, 0x00, 50), "wait 200",
+            sx(CMD_TRACK_STEPS_GET, 2, 0x7F, 0x7F), "wait 60",       # (the app's pads show a track's steps)
+            "tap SEQ", "wait 60", *nav(3, 1), *nav(4, 1), *nav(5, 1), "expect page Grid", *more])
+        assert "FAIL" not in out, out
+        seen = [(m["ui_trk"], m["page"]) for m in msgs if m.get("msg") == MSG_TRACK_SEL and m.get("page") is not None]
+        return [p for i, p in enumerate(seen) if i == 0 or p != seen[i - 1]]
+
+    turned = pages(*nav(6, 1))
+    assert [p for _, p in turned][-5:] == [2, 3, 38, 43, 2], turned      # Steps, Feel, Euclid, Grid, and round
+    for req, trk in ((6, 8), (6, 12)):                                   # the conductor, the weave: Steps, and none of Grid
+        aux = pages(*pick(req, trk), "expect page Steps")
+        assert aux[-1] == (trk, 2) and (trk, 43) not in aux, aux
+    there = pages(*pick(6, 1), "expect page Grid", *nav(7, 6), *nav(8, 7), "expect page Grid", *nav(9, 7),
+                  "expect page Steps", "key 1 down", "wait 200", "expect heldnotes 2", "key 1 up", "wait 60")
+    assert there[-4:] == [(1, 43), (1, 4), (1, 43), (1, 2)], there       # T2; Engine; SEQ: Grid again, then Steps, no free play
+    print("  ok   Grid (wire page 43): turned to, kept on T2, Steps for the conductor and the weave, SEQ back to Steps")
+
+
 def test_sequencer_step_pad_and_rec_hold():
     """Verify track sequencer pads (tap toggle, hold+tap length, hold knobs + Shift->Nudge, pagination),
     no forced Edit jump on MIDI keys, and remote REC-hold Record Settings mirroring."""
@@ -1992,8 +2016,8 @@ def test_app_names():
     app = {int(k): v for k, v in re.findall(r'(\d+) to "([^"]*)"', block("PAGE_NAMES"))}
     fw = names("app/pages.c", "PAGE_NAME")
     ch = fw.index("Chords")
-    assert fw[4] == "Euclid" and fw[-1] == "Effects" and ch == 28 and len(fw) == 41, fw   # (controller.c ctl_wire_page)
-    wire = dict(enumerate(fw[:4] + fw[5:ch] + fw[ch + 1:-1])) | {38: fw[4], 41: fw[-1], 42: fw[ch]}
+    assert fw[4:6] == ["Euclid", "Grid"] and fw[-1] == "Effects" and ch == 29 and len(fw) == 42, fw   # (controller.c ctl_wire_page)
+    wire = dict(enumerate(fw[:4] + fw[6:ch] + fw[ch + 1:-1])) | {38: fw[4], 41: fw[-1], 42: fw[ch], 43: fw[5]}
     assert {k: v for k, v in app.items() if k not in (39, 40)} == wire, app   # (39, 40: REC held, a step held)
     aux = re.findall(r'AUX_\w+ to "([^"]*)"', block("AUX_NAMES"))
     assert aux == names("app/pages.c", "TRACK_NAME")[8:] + ["MOD"], aux
@@ -2204,6 +2228,7 @@ def main():
     test_pattern_clone()
     test_ui_nav_global_arp()
     test_v038_adaptations()
+    test_grid_page()
     test_sequencer_step_pad_and_rec_hold()
     test_aux_tracks_and_brain_keys()
     test_step_move_engine_step_and_seq_snap_leds()

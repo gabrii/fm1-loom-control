@@ -624,7 +624,8 @@ static void host_mirror(void)                       /* (ui.c, at the end of each
         hm.lacks = plat_ms();
     }
     static uint16_t was[2][240 * 240];
-    const int from_px = *hm.app ? 240 * 20 : 0, to_px = *hm.app ? 240 * 158 : 240 * 240;   /* (what is compared) */
+    const int from_px = *hm.app ? 240 * 20 : 0, to_px = 240 * (*hm.app ? TAG_Y + TAG_H : 240);   /* (what is compared: the
+                                                     * app's page, to the foot of the line under its picture) */
     const size_t npx = (size_t)(to_px - from_px) * 2u;
     if (memcmp(was[0], fb + from_px, npx) || memcmp(was[1], hm.px[0] + from_px, npx))
         memcpy(was[0], fb + from_px, npx), memcpy(was[1], hm.px[0] + from_px, npx), hm.moved = plat_ms();
@@ -652,7 +653,7 @@ static void host_mirror(void)                       /* (ui.c, at the end of each
         none |= cfb.on;
 #endif
     }
-    const int still = lst.open || (ui.page <= P_EUC && (ui.page != P_ARRANGE || plat_ms() > 2500u)) || ui.page == P_THROWS ||
+    const int still = lst.open || (ui.page <= P_GRID && (ui.page != P_ARRANGE || plat_ms() > 2500u)) || ui.page == P_THROWS ||
                       (ui.page >= P_PLAYERS && ui.page <= P_WEAVE) || ui.page == P_MOD || ui.page == P_NOFX;
     if (!*hm.app)                                   /* (whose pictures glide; not while one counts in percent) */
         hm_near(page, hm.quiet >= 2 && !smp_preparing(smp_shown(inst_trk())));

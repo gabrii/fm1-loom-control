@@ -280,7 +280,7 @@ object LcpConstants {
         27 to "Weave", 28 to "Mix", 29 to "Master EQ", 30 to "Master FX",
         31 to "Master Filter", 32 to "Master Out", 33 to "Shared LFO",
         34 to "Setup", 35 to "Voices", 36 to "Debug", 37 to "Lanes", 38 to "Euclid",
-        39 to "Record Settings", 40 to "Step Edit", 41 to "Effects", 42 to "Chords",
+        39 to "Record Settings", 40 to "Step Edit", 41 to "Effects", 42 to "Chords", 43 to "Grid",
     )
 
     val DRUM_COLORS: IntArray = intArrayOf(5, 9, 13, 12, 56, 37, 41, 48, 52, 21, 28)

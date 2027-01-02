@@ -107,3 +107,24 @@ expect note 2 1 8 62
 tapkey w8
 wait 60
 expect note 2 1 9 72
+# chord mode on Grid: the same, the held step's chord
+turn SELECT 3
+wait 60
+expect page Grid
+key w7 down
+wait 30
+tap SEQ
+wait 30
+key w7 up
+wait 30
+midi 91 43 64
+midi 91 47 64
+wait 30
+midi 81 43 00
+midi 81 47 00
+wait 60
+expect note 2 1 8 67
+expect noteat 2 1 8 2 71
+expect slen 2 8 16
+tap SEQ
+wait 60
