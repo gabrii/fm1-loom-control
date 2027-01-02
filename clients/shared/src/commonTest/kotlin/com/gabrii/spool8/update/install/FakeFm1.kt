@@ -32,6 +32,9 @@ import kotlinx.coroutines.yield
 internal class FakeFm1(private val loop: FakeLoop, runs: String, private val model: String = "FM-1") {
     var flash: ByteArray = TestPackage.flashOf(runs)
 
+    /** The sectors of it that a loader wrote, also those that got what was there already. */
+    val written = mutableListOf<Int>()
+
     /** What it says it runs. */
     val runs: String get() = flash.copyOfRange(TestPackage.IDENTITY_AT, TestPackage.IDENTITY_AT + 24).text()
 
@@ -470,6 +473,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     }
 
     private fun put(at: Int, sector: ByteArray) {
+        written.add(at)
         if (flash.size < at + SECTOR) flash = flash.copyOf(at + SECTOR)
         sector.copyInto(flash, at)
     }

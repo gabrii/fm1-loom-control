@@ -298,7 +298,6 @@ class InstallerTest {
         for (isFast in listOf(true, false)) for (end in listOf(0x5000, 0x93000, 0x97000, 0xA9000, 0xAD000, 0xFF000, 0x100000)) {
             val fm1 = waiting(new, isFast)
             fm1.loadersEnd = end
-            val before = fm1.flash
             var found: Result<WaitingInstall?>? = null
             val line = fm1.line()
             val began = loop.nowMs()
@@ -310,7 +309,7 @@ class InstallerTest {
             loop.run(300_000)
             assertEquals("fast $isFast", end, found!!.getOrThrow()?.appEnd)
             assertTrue("in $took ms", took < if (isFast) 2_500 else 10_000)
-            assertTrue("nothing was written", fm1.flash === before)
+            assertEquals("nothing was written", emptyList<Int>(), fm1.written)
             val served = fm1.toFm1.filter { FakeFm1.commandOf(it) == 0x30 }
             assertTrue("no more than the header and one wrong piece of 32 bytes", served.size <= 11 * 3 && served.all { it.size < 620 })
         }
@@ -351,11 +350,10 @@ class InstallerTest {
     fun anotherEditionsPackageIsRefusedByAWaitingLoaderAndTheRightOneFinishes() {
         for (isFast in listOf(true, false)) for ((its, other) in listOf(new to longer, longer to new)) {
             val fm1 = waiting(its, isFast)
-            val before = fm1.flash
             val result = install(fm1, other)
             assertEquals(InstallProblem.OTHER_CUT_OFF, result.problem())
             assertTrue((result.exceptionOrNull() as InstallException).isInUpdateMode)
-            assertTrue("nothing was written", fm1.flash === before)
+            assertEquals("nothing was written", emptyList<Int>(), fm1.written)
             assertEquals("ota-FM-1_900", fm1.loader)
             assertEquals("and nothing is remembered of it", emptyList<BegunInstall?>(), memory.written)
             checkInstalled(fm1, install(fm1, its), its)
@@ -510,11 +508,10 @@ class InstallerTest {
             runUntil(::isRestarting)
             fm1.loadersEnd = others.flash.size
             fm1.isLoaderFast = isFast
-            val before = fm1.flash
             loop.run(900_000)
+            assertEquals("nothing was written", emptyList<Int>(), fm1.written)
             assertEquals(InstallProblem.ANOTHER_FM1, ended!!.problem())
             assertTrue((ended!!.exceptionOrNull() as InstallException).isInUpdateMode)
-            assertTrue("nothing was written", fm1.flash === before)
             assertEquals("the first still waits for it", its.identity, memory.begun?.identity)
             checkInstalled(fm1, install(fm1, others), others)
         }
@@ -522,6 +519,7 @@ class InstallerTest {
         val fm1 = FakeFm1(loop, runs = "FM-1_10004700").apply { loadersName = "ota-FM-1_017" }
         assertEquals(InstallProblem.ANOTHER_FM1, install(fm1).problem())
         assertEquals("only the firmware was told to update", 1, fm1.toFm1.count { it.contentEquals(UPGRADE) })
+        assertEquals("nothing was written", emptyList<Int>(), fm1.written)
     }
 
     /** An app that is older than the release it installs must not leave the FM-1 in its update mode for that. */
@@ -547,11 +545,10 @@ class InstallerTest {
             }
             begin(fm1, file, resources = null)
             runUntil { fm1.loader != null && fm1.toApp.any { FirmwareIdentity.of(it)?.isLoader == true } }
-            val before = fm1.flash
             fm1.fm1s = 2
             loop.run(900_000)
             assertEquals(InstallProblem.MORE_THAN_ONE, ended!!.problem())
-            assertTrue("nothing was written", fm1.flash === before)
+            assertEquals("nothing was written", emptyList<Int>(), fm1.written)
         }
     }
 

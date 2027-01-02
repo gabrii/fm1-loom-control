@@ -79,7 +79,6 @@ class InstallOverSessionTest {
                 loader = "ota-FM-1_900"
                 isLoaderFast = isFast
             }
-            val before = other.flash
             connect(first)
             rig.loop.run(3_000)
             var isRestarting = false
@@ -96,9 +95,9 @@ class InstallOverSessionTest {
             while (!isRestarting || first.transport == ActiveFm1Transport.USB) rig.loop.run(5)
             connect(other)
             rig.loop.run(300_000)
+            assertEquals("fast $isFast, $awayMs ms away", emptyList<Int>(), other.written)
             val problem = (ended!!.exceptionOrNull() as InstallException).problem
             assertTrue("$problem", problem == InstallProblem.ANOTHER_FM1 || problem == InstallProblem.MORE_THAN_ONE)
-            assertTrue("fast $isFast, $awayMs ms away", other.flash === before)
             assertEquals("ota-FM-1_900", other.loader)
             assertEquals("ota-FM-1_900", first.loader)
         }
