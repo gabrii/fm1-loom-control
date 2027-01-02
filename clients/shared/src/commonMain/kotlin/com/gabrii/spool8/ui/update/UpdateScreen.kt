@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -72,7 +73,14 @@ import com.gabrii.spool8.update.UpdateWork
 
 /** What the FM-1 runs, and SPOOL-8 for it: in the whole window on a phone, in a panel on a larger screen. */
 @Composable
-internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun UpdateScreen(
+    model: UpdateModel,
+    palette: SpoolUiPalette,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** [com.gabrii.spool8.hub.SpoolHub.asks]. */
+    fm1Asks: String? = null,
+) {
     val state by model.state.collectAsState()
     LaunchedEffect(model) { model.check() }
     InItsOwnSize {
@@ -85,7 +93,7 @@ internal fun UpdateScreen(model: UpdateModel, palette: SpoolUiPalette, onDismiss
         ) {
             val work = state.work
             when {
-                work == null -> WhatIsThere(state, model, palette, onDismiss)
+                work == null -> WhatIsThere(state, fm1Asks, model, palette, onDismiss)
                 work.question != null -> Asked(work.question, model, palette, onDismiss)
                 work.error != null -> Stopped(work, model, palette, onDismiss)
                 work.step == UpdateStep.DONE -> Done(work, model, palette, onDismiss)
@@ -112,7 +120,7 @@ internal fun InItsOwnSize(content: @Composable () -> Unit) {
 // ---- what it says
 
 @Composable
-private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit) {
+private fun WhatIsThere(state: UpdateState, fm1Asks: String?, model: UpdateModel, palette: SpoolUiPalette, onDismiss: () -> Unit) {
     val fm1 = state.fm1
     val offer = state.offer.takeIf { fm1 != null && (state.whyNot == null || !state.isOnCable) }
     // (an install that was cut off has no edition to begin with: the wrong one could do harm)
@@ -147,6 +155,7 @@ private fun WhatIsThere(state: UpdateState, model: UpdateModel, palette: SpoolUi
                     state.explanation()?.let { Body(it, palette) }
                 }
             }
+            if (fm1Asks != null) Notice(fm1Asks, palette)
             if (state.whyNot != null) Notice(state.whyNot, palette)
             if (state.error != null) {
                 Body((if (offer == null) "The app couldn't look for a newer SPOOL-8. " else "The app couldn't look again. ") + state.error, palette)
@@ -269,7 +278,7 @@ private fun Working(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalett
 
 /** What would cut an install off, where the app is. */
 @Composable
-private fun stayWords(): String = "It takes a few minutes. Don't unplug the FM-1 or switch it off until it's done. " + when {
+private fun stayWords(): String = "It takes about a minute. Don't unplug the FM-1 or switch it off until it's done. " + when {
     LocalBrowserLinks.current != null -> "Keep this page open and in view."
     !losesFm1Behind() -> "Keep this app open."
     else -> "Stay in this app: your ${platformWords.device} lets go of the FM-1 when you leave it."
@@ -285,10 +294,16 @@ private fun Step(step: UpdateStep, work: UpdateWork, palette: SpoolUiPalette) {
     val isLeftOut = step == UpdateStep.SAVING && work.isWithoutBackup
     val isDone = step < work.step && !isLeftOut
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { if (isNow) liveRegion = LiveRegionMode.Polite },
+        Modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = work.spoken(step)
+            if (isNow) {
+                liveRegion = LiveRegionMode.Polite
+                work.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo((it * 100).toInt() / 100f, 0f..1f) }
+            }
+        },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Canvas(Modifier.padding(top = 3.dp).size(16.dp).semantics { contentDescription = if (isDone) "Done:" else if (isNow) "Now:" else if (isLeftOut) "Left out:" else "Next:" }) {
+        Canvas(Modifier.padding(top = 3.dp).size(16.dp)) {
             val line = 2.dp.toPx()
             when {
                 isDone -> {
@@ -323,12 +338,9 @@ private fun Step(step: UpdateStep, work: UpdateWork, palette: SpoolUiPalette) {
 private fun Bar(progress: Float, palette: SpoolUiPalette) {
     val percent = (progress * 100).toInt()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Canvas(
-            Modifier.weight(1f).height(10.dp).semantics {
-                contentDescription = "Progress"
-                progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f)
-            },
-        ) { amountBar(progress, isBipolar = false, track = palette.panel2, fill = palette.text, height = size.height) }
+        Canvas(Modifier.weight(1f).height(10.dp)) {
+            amountBar(progress, isBipolar = false, track = palette.panel2, fill = palette.text, height = size.height)
+        }
         Text("$percent%", color = palette.text, fontSize = 14.sp, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 40.dp))
     }
 }
@@ -384,7 +396,7 @@ private fun Backup(work: UpdateWork, model: UpdateModel, palette: SpoolUiPalette
     Body("What it had before is saved in the app, under Backups. Save a copy of it too: the app's own goes if the app is removed.", palette)
     work.backups.forEach { entry ->
         key(entry.id) {
-            Text(entry.saves(), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp)
+            Text(entry.saves(work.backups), color = palette.text, fontSize = 14.sp, lineHeight = 19.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(Action("Save a copy") { model.saveCopy(entry.id) }, palette, Modifier)
                 Text(

@@ -3,6 +3,7 @@ package com.gabrii.spool8.hub
 import com.gabrii.spool8.backup.BackupContents
 import com.gabrii.spool8.backup.BackupException
 import com.gabrii.spool8.backup.FullRestoreException
+import com.gabrii.spool8.backup.NoBackupException
 import com.gabrii.spool8.card.CardException
 import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.FileExchange
@@ -76,10 +77,17 @@ abstract class LibraryPage(
                     library.add(full, taken.bytes)
                     tell("\"${full.name}\" is a full backup. It's on the Backups tab now.")
                 } else {
-                    onTaken(name, taken.bytes, files.contentsOf(taken.bytes))
+                    onTaken(name, taken.bytes, contentsOf(taken.bytes))
                 }
             }
         }
+    }
+
+    /** Either page takes both: a file that is neither isn't called after one of them. */
+    private fun contentsOf(file: ByteArray): BackupContents = try {
+        files.contentsOf(file)
+    } catch (e: NoBackupException) {
+        throw BackupException("This file isn't a project or a backup of SPOOL-8.", e)
     }
 
     protected class KeptProject(val entry: LibraryEntry, val project: ProjectSummary, val isNew: Boolean)

@@ -285,7 +285,10 @@ fun ConnectionSettingsOverlay(
                     modifier = Modifier.weight(1f),
                 )
 
-                ControlCenterTab.PROJECTS -> if (hub != null) ProjectsScreen(hub.projects, palette, Modifier.weight(1f))
+                ControlCenterTab.PROJECTS -> if (hub != null) {
+                    val asks by hub.asks.collectAsState(null)
+                    ProjectsScreen(hub.projects, palette, Modifier.weight(1f), asks)
+                }
 
                 ControlCenterTab.BACKUPS -> if (hub != null) BackupsScreen(hub.backups, palette, Modifier.weight(1f))
 

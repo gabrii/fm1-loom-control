@@ -261,6 +261,18 @@ class PagesOverServicesTest {
     }
 
     /** A backup's restore would put it into the first place: only the projects page lets the person pick one. */
+    /** Also where its bytes look like a damaged backup's, as a long text's do. A damaged one of ours is still called that. */
+    @Test
+    fun anotherKindOfFileIsNotCalledABackup() = onStandard {
+        for (file in listOf("a letter", "a letter that says a little more ".repeat(40))) {
+            take("Letter.txt", file.encodeToByteArray())
+            assertEquals("This file isn't a project or a backup of SPOOL-8.", projects.state.value.error)
+        }
+        take("Gig.loom8", vector("standard").copyOf(vector("standard").size - 1))
+        assertContains(projects.state.value.error!!, "This backup is damaged")
+        assertEquals(emptyList(), kept)
+    }
+
     @Test
     fun aFileWithOneProjectIsNeverRestoredAsABackup() = onStandard {
         val one = Loom8File.of(vector("one")).projects.single()

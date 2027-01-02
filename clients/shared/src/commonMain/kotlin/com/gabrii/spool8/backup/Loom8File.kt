@@ -99,9 +99,15 @@ class Loom8File private constructor(
         fun of(file: ByteArray): Loom8File {
             // (its sections first, as the website does: what is wrong with a file is said in the same words)
             val end = endOfImage(file)
-            val sections = if (end < file.size) sectionsOf(file, end) else emptyList()
+            val sections = try {
+                if (end < file.size) sectionsOf(file, end) else emptyList()
+            } catch (e: BackupException) {
+                throw if (isOurs(file)) e else NoBackupException(e.message.orEmpty())
+            }
             return read(if (end < file.size) file.copyOf(end) else file, sections)
         }
+
+        private fun isOurs(file: ByteArray) = file.size >= MAGIC.length && MAGIC.indices.all { file[it] == MAGIC[it].code.toByte() }
 
         fun join(image: ByteArray, sections: List<Section>): ByteArray {
             val out = ByteArray(image.size + sections.sumOf { 12 + it.data.size })
@@ -179,8 +185,8 @@ class Loom8File private constructor(
         }
 
         private fun read(image: ByteArray, sections: List<Section>): Loom8File {
-            if (image.size < HEAD + 4) throw BackupException("This file is too short to be a $NAME backup.")
-            if (MAGIC.indices.any { image[it] != MAGIC[it].code.toByte() }) throw BackupException("This file is not a $NAME backup.")
+            if (image.size < HEAD + 4) throw NoBackupException("This file is too short to be a $NAME backup.")
+            if (!isOurs(image)) throw NoBackupException("This file is not a $NAME backup.")
             val version = image.u16(4)
             val count = image.u16(6)
             if (image.u32(12) != crc32(image, 0, 12)) throw BackupException("This backup is damaged (its head).")

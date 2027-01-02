@@ -91,7 +91,13 @@ import com.gabrii.spool8.ui.platformWords
  * to the other, and a project that goes to the FM-1 needs its place picked too, before or after.
  */
 @Composable
-internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modifier: Modifier = Modifier) {
+internal fun ProjectsScreen(
+    model: ProjectsModel,
+    palette: SpoolUiPalette,
+    modifier: Modifier = Modifier,
+    /** [com.gabrii.spool8.hub.SpoolHub.asks]. */
+    fm1Asks: String? = null,
+) {
     val state by model.state.collectAsState()
     DisposableEffect(model) {
         model.setShown(true)
@@ -121,7 +127,7 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(if (isNarrow) 6.dp else 12.dp)) {
-                    OnFm1(state, picks, isNarrow, palette, onPick = { pick(picks.tapPlace(it)) }, model::look, Modifier.weight(1f))
+                    OnFm1(state, fm1Asks, picks, isNarrow, palette, onPick = { pick(picks.tapPlace(it)) }, model::look, Modifier.weight(1f))
                     Arrows(
                         ways, isNarrow, palette,
                         onCopy = {
@@ -157,6 +163,7 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
 @Composable
 private fun OnFm1(
     state: ProjectsState,
+    fm1Asks: String?,
     picks: Picks,
     isNarrow: Boolean,
     palette: SpoolUiPalette,
@@ -166,9 +173,11 @@ private fun OnFm1(
 ) {
     val slots = state.onFm1
     Side("FM-1", palette, modifier) {
-        if (slots == null) {
+        // (the foot says so for a project of its own)
+        val asks = fm1Asks?.takeIf { state.work == null }
+        if (slots == null || asks != null) {
             item {
-                Saying(state.fm1Says ?: "Looking for its projects…", palette, Modifier.padding(vertical = 6.dp), isUrgent = false)
+                Saying(asks ?: state.fm1Says ?: "Looking for its projects…", palette, Modifier.padding(vertical = 6.dp), isUrgent = false)
             }
         }
         if (slots != null && slots.isNotEmpty() && slots.all { it.project == null }) {

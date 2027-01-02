@@ -89,6 +89,9 @@ internal class FakeFiles : HubFiles {
     var savedNotes = emptyList<String>()
     var seesSamples = true
 
+    /** How the projects in every file are written. */
+    var format: Int? = 40
+
     /** Copies that have this in them didn't come out right. */
     var badCopy: String? = null
 
@@ -99,7 +102,7 @@ internal class FakeFiles : HubFiles {
             val (slot, checksum, bpm, samples) = line.split("|")
             project(slot.toInt(), checksum.toLong(), bpm.toFloat(), samples.split(",").filter { it.isNotEmpty() })
         }
-        return BackupContents(firmware, "0.47", MirrorEdition.STANDARD, projects, presets = 2, kits = 0, samples = null, kind == "one", notes)
+        return BackupContents(firmware, "0.47", MirrorEdition.STANDARD, projects, presets = 2, kits = 0, samples = null, kind == "one", notes, format)
     }
 
     override fun oneProject(file: ByteArray, slot: Int) = fileOf(contentsOf(file).projects.single { it.slot == slot })

@@ -13,7 +13,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentWithReceiverOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,8 +84,11 @@ internal fun Modifier.silentWhen(isCovered: Boolean): Modifier = if (isCovered) 
  */
 @Composable
 internal fun MenuPanel(palette: SpoolUiPalette, onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+    val now by rememberUpdatedState(content)
+    // (moved, and not made anew: or a window made larger or smaller would lose what is picked and typed in it)
+    val kept = remember { movableContentWithReceiverOf<BoxScope> { now() } }
     if (!LocalWindowForm.current.isLarge) {
-        Box(Modifier.fillMaxSize(), content = content)
+        Box(Modifier.fillMaxSize()) { kept() }
         return
     }
     Box(
@@ -98,8 +104,7 @@ internal fun MenuPanel(palette: SpoolUiPalette, onDismiss: () -> Unit, content: 
             val shape = RoundedCornerShape(12.dp)
             Box(
                 Modifier.sizeIn(maxWidth = 840.dp, maxHeight = 540.dp).fillMaxSize().clip(shape).border(1.dp, palette.line, shape),
-                content = content,
-            )
+            ) { kept() }
         }
     }
 }

@@ -530,7 +530,7 @@ class Updater internal constructor(
                         step(UpdateStep.SAVING, canCancel = true) { it.copy(progress = part, detail = if (whole != null) ITS_OWN else null) }
                     }
                     val holds = withContext(elsewhere) { backup.contentsOf(file) }
-                    keep(NewEntry(EntryKind.BACKUP, name, now.name, now.version, now.edition, holds.inWords(), savedBefore = before), file)
+                    keep(NewEntry(EntryKind.BACKUP, name, now.name, now.version, now.edition, holds.inWords(), savedBefore = before, format = holds.format), file)
                 } catch (e: BackupException) {
                     why = e.message ?: why
                     step(UpdateStep.SAVING) { it.copy(notSaved = ONLY_WHOLE) }
