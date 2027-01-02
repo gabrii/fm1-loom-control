@@ -26,7 +26,8 @@ REVIEWED = {
     "app/mirror.h": {"": 1},                                      # (the app's mirror: each lane's first bytes copied as they
                                                                   # are, a cut's too; tests/mirror plays customslice.xy)
     "app/pages.c": {"mv_take": 1, "hits_gc": 1,
-                    "eu_get": 1},                                 # (Euclid's lane by trk and LANE_EUC: never a cut's; euclid.xy)
+                    "grid_locks": 1,                              # (the track shown's lanes only; trackcuts.xy)
+                    "eu_at": 1},                                  # (Euclid's lane by trk and LANE_EUC: never a cut's; euclid.xy)
     "app/project.c": {"patterns_clamp": 1, "project_load": 4},
     "app/render.c": {"render_midi": 1, "rm_eu": 4},               # (Euclid's lane by trk and LANE_EUC: never a cut's;
                                                                   # export_midi.xy)   # (the arp gate's, format 38: a track's locks, trk < NTRK; migrate37.xy)
