@@ -5,8 +5,10 @@ import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.le32
-import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.update.Fm1Firmware
+import com.gabrii.spool8.update.fullbackup.HELPER_IDENTITY
+import com.gabrii.spool8.update.fullbackup.LEAVE
+import com.gabrii.spool8.update.fullbackup.askHelper
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -92,6 +94,13 @@ class Installer(
             null
         } ?: fail(InstallProblem.NOT_FOUND)
 
+        if (who.text == HELPER_IDENTITY && line.askHelper() != null) {
+            // (left from a full backup that was cut off: the firmware is there, and back once the helper is sent away)
+            line.send(LEAVE)
+            line.pause(1_000)
+            if (waitFor(line, COMES_BACK) { !it.isLoader } == null) fail(InstallProblem.NOT_FOUND)
+            return install(line)
+        }
         if (who.device != device) fail(InstallProblem.NOT_AN_FM1, who.text)
         if (who.isLoader) {
             if (who.isMvavesLoader && !firmware.isMvaves) fail(InstallProblem.FOREIGN_LOADER, who.text)
@@ -144,7 +153,7 @@ class Installer(
         line.send(UPGRADE)
         line.pause(2_000)
         var read = 0
-        serve(line, STAGED, idleMs = 8_000, beforeTheEnd = ::remember) { request ->
+        line.serve(firmware.image, STAGED, idleMs = 8_000, ::fail, beforeTheEnd = ::remember) { request ->
             read += request.size
             report(InstallStep.CHECKING, minOf(read, firmware.bytesToStage))
         }
@@ -188,6 +197,12 @@ class Installer(
             reach(firmware.bytesToStage + (firmware.bytesToWrite.toLong() * minOf(99, part * 100 / of) / 100).toInt())
         }
 
+        fun onCompared(part: Int, of: Int) {
+            // (it's how many it will write: another loader's than this package's. What it wrote so far is no harm)
+            if (of != firmware.appSectors) throw otherCutOff(APP + of * SECTOR)
+            show(part, of)
+        }
+
         suspend fun begin() {
             isFast = canSendLong && firmware.hasOurLoader && line.agreeOnFast()
             read = 0
@@ -212,7 +227,10 @@ class Installer(
         begin()
         // (what M-VAVE's own does isn't known: it may be busy for longer)
         val idleMs = if (firmware.hasOurLoader) 60_000L else 180_000L
-        serve(line, WRITTEN, idleMs, isLoader = true, onSilence = ::beginAgain, onCompared = ::show) { request ->
+        line.serve(
+            firmware.image, WRITTEN, idleMs, ::fail,
+            isLoader = true, isFast = { isFast }, onSilence = ::beginAgain, onCompared = ::onCompared,
+        ) { request ->
             val from = sectorsAt
             read += request.size
             when {
@@ -226,112 +244,8 @@ class Installer(
         }
     }
 
-    /**
-     * Gives the FM-1 what it reads of the package, until it reads [finish], with [beforeTheEnd] before that is answered. The
-     * update loader may also ask for whole sectors and their table, whether it agreed on a fast install now or is in one from
-     * before, and it says how far it compared.
-     *
-     * @param onSilence after [SILENCE] without a word: true when it went on from there.
-     */
-    private suspend fun serve(
-        line: Fm1Line,
-        finish: Long,
-        idleMs: Long,
-        isLoader: Boolean = false,
-        beforeTheEnd: suspend () -> Unit = {},
-        onSilence: suspend () -> Boolean = { false },
-        onCompared: (Int, Int) -> Unit = { _, _ -> },
-        onRead: (ReadRequest) -> Unit,
-    ) {
-        val image = firmware.image
-        var heardAt = line.nowMs()
-        var silentSince = heardAt
-        while (true) {
-            val message = line.next(1_000)
-            if (message == null) {
-                if (line.nowMs() - heardAt > idleMs) fail(InstallProblem.STOPPED)
-                if (line.nowMs() - silentSince > SILENCE) {
-                    if (onSilence()) heardAt = line.nowMs()
-                    silentSince = line.nowMs()
-                }
-                continue
-            }
-            val request = ReadRequest.of(message)
-            if (request == null) {
-                val said = if (isLoader) Fm1Frame.of(message) else null
-                if (said != null && said.cmd == CMD_COMPARED && said.body.size == 4) {
-                    heardAt = line.nowMs()
-                    silentSince = heardAt
-                    // (it's how many it will write: another loader's than this package's. What it wrote so far is no harm)
-                    if (said.body.u16(2) != firmware.appSectors) throw otherCutOff(APP + said.body.u16(2) * SECTOR)
-                    onCompared(said.body.u16(0), said.body.u16(2))
-                }
-                continue
-            }
-            heardAt = line.nowMs()
-            silentSince = heardAt
-            if (request.at == finish) {
-                beforeTheEnd()
-                line.send(request.answer(SUCCESS, flag = 0))
-                return
-            }
-            if (answerTheEnd(line, request)) continue
-            val bytes = if (isLoader && request.at in TABLE until TABLE_END) {
-                val at = request.at - TABLE
-                val n = request.size / TABLE_ENTRY
-                val isWhole = n > 0 && request.size % TABLE_ENTRY == 0 && request.size <= SECTOR
-                if (!isWhole || at + n * SECTOR > image.size) askedFor(request)
-                sectorTable(image, at.toInt(), n)
-            } else {
-                val most = if (isLoader) SECTOR else CLASSIC_READ
-                if (request.size > most || request.at + request.size > image.size) askedFor(request)
-                image.copyOfRange(request.at.toInt(), request.at.toInt() + request.size)
-            }
-            if (!isFast) line.pause(10)
-            line.send(request.answer(bytes))
-            onRead(request)
-        }
-    }
-
-    /** The FM-1 has all it needs, and asks once more before it goes on. */
-    private fun answerTheEnd(line: Fm1Line, request: ReadRequest): Boolean {
-        if (request.at != STAGED && request.at != WRITTEN) return false
-        line.send(request.answer(SUCCESS, flag = 0))
-        return true
-    }
-
-    /**
-     * The FM-1 once it's back from a restart as [wanted]: asked again and again, since it may be slow to begin with. It restarts
-     * once it has heard the answer to its last question, or after a minute without: that is answered here again, and as long as
-     * it hasn't gone it's waited for.
-     */
-    private suspend fun waitFor(line: Fm1Line, ms: Long, wanted: (FirmwareIdentity) -> Boolean): FirmwareIdentity? {
-        val begin = line.nowMs()
-        var end = begin + ms
-        var hasGone = false
-        fun onOther(message: ByteArray) {
-            ReadRequest.of(message)?.let { answerTheEnd(line, it) }
-        }
-        lastSeen = null
-        while (line.nowMs() < end) {
-            requireOne(line)
-            try {
-                lastSeen = line.askIdentity(tries = 2, ::onOther)
-                lastSeen?.takeIf(wanted)?.let { return it }
-                if (!hasGone && lastSeen != null) end = begin + maxOf(ms, ASKS_FOR)
-                line.answer<Unit>(1_000) { message ->
-                    onOther(message)
-                    null
-                }
-            } catch (_: LineLostException) {
-                hasGone = true
-                end = minOf(line.nowMs(), begin + ASKS_FOR) + ms
-                lastSeen = null
-                if (!line.awaitRestart(end - line.nowMs())) return null
-            }
-        }
-        return null
-    }
+    private suspend fun waitFor(line: Fm1Line, ms: Long, wanted: (FirmwareIdentity) -> Boolean): FirmwareIdentity? =
+        line.waitFor(ms, beforeEachLook = { requireOne(line) }, onSeen = { lastSeen = it }, wanted)
 
     /**
      * An FM-1 back from an update that says only the start of its identity is asked for all of it again: its first start can
@@ -412,9 +326,6 @@ class Installer(
         tell(InstallProgress(step, minOf(0.99f, bytes / bytesInAll), canCancel = step == InstallStep.CHECKING))
     }
 
-    private fun askedFor(request: ReadRequest): Nothing =
-        fail(InstallProblem.BAD_REQUEST, "${request.at.toString(16)}+${request.size}")
-
     private fun fail(problem: InstallProblem, detail: String = ""): Nothing = throw InstallException(problem, detail, isInUpdateMode)
 
     private companion object {
@@ -424,12 +335,6 @@ class Installer(
         /** What the FM-1 needs at the least before it's there again. */
         const val RESTARTS_IN = 3_000L
         const val COMES_BACK = 40_000L
-
-        /** How long it asks its last question, four times 15 s, and what it needs after that. */
-        const val ASKS_FOR = 75_000L
-
-        /** A read the FM-1 gets no answer to is over after 15 s. */
-        const val SILENCE = 20_000L
 
         /** An install is begun again so often without getting further. */
         const val MOST_IN_VAIN = 3

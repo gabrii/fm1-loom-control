@@ -3,6 +3,8 @@ package com.gabrii.spool8.update.install
 import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.update.fullbackup.HELPER_IDENTITY
+import com.gabrii.spool8.update.fullbackup.askHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -57,11 +59,13 @@ class WaitingInstall(val appEnd: Int?, val begun: BegunInstall?) {
 }
 
 /**
- * Asks the FM-1 what it waits for, when [identify] found it in its update mode. Null when it's in none. It takes about a second,
+ * Asks the FM-1 what it waits for, when [identify] found it in its update mode. Null when it's in none. It takes about two seconds,
  * and nothing is written. [line] is for this work alone ([com.gabrii.spool8.link.LineUse.ALONE]).
  */
 suspend fun findWaitingInstall(line: Fm1Line, begun: BegunInstalls? = null): WaitingInstall? {
     val who = line.askIdentity(tries = 2)?.takeIf { it.isLoader } ?: return null
+    // (a full backup that was cut off is no install, and its helper leaves by itself)
+    if (who.text == HELPER_IDENTITY && line.askHelper() != null) return null
     return waitingInstall(line, who, begun)
 }
 

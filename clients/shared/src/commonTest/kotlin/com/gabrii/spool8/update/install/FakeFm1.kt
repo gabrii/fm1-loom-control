@@ -15,6 +15,7 @@ import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.link.unpack7
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.update.fullbackup.HelperPackage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -62,10 +63,22 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     var asksBeyond = false
     var resourcesCode = 0
     private var armed: Pair<Long, List<Byte>>? = null
+
+    /** M-Flasher's helper runs in the firmware's place (m-bootloader's rust/src/stage.rs), as its packages start it. */
+    var isHelper = false
+    var memory: ByteArray = MEMORY
+    var takesPackageWith: (parts: Set<Int>) -> Boolean = { true }
+    var helpersKind: Byte = 2
+    var helpersCapacity = MEMORY.size.toLong()
+    var helpersSumIsOff = false
+    var isHelperSilent = false
     private var packageSize = 0L
 
     /** What goes over the cable, the [n]th message: as it arrives, or null for one that doesn't. */
     var cable: (n: Int, message: ByteArray) -> ByteArray? = { _, m -> m }
+
+    /** The [n]th message arrives twice. */
+    var isDoubled: (n: Int) -> Boolean = { false }
     val toFm1 = mutableListOf<ByteArray>()
     val toApp = mutableListOf<ByteArray>()
     val messages: Int get() = toFm1.size + toApp.size
@@ -113,13 +126,16 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     fun hear(message: ByteArray) {
         toFm1.add(message)
-        if (transport == ActiveFm1Transport.USB) cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) own.hear(it) }
+        if (transport != ActiveFm1Transport.USB) return
+        val it = cable(messages, message) ?: return
+        repeat(if (isDoubled(messages)) 2 else 1) { _ -> if (transport == ActiveFm1Transport.USB) own.hear(it) }
     }
 
     private fun say(message: ByteArray) {
         toApp.add(message)
         chatter?.let { app?.hear(it) }
-        cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) app?.hear(it) ?: onSaid(it) }
+        val it = cable(messages, message) ?: return
+        repeat(if (isDoubled(messages)) 2 else 1) { _ -> if (transport == ActiveFm1Transport.USB) app?.hear(it) ?: onSaid(it) }
     }
 
     private fun switchOn() {
@@ -127,7 +143,12 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         startedAt = loop.nowMs()
         life = scope.launch {
             while (true) {
-                val message = own.next(3_600_000) ?: continue
+                val message = own.next(if (isHelper) 300_000 else 3_600_000)
+                if (message == null || (isHelper && message.contentEquals(LEAVES))) {
+                    if (isHelper) leaveHelper()
+                    continue
+                }
+                if (isHelper && isHelperSilent) continue
                 if (answerAsked(message)) continue
                 when {
                     message.contentEquals(UPGRADE) -> if (takesAnUpdate) {
@@ -148,6 +169,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     private suspend fun take(frame: Fm1Frame) {
         when {
+            isHelper -> answerHelper(frame)
             frame.cmd == 0x31 && loader != null && isLoaderFast -> {
                 isFast = true
                 own.send(Fm1Frame(0x31, byteArrayOf(1, 0, 0x10)).toSysEx())
@@ -187,13 +209,47 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     private suspend fun update() {
         if (loader == null) {
             if (!stage()) return
-            loader = loadersName
+            isHelper = HelperPackage.entries.any { it.image.size.toLong() == packageSize }
+            loader = if (isHelper) "ota-FM-1_900" else loadersName
         } else {
             val isNowFast = isFast
             isFast = false
             if (!(if (isNowFast) writeFast() else writeClassic())) return
             loader = null
         }
+        restart()
+    }
+
+    /** rust/src/midi_update/protocol.rs, the questions only. */
+    private fun answerHelper(frame: Fm1Frame) {
+        val b = frame.body
+        when (frame.cmd) {
+            0x12 -> own.send(
+                Fm1Frame(
+                    0x12,
+                    "MBOOT".encodeToByteArray() + 1 + helpersKind + 1 + le16(0x980F) + le32(helpersCapacity) + le32(0x856014) +
+                        ByteArray(8) { (it + 1).toByte() } + 0 + 0 + "3.1-f71b87f\u0000".encodeToByteArray(),
+                ).toSysEx(),
+            )
+            0x23, 0x24 -> {
+                val at = b.u32(1)
+                val size = b.u16(5) or (b.u8(7) shl 16)
+                val isRead = frame.cmd == 0x23
+                if (b.size != 8 || b.u8(0) != 0 || size == 0 || at + size > memory.size || (isRead && size > 512)) {
+                    return own.send(Fm1Frame(0, byteArrayOf(1)).toSysEx())
+                }
+                val from = at.toInt()
+                val sum = crc32(memory, from, from + size) xor if (helpersSumIsOff) 1 else 0
+                own.send(Fm1Frame(frame.cmd, b + if (isRead) memory.copyOfRange(from, from + size) else le32(sum)).toSysEx())
+            }
+            0x30 -> Unit
+            else -> own.send(Fm1Frame(0, byteArrayOf(1)).toSysEx())
+        }
+    }
+
+    private suspend fun leaveHelper() {
+        isHelper = false
+        loader = null
         restart()
     }
 
@@ -210,6 +266,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     /** chip/ota.c's ota_stage: null for a read that failed. */
     private suspend fun stage(): Boolean {
         val parts = partsOf() ?: return false
+        if (!takesPackageWith(parts.keys)) return false
         if (isOpen() && armed != (packageSize to sha256OfServed)) return false
         if (asksBeyond) {
             read(0x7FFF0000, 512)
@@ -221,7 +278,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
             head.u32(8) + 32 == size.toLong() && size <= 0x5000 - 0x200 + 32 && crc16(head, 34, 64) == head.u16(32) &&
             head.u32(40) == 0x01C0A800L
         if (!isWell) return false
-        val isOurs = head.decodeToString(0x48, 0x58) == "FELUCCA-LOADER-1" && head.u32(36) <= 0x14000
+        val isOurs = "FELUCCA-LOADER-1" in head.decodeToString(0x48, 0x98) && head.u32(36) <= 0x14000
         val flashPart = parts[0]
         if (flashPart != null && !isOurs && !hasBootloader(flashPart.first)) return false
         read(at, 512) ?: return false
@@ -355,6 +412,11 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         val HS = bytes("F0003245000000407FF7")
         val HS_WHOLE = bytes("F00032450800004000 7E01F7".replace(" ", ""))
         private val READER_HELLO = bytes("F07D53520101F7")
+        private val LEAVES = bytes("F02224357EF7")
+
+        /** What a helper reads: nobody's. */
+        val MEMORY: ByteArray by lazy { TestPackage.noise(0x100000, 11) }
+
         private val WHICH_VERSION = bytes("F07D4C500121")
 
         /** SPOOL-8's own words for what it runs, and what one from before them says to the question. */
