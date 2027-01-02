@@ -24,7 +24,9 @@ static struct { uint16_t peak[NALLTRK - NTRK]; uint8_t ghost[NTRK]; } mir_loud, 
 #define MIR_PEAK (eng_peak + NTRK)
 #define MIR_GHOST eng_ghost
 #define MIR_LOAD status_load
+#define MIR_THEME &mir_th
 #else
+#define MIR_THEME 0                                  /* (ui.th, wherever it is: mir_at) */
 #define MIR_LOAD (LOOM_DEBUGPG ? (void *)status_load : (void *)&mir_lv)   /* (no Debug page, no such values: any place will do) */
 #define MIR_PEAK mir_loud.peak
 #define MIR_GHOST mir_loud.ghost
@@ -130,6 +132,7 @@ static const char mir_ver[12] = APP_VERSION;        /* (cut: what Setup shows) *
     R(LFOP, &lfo_run, sizeof lfo_run) \
     R(PICF, &pic_at, 4) \
     R(MVSUS, &mv_sus, 4) \
+    R(THEME, MIR_THEME, sizeof(theme_t)) \
     MIR_CARD_RUNS(R)
 
 #define MIR_CHUNKS(n) (((uint32_t)(n) + MIR_CH - 1u) / MIR_CH)
@@ -219,7 +222,11 @@ static uint32_t mir_at(uint32_t i, uint8_t **p)
     while (i < r->at)
         r--;
     const uint32_t o = (i - r->at) * MIR_CH, left = r->n - o;
+#ifdef MIR_CORE
     *p = (uint8_t *)r->p + o;
+#else
+    *p = (uint8_t *)(r->p ? r->p : ui.th) + o;
+#endif
     return left < MIR_CH ? left : MIR_CH;
 }
 

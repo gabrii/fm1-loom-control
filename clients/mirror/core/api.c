@@ -595,6 +595,8 @@ NOTRACE API int mir_feed(int msg, const uint8_t *b, int n)
                 w[x] ^= 0xFFu;
             const int first = got[c] != 1;
             chunk_put(c, w);
+            if (c >= MC_THEME && c <= MC_THEME_LAST)
+                k_th = 0;                            /* (other colors: all of it drawn again) */
             if (!slot_of[c])                         /* (its slot was taken for another while it was on its way) */
                 got[c] = KEPT(c) ? 1 : OLD;
             else if (!first) {

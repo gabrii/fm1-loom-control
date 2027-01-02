@@ -141,25 +141,29 @@ static __attribute__((noinline)) int bpe_has_prefix(const char *s, int16_t off) 
 }
 
 typedef struct {
-    const char *name;
     uint16_t bg, panel, panel2, line, faint, dim, text, now_m, rec, aux;
     uint16_t ink[NTRK];
     uint8_t tint, mid;                                /* the ink's share over the background, of 16 */
+    char name[10];                                    /* (no 0 after ten letters: theme_name) */
 } theme_t;
-/* the themes (Setup: THEME; the project keeps it in rsv[1]: theme_ix); b/w is the default */
+#define TH_WORDS 24u                                  /* a theme as an app sends it and the flash keeps it: the 18 colors,
+                                                       * tint | mid << 8, the name two letters a word */
+_Static_assert(sizeof(theme_t) == TH_WORDS * 2u, "a theme is its words");
+/* the themes (Setup: THEME; the project keeps it in rsv[1]: theme_ix); b/w is the default. Each is a slot that an app
+ * can write over (theme_at): these are what the slots hold until then */
 static const theme_t THEMES[] = {
-    {T(tape_deck), RGB(24, 18, 14), RGB(44, 34, 26), RGB(70, 56, 42), RGB(74, 60, 46), RGB(120, 100, 80),
+    {RGB(24, 18, 14), RGB(44, 34, 26), RGB(70, 56, 42), RGB(74, 60, 46), RGB(120, 100, 80),
      RGB(190, 170, 140), RGB(244, 230, 200), RGB(150, 130, 104), RGB(230, 70, 40), RGB(150, 250, 40),
      {RGB(230, 180, 50), RGB(214, 96, 48), RGB(160, 170, 70), RGB(70, 170, 160), RGB(110, 150, 200), RGB(180, 110, 150),
-      RGB(210, 170, 120), RGB(150, 190, 150)}, 6, 9},
-    {T(blueprint), RGB(16, 48, 104), RGB(24, 62, 128), RGB(40, 84, 156), RGB(60, 100, 170), RGB(110, 140, 200),
+      RGB(210, 170, 120), RGB(150, 190, 150)}, 6, 9, "tape deck"},
+    {RGB(16, 48, 104), RGB(24, 62, 128), RGB(40, 84, 156), RGB(60, 100, 170), RGB(110, 140, 200),
      RGB(170, 195, 235), RGB(240, 246, 255), RGB(130, 160, 215), RGB(255, 110, 90), RGB(240, 110, 255),
      {RGB(255, 150, 190), RGB(120, 240, 230), RGB(255, 200, 80), RGB(180, 240, 120), RGB(255, 170, 110),
-      RGB(210, 180, 255), RGB(240, 120, 120), RGB(200, 230, 200)}, 7, 11},
-    {"b/w", RGB(0, 0, 0), RGB(30, 30, 34), RGB(58, 58, 64), RGB(60, 60, 66), RGB(96, 96, 102),
+      RGB(210, 180, 255), RGB(240, 120, 120), RGB(200, 230, 200)}, 7, 11, "blueprint"},
+    {RGB(0, 0, 0), RGB(30, 30, 34), RGB(58, 58, 64), RGB(60, 60, 66), RGB(96, 96, 102),
      RGB(150, 150, 156), RGB(235, 235, 238), RGB(130, 130, 138), RGB(232, 44, 38), RGB(150, 250, 40),
      {RGB(255, 92, 170), RGB(40, 204, 192), RGB(244, 200, 60), RGB(104, 152, 255), RGB(255, 136, 64),
-      RGB(40, 175, 80), RGB(178, 136, 255), RGB(214, 176, 136)}, 6, 9},
+      RGB(40, 175, 80), RGB(178, 136, 255), RGB(214, 176, 136)}, 6, 9, "b/w"},
 };
 #define NTHEMES (sizeof THEMES / sizeof THEMES[0])
 #define THEME_BW 2
@@ -254,6 +258,8 @@ static struct {
     uint16_t wv_last, srec_span, solo_lat;
     uint16_t preset_i, pick_preset;                  /* (more than 255 presets and user slots) */
     uint16_t mod_tap;
+    uint8_t th_at;                                   /* what th is: 1 + its slot, 0 to be found (theme_now); 16 * the ports
+                                                      * whose app is changing it (theme_edit) */
     uint32_t act_t, msg_until, undo_tip, touch_until;
     uint32_t play_t, punch_latched, px_held, px_ms, solo_tap_t, sl_keys;
     void (*ask_yes)(void);
@@ -267,7 +273,67 @@ static struct {
     uint32_t btn_t[NB], enc_t[NE], key_t[NKEYS];
 } ui LOOM_CR;
 #define theme (ui.th)
-#define THEME_OF_PROJ() (&THEMES[theme_ix()])
+static __attribute__((noinline)) void theme_name(const theme_t *t, char nm[11])
+{
+    memcpy(nm, t->name, 10);
+    nm[10] = 0;
+}
+/* The slots written over are kept behind the 32 bytes of fm1-base's buttons and knobs (its device/panel.c), all three each
+ * time: one without a name is still the preset. They are read where they lie in the flash, as THEMES is */
+#define TH_KEPT 32u
+static const theme_t *theme_at(int i)
+{
+    const theme_t *t = loom_store_at(OBJ_PANEL, TH_KEPT, sizeof THEMES);
+    return t && t[i].name[0] ? t + i : THEMES + i;
+}
+/* the theme to draw: its slot's, or the one an app is changing, until another is picked */
+static theme_t th_edit;
+static __attribute__((noinline)) const theme_t *theme_now(void)
+{
+    const int i = theme_ix();
+    if ((ui.th_at & 15u) != i + 1u) {
+        ui.th = theme_at(i);
+        ui.th_at = (uint8_t)(i + 1);
+        ui.k_tp = 0;                                 /* (all of it drawn again) */
+    }
+    return ui.th;
+}
+static void theme_edit(const theme_t *t, uint32_t port)   /* theme_now's changed by the app at port: drawn from now on, kept
+                                                           * nowhere yet */
+{
+    th_edit = *t;
+    ui.th = &th_edit;
+    ui.th_at |= (uint8_t)(port << 4);
+    ui.k_tp = 0;
+}
+static void theme_drop(uint32_t ports)               /* the changes of these ports' apps are over: the slot's theme again */
+{
+    const uint32_t left = ui.th_at & ~(ports << 4);
+    if (left != ui.th_at)
+        ui.th_at = (uint8_t)(left >> 4 ? left : 0u);
+}
+static __attribute__((noinline)) int theme_keep(int i)   /* the theme on screen into slot i: 0, or the store's error */
+{
+    struct { uint8_t panel[TH_KEPT]; theme_t t[NTHEMES]; } r;
+    const theme_t *t = theme_now();
+    memset(&r, 0, sizeof r);                         /* (never written: no calibration, no themes) */
+    plat_store_load(OBJ_PANEL, &r, sizeof r);
+    if (memcmp(&r.t[i], t, sizeof *t)) {
+        r.t[i] = *t;
+        const int rc = loom_store_save(OBJ_PANEL, &r, sizeof r);
+        if (rc)
+            return rc;                               /* (what was there is there still, and the changes too) */
+    }
+    ui.th_at = (uint8_t)(t == &th_edit ? i + 1 : 0);   /* (the changes into the slot shown: nothing to draw) */
+    theme_now();                                     /* (else found again: the copy it lay in goes with the next save) */
+    return 0;
+}
+#ifdef MIR_CORE
+static theme_t mir_th;                               /* (the one on the FM-1's screen: mirror.h's THEME) */
+#define THEME_OF_PROJ() (&mir_th)
+#else
+#define THEME_OF_PROJ() theme_now()
+#endif
 #define AUTOSAVE_OFF 4u                              /* proj.rsv[2]: LOOM-8 saves only when SAVE is pressed */
 #define LOOP_FREE 8u                                  /* proj.rsv[2]: a loop throw let go drifts (seq.loop_free) */
 #define SCENES_AT_END 2u                              /* proj.rsv[2]: a scene's key waits for T1's pattern's end (bit 0: REC's mode) */
@@ -3363,7 +3429,11 @@ static void page_knobs(knob_t *k)
         kname(&k[0], T(LIGHTS), LIGHTS_NAME, proj.lights, 3);
         kname(&k[1], T(CLOCK), CLOCK_NAME, CLOCK_POS[proj.clock % SEQ_NCLK], SEQ_NCLK);
         kname(&k[2], T(NOTES_OUT), ONOFF, proj.send_notes != 0, 2);
-        kv(&k[3], T(THEME), THEME_OF_PROJ()->name, theme_ix(), (int)NTHEMES - 1);
+        {
+            char nm[11];
+            theme_name(THEME_OF_PROJ(), nm);
+            kv(&k[3], T(THEME), nm, theme_ix(), (int)NTHEMES - 1);
+        }
         k[3].lst = 1;
         break;
     case P_VOICES:

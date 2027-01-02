@@ -29,7 +29,8 @@
 #define LCP_CAP_PRESETCAT (1u << 6)  /* firmware supports GET_PRESETS / PRESET_LOAD */
 #define LCP_CAP_MENU      (1u << 7)  /* the SEL lists and questions mirrored (LCP_MSG_MENU / MENU_ROW) */
 #define LCP_CAP_MIRROR    (1u << 8)  /* the screen's values can be watched (LCP_CMD_WATCH: mirror.h) */
-#define LCP_CAP_ALL       0x1FFu
+#define LCP_CAP_THEME     (1u << 10) /* LCP_CMD_THEME is there: told only to an app that has the bit in its HELLO */
+#define LCP_CAP_ALL       0x5FFu
 
 /* Controller -> Firmware commands (0x01..0x3F) */
 enum {
@@ -70,11 +71,18 @@ enum {
                                        * else: turn it to that one (val, with one: past 126). Row 0x40 + pid (0..9), any
                                        * gen: the names or range of PARAM_DESC's pid (PARAM_SET picks one); 8: the
                                        * track's engine, 9: its preset or kit */
-    LCP_CMD_WATCH            = 0x20   /* req, slot, up to 3 x (count, chunk_lo, chunk_hi): the screen mirror's slots from
+    LCP_CMD_WATCH            = 0x20,  /* req, slot, up to 3 x (count, chunk_lo, chunk_hi): the screen mirror's slots from
                                        * slot on watch these chunks (mirror.h; past the last: nothing), each sent now and whenever it changes.
                                        * With the slot alone: 0 ends the mirror, 1 starts it (no chunk watched yet), 2
                                        * and more ask for its clock and sums (nothing else changes); each answered with
                                        * MIRROR_INFO, whose slots are 0 while the mirror is off */
+    LCP_CMD_THEME            = 0x22   /* req, op. 0..23, up to 3 x (lo7, mid7, hi2): that word of the theme on screen and
+                                       * those after it, drawn at once and kept nowhere: till another theme is picked, or
+                                       * the app says BYE or is gone. 0x40 + slot (0..2): the theme on screen is that
+                                       * slot's from now on, in the flash. 0x50: the changes dropped. 0x60 + slot:
+                                       * answered with LCP_MSG_THEME. The words: LCP_MSG_THEME. Refused: RANGE (no such
+                                       * slot, color share or letter: none of its words is taken), EMPTY (a theme to keep
+                                       * without a name), STATE (words without a HELLO; the flash did not take it) */
 };
 
 /* Firmware -> Controller replies & state notifications (0x40..0x7F) */
@@ -109,12 +117,17 @@ enum {
                                        * group. g: how many groups (0..4; the rest are 0), and bit 3 + k: group k ends
                                        * with a byte of top bits. A group: a mask of its bytes that are not 0 (the first in
                                        * bit 0), those bytes' low 7 bits, [their top bits, placed as the mask's] */
-    LCP_MSG_MIRROR_INFO      = 0x58   /* id_lo, id_hi (mirror.h MIR_ID), slots (0: ended), ms (the FM-1's clock, 32 bits
+    LCP_MSG_MIRROR_INFO      = 0x58,  /* id_lo, id_hi (mirror.h MIR_ID), slots (0: ended), ms (the FM-1's clock, 32 bits
                                        * in 5 x 7, low first; the last one's bit 4: the SD card edition), sums (one for
                                        * each 8 slots, 7 bits of it: of each slot's chunk, 0x1FFF none, plus the hash of
                                        * what was sent of it, 0x7FFFF nothing yet, the two shifted right by the ask's
                                        * slot & 7: controller.c mir_sum, mir_hash), then the ask's slot.
                                        * Where the app's own differ, a message was lost: it asks again */
+    LCP_MSG_THEME            = 0x5A   /* slot, 24 x (lo7, mid7, hi2): the theme there. Words 0..9 background, panel, panel 2,
+                                       * line, faint, dim, text, past steps, recording, the project's ink; 10..17 the
+                                       * tracks' inks: RGB565; 18 the ink's share in a tint, and << 8 in a half tint, 0..16
+                                       * each; 19..23 its name, two letters a word (the first in the low byte), 0 after
+                                       * the last of less than ten */
 };
 
 /* ACK / ERROR status codes */

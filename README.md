@@ -74,18 +74,18 @@ Silent until a controller says hello. Most of it is `app/controller.c` and `app/
 | File | What |
 | --- | --- |
 | `app/app.c`, `app/project.c` | The start screen, the controller's code included, its SysEx read, and word of a project opened |
-| `app/app.h` | The volume a controller sets (`app_gain`), on top of the `MASTER` knob |
+| `app/app.h`, `app/plat_loom.c` | The volume a controller sets (`app_gain`), on top of the `MASTER` knob; an object read where it lies in the flash (`loom_store_at`) |
 | `app/engine.c`, `app/engine.h`, `app/midicc.c` | SysEx over Bluetooth, the kits' hits, and notes played from a controller |
-| `app/pages.c` | A few knobs' values as lists of names, so the app can offer them; `REC` held from a controller |
+| `app/pages.c` | A few knobs' values as lists of names, so the app can offer them; `REC` held from a controller; the three themes as slots that an app can write over, kept behind the buttons' calibration (`OBJ_PANEL`) |
 | `app/ui.c` | Functions split so that the controller can call their parts for any track or scene: encoders, presets, kits, paste, pattern length |
-| `app/host.c` | Simulator commands for the tests: `blesx`, `knobfeel` |
+| `app/host.c` | Simulator commands for the tests: `blesx`, `knobfeel`, `panelput` |
 | `tools/size_fns.py` | `app/controller.c` among the files built small |
 | `base/` | [gabrii/fm1-base](https://github.com/gabrii/fm1-base): `FM1B_AUTO_RESTORE`, three lines for unattended tests, never in a release, and a name of the app's own for the screen reader's `HELLO` (`ANN_NAME`) |
 
 ### Around the Firmware
 - **Links**: `app/fm1.toml`, `firmware.json` and `.gitmodules` point to this fork's site and repositories.
 - **Site**: a page of its own (`tools/installer_page/`) in place of upstream's, which connects, backs up and installs over any firmware, with upstream's own steps for the sounds (`app/web/install_app.js`, `install_card.js`), and upstream's samples and backup pages under the same header. The manual (`docs/MANUAL.md`) and what's new (the releases' notes) are pages of their own there; presets, export, m-bootloader and M-VAVE's firmware are on upstream's site. A tab at the side of every page reports an issue: it asks for the synth, the device and the firmware's version, and opens GitHub with them filled in (`report.html`). Another, [Features](https://gabrii.com/spool/features/), says what this fork adds (`features.html`); there and on the first page, some of the FM-1's screens play as the app draws them (`screens.js`, recorded by `make_screens.mjs`), and the chord sets can be played on the FM-1's keys (`chords.js`, from the firmware's own table).
-- **Tests**: the fork's own (`tests/fork_tests.sh`, `controller_test.py`, `controller_ble_test.c`, `installer_page_test.mjs`, and the scenarios `kitfirstnote`, `kitleds`, `playkeys`, `snapleds`). Changed: `run_tests.sh` (runs them), `multistep.xy` (the steps of `LENGTH`), `seq_same.c` and `seq_same.sh` (without the chord sets and their bigger chords, which upstream's sequencer doesn't have), `tests/card/run.sh` (the `IDENT.TXT`, and files copied by name), `lane_loops_test.py` (reads the controller too) and `drumline_test.c` (860 instructions a sample allowed, not 800: a newer compiler).
+- **Tests**: the fork's own (`tests/fork_tests.sh`, `controller_test.py`, `controller_ble_test.c`, `installer_page_test.mjs`, and the scenarios `kitfirstnote`, `kitleds`, `playkeys`, `snapleds`, `themelive`). Changed: `run_tests.sh` (runs them), `multistep.xy` (the steps of `LENGTH`), `seq_same.c` and `seq_same.sh` (without the chord sets and their bigger chords, which upstream's sequencer doesn't have), `tests/card/run.sh` (the `IDENT.TXT`, and files copied by name), `lane_loops_test.py` (reads the controller too) and `drumline_test.c` (860 instructions a sample allowed, not 800: a newer compiler).
 - **Tools and notes**: `clients/`, `tools/perf/`, `tools/touchosc/`, the installer, screenshot and size scripts in `tools/`, `.agents/`, `.claude/`, a few lines in `.gitignore`, `SPOOL-8-Specification-v0.1.md` and in `docs/superpowers/` the handoffs of the flash and the CPU work (`2026-12-26-flash-size-handoff.md`, `2027-01-01-cpu-handoff.md`, `2026-12-31-flash-ideas.md`).
 
 ---
@@ -117,6 +117,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | 7 | `CAP_MENU` | The open `SEL` list is mirrored (`MENU` / `MENU_ROW`), only sent when asked for in `HELLO` |
 | 5 | `CAP_SHIFT_PRM` | *(Retired legacy bit — Row 1 is always FM-1 Top 4 encoders)* |
 | 8 | `CAP_MIRROR` | The values that the screen is drawn from can be watched (`WATCH` / `CHUNK`), see [the screen mirror](#the-screen-mirror) |
+| 10 | `CAP_THEME` | The theme slots can be written over (`THEME`). Only the reply to a `HELLO` that has this bit has it, so an older app gets the reply it always got |
 
 ### Controller → Firmware Commands (`0x01..0x3F`)
 
@@ -151,6 +152,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x1E` | `PATTERN_LEN` | `req, trk, len_lo, len_hi` | Undoable length in steps (up to 256, `WEAVE` 64) of `trk`'s current pattern. |
 | `0x1F` | `MENU_ROW` | `req, gen, row, delta[, opt[, val_lo, val_hi]]` | Act on `row` of the open `SEL` list `gen` (`ERR_STATE` when another list is open by now): `delta` `0` = `SEL` on it, else turn its value by the signed 7-bit `delta`. With `delta` `0`, `opt` `0x7F` asks what its value can be (`MENU_OPTS`), any other `opt` turns it to that one of its names (type bit 5), and `opt` `0` with `val` to that place of its amount (type bit 6); `ERR_RANGE` otherwise. `row` `0x40 + pid` asks the same about a knob, with or without a list open (any `gen`), `0x48` about the track's engine and `0x49` about its preset or kit, on any page (`ERR_RANGE` for an aux or a MIDI track); all are set with `PARAM_SET`. |
 | `0x20` | `WATCH` | `req, slot[, up to 3 x (count, chunk_lo, chunk_hi)]` | The mirror's 96 slots from `slot` on watch these chunks, each `count` in a row (a chunk past the last: that slot watches nothing). Each is sent now and whenever it changes (`CHUNK`). With `slot` alone, answered with `MIRROR_INFO`: `0` ends the mirror, `1` starts it with nothing watched, `2` to `9` only ask for its clock and sums |
+| `0x22` | `THEME` | `req, op[, up to 3 x (lo7, mid7, hi2)]` | `op` `0..23`: that word of the theme on screen, and those after it, drawn at once and kept nowhere: the changes are over when another theme is picked, on `BYE`, or when the link goes. `0x40 + slot` (`0..2`): the theme on screen is that slot's from now on, over restarts and updates. `0x50`: the changes dropped. `0x60 + slot`: answered with `THEME` (`0x5A`), then the `ACK`. `ERR_RANGE`: no such slot, a share over 16, or a letter that is none of `' '..'~'` (none of the message's words is taken); `ERR_EMPTY`: a theme to keep without a name; `ERR_STATE`: words without a session, or the flash did not take it (the slot is as it was) |
 
 ### Firmware → Controller Replies & Notifications (`0x40..0x7F`)
 
@@ -179,6 +181,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x56` | `MENU_OPTS` | `gen, row, n, cur, from, count, name_str...` (the `n` names the value of `row` can have, `cur` the one it has, `0x7F` for none; `count` of them from number `from` in each message. A page's is `#` and its wire ID; all empty: count them from the value shown). `n=0`: an amount, with `count=2`: its least and its most as text (empty when unknown), then `hi_lo, hi_hi, val_lo, val_hi` |
 | `0x57` | `CHUNK` | one or more × (`chunk_lo, chunk_hi, g, groups...`): the 28 bytes of a chunk, in groups of seven. `g`: bits 0–2 = how many groups follow (`0..4`, the rest are zeros), bit `3 + k` = group `k` ends with a byte of top bits. A group: a mask of its bytes that aren't zero (the first in bit 0), those bytes' low 7 bits, then their top bits, placed as in the mask |
 | `0x58` | `MIRROR_INFO` | `id_lo, id_hi, slots, ms[0..4], sums[0..11], ask` (`id`: what the app's drawing has to share with the firmware, `MIR_ID` in `app/mirror.h`; `slots`: `0` = the mirror is off: ended, or the FM-1 dropped the link meanwhile; `ms`: the FM-1's clock, 32 bits in 5 × 7, low first, and bit 4 of the last = the SD Card edition; `sums`: one for each 8 slots, 7 bits of it, of each slot's chunk number (`0x1FFF` = none) plus the 19-bit hash of what was last sent of it (`0x7FFFF` = nothing yet), the two shifted right by the asking `WATCH`'s `slot & 7`: where the app's own sum differs, a message was lost; `ask`: that `slot`) |
+| `0x5A` | `THEME` | `slot, 24 x (lo7, mid7, hi2)`: words `0..9` the background, panel, panel 2, line, faint, dim, text, past steps, recording and the project's ink, `10..17` the tracks' inks (RGB565); `18` how much of an ink is in its tint, and `<< 8` in its half tint (`0..16` each); `19..23` the name, two letters a word, the first in the low byte, zeros after the last of less than ten |
 
 ### The Screen Mirror
 
