@@ -25,7 +25,10 @@ data class Fm1Now(
     val isBusyElsewhere: Boolean = false,
 )
 
-/** Their turns with the FM-1, one piece of work after the other, and what is there meanwhile. The hub has one. */
+/**
+ * Their turns with the FM-1, one piece of work after the other, and what is there meanwhile. The hub has one. [firmware]: whatever
+ * it runs, as the update page finds out, and not only what SPOOL-8 says of itself over its link.
+ */
 class Fm1Work(private val fm1: Fm1Access, firmware: StateFlow<Fm1Firmware?>, scope: CoroutineScope) {
     private val turns = Mutex()
     private val isOurs = MutableStateFlow(false)

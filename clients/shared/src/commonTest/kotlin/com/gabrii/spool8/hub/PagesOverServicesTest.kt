@@ -73,8 +73,12 @@ class PagesOverServicesTest {
         override suspend fun restore(line: Fm1Line, file: ByteArray, onProgress: (Float) -> Unit) = error("Not asked")
     }
 
-    private fun onStandard(image: ByteArray = standard.image, test: suspend Rig.() -> Unit) = inTurns {
-        val rig = Rig(this, FakeFm1(image), SPOOL8, PlainBank(standard.section(Loom8File.BANK)!!), PlainCard())
+    private fun onStandard(
+        image: ByteArray = standard.image,
+        runs: Fm1Firmware = SPOOL8,
+        test: suspend Rig.() -> Unit,
+    ) = inTurns {
+        val rig = Rig(this, FakeFm1(image), runs, PlainBank(standard.section(Loom8File.BANK)!!), PlainCard())
         settle()
         rig.test()
     }
@@ -188,6 +192,15 @@ class PagesOverServicesTest {
         projects.putOnFm1(kept.single().id, 1)
         settle()
         assertEquals(listOf("a.wav", "gone.wav", "keys.sfz"), projects.state.value.question?.missingSamples?.map { it.sample.name })
+    }
+
+    @Test
+    fun anEditionThatIsNotKnownIsAskedFor() = onStandard(runs = SPOOL8.copy(edition = null)) {
+        take("Two.loom8", vector("oneSd"))
+        open()
+        projects.putOnFm1(kept.single().id, 1)
+        settle()
+        assertEquals(3, projects.state.value.question?.missingSamples?.size)
     }
 
     @Test

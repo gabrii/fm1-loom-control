@@ -14,6 +14,7 @@ import com.gabrii.spool8.library.FileExchange
 import com.gabrii.spool8.library.Library
 import com.gabrii.spool8.library.LibraryEntry
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.update.install.identify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -233,7 +234,10 @@ class ProjectMover(
                     _state.update { it.copy(work = it.work?.copy(progress = progress)) }
                 }
             }
-            runs?.edition?.let { files.missingSamples(this, it, file) }.orEmpty()
+            // (SPOOL-8 before 0.48 doesn't tell its edition over its link)
+            val edition = runs?.edition ?: identify(this, speaksLcp = true)?.edition
+                ?: throw ProjectException("The FM-1 didn't say which edition of SPOOL-8 it has. Nothing was replaced. Try again.")
+            files.missingSamples(this, edition, file)
         }
         val kept = copy?.let {
             keepProject(it, "Project ${slot + 1}", runs, savedBefore = "\"${entry.what.name}\" went in its place")
