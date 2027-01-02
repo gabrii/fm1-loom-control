@@ -9,10 +9,9 @@ import fs from "fs";
 import { spawn } from "child_process";
 
 const [pkg, res, mode, ...lives] = process.argv.slice(2);
-// (the classic install's 10 ms before each answer, a few thousand of them, left out. And the 20 ms that a loader gets to give up
-// before it's asked for a fast install, once: a program on a busy computer may need longer, and wouldn't hear it)
-const later = globalThis.setTimeout, waits = { 10: 0, 20: 500 };
-globalThis.setTimeout = (f, ms, ...args) => later(f, waits[ms] ?? ms, ...args);
+// (the classic install's 10 ms before each answer, a few thousand of them, left out)
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...args) => later(f, ms === 10 ? 0 : ms, ...args);
 if (mode === "classic") Object.defineProperty(globalThis, "navigator", { value: { userAgent: "X11; Linux x86_64" } });
 
 const { Updater } = await import("../../base/web/fm1ota.js");
