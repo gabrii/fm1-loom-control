@@ -1,0 +1,33 @@
+# an SD edition's card and backup for the companion app's tests (tests/host/app_whole.sh): project 1 plays nothing of the
+# card's, project 2 two samples and an instrument, chosen on the knobs, so its tables are as the firmware makes them
+sd build/gen/app_whole_sd.img
+cardin
+wait 300
+projnew
+bpm 101
+wait 20
+projsave 1
+projnew
+bpm 102
+spin ALGO 2
+expect trk 3
+tap EDIT
+param 3 0 6
+param 3 1 16
+spin K1 1
+wait 1000
+spin K1 258
+wait 1000
+expect cardtab 0 /samples/blip.wav
+param 4 0 6
+param 4 1 17
+param 5 0 14
+msload 5 Inst/tone.sfz 1
+wait 1000
+expect cardval 3 1 pad
+expect cardval 4 1 blip
+projsave 2
+wait 300
+expect cardtab 0 /samples/blip.wav
+expect cardtab 1 /samples/pad.wav
+backup out:app_whole_sd.loom8

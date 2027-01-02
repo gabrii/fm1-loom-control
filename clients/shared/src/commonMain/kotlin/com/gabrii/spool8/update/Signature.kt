@@ -7,8 +7,8 @@ import kotlin.io.encoding.Base64
  * signatures, so a key is replaced by having both here until every app in use knows the new one. `tools/release_key.py public`
  * gives each one's line, and reads them here; tools/release_key.py says how a key is made, kept and replaced.
  *
- * With none the app takes a list that isn't signed: nothing but the site's https says then that it's ours, and
- * tools/release_key.py lets no app be published so.
+ * With none the app takes a list that isn't signed: nothing but the site's https says then that it's ours. Once the site's list
+ * is signed, tools/release_key.py lets no app be published without its key.
  */
 val RELEASE_KEYS: List<String> = listOf(
 )

@@ -6,6 +6,7 @@ import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.u16
+import com.gabrii.spool8.update.Fm1Firmware
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -162,6 +163,9 @@ class Installer(
         val isIt = now.text == firmware.identity || (now.isShort && now.begins(firmware.identity))
         // (M-VAVE's may name itself its own way, but not as another of its versions)
         if (!isIt && (!firmware.isMvaves || IS_MVAVES.matches(now.text))) fail(InstallProblem.OTHER_IDENTITY, now.text)
+        // (SPOOL-8 tells its build too, which says more than the version in its identity)
+        val told = firmware.build?.let { askForVersion(line) }
+        if (told != null && told.build != firmware.build) fail(InstallProblem.OTHER_IDENTITY, "${now.text}, build ${told.build}")
         return Installed(now.text, resources?.let { addResources(line, it) })
     }
 
@@ -345,6 +349,17 @@ class Installer(
             // (what it said already counts)
         }
         return who
+    }
+
+    /** Null when it doesn't tell: one that started just now may be busy for a while. */
+    private suspend fun askForVersion(line: Fm1Line): Fm1Firmware? {
+        val end = line.nowMs() + 5_000
+        try {
+            while (line.nowMs() < end) line.askVersion()?.let { return it }
+        } catch (_: LineLostException) {
+            // (its identity is the right one)
+        }
+        return null
     }
 
     /**

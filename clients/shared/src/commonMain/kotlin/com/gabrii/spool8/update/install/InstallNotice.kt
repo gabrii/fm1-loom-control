@@ -40,11 +40,17 @@ enum class InstallNotice(val text: String) {
 
     companion object {
         /**
-         * For SPOOL-8 [version], "0.48", as [edition] on an FM-1 that runs [now], or in its update mode is [waiting] for
+         * For SPOOL-8 [version], "0.48", and its [build] as [edition] on an FM-1 that runs [now], or in its update mode is [waiting] for
          * something ([findWaitingInstall]). Null while it isn't known which edition runs, as over Bluetooth: what is lost depends
          * on it, and the cable tells.
          */
-        fun of(now: Fm1Firmware, edition: MirrorEdition, version: String, waiting: WaitingInstall? = null): InstallNotice? {
+        fun of(
+            now: Fm1Firmware,
+            edition: MirrorEdition,
+            version: String,
+            waiting: WaitingInstall? = null,
+            build: Int? = null,
+        ): InstallNotice? {
             val isLooms = now.maker == FirmwareMaker.SPOOL8 || (now.maker == FirmwareMaker.FM1_BASE && now.edition != null)
             return when {
                 now.isUpdating -> when {
@@ -56,9 +62,15 @@ enum class InstallNotice(val text: String) {
                 now.edition == null -> null
                 now.edition == MirrorEdition.STANDARD && edition == MirrorEdition.SD_CARD -> ERASES_STANDARD
                 now.edition == MirrorEdition.SD_CARD && edition == MirrorEdition.STANDARD -> ERASES_CARD
-                now.version != null && (LoomIdentity.compare(now.version, version) ?: 0) > 0 -> OLDER
+                isNewer(now, version, build) -> OLDER
                 else -> KEEPS_ALL
             }
+        }
+
+        /** By the builds where both have one: SPOOL-8's versions can be alike but for what comes after a dash. */
+        private fun isNewer(now: Fm1Firmware, version: String, build: Int?): Boolean = when {
+            now.maker == FirmwareMaker.SPOOL8 && now.build != null && build != null -> now.build > build
+            else -> now.version != null && (LoomIdentity.compare(now.version, version) ?: 0) > 0
         }
     }
 }

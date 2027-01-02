@@ -2,8 +2,39 @@ package com.gabrii.spool8.update.install
 
 import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
+import com.gabrii.spool8.update.LinkedFirmware
+
+/**
+ * As [identify] below, with what the session was [told] over its own link (SpoolSession.firmware, looked at before the line took the
+ * FM-1). Without that, the line asks the same itself, which takes one that has the FM-1 [LineUse.ALONE][com.gabrii.spool8.link.LineUse.ALONE].
+ */
+suspend fun identify(line: Fm1Line, told: Fm1Firmware?, usbName: String? = null): Fm1Firmware? {
+    val sure = told ?: if (line.transport == ActiveFm1Transport.USB) line.askVersion() else null
+    val found = identify(line, speaksLcp = if (sure != null) true else null, usbName = usbName)
+    if (sure == null || found == null || found.isUpdating) return found
+    return found.copy(
+        name = sure.name,
+        version = sure.version ?: found.version,
+        build = sure.build,
+        interfaceNumber = sure.interfaceNumber,
+        edition = sure.edition ?: found.edition,
+    )
+}
+
+/** What SPOOL-8 says of itself over LCP. Null from any other firmware, which says nothing there. */
+internal suspend fun Fm1Line.askVersion(): Fm1Firmware? {
+    forget()
+    repeat(2) {
+        send(ASK_VERSION)
+        answer(500, LinkedFirmware::firmwareOfMessage)?.let { return it }
+    }
+    return null
+}
+
+private val ASK_VERSION = byteArrayOf(0xF0.toByte(), 0x7D, 0x4C, 0x50, 1, LcpConstants.CMD_VERSION.toByte(), 1, 0xF7.toByte())
 
 /**
  * What the FM-1 at the other end of [line] runs, or null when nothing there answers. It's asked beside everything else, and

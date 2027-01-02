@@ -42,15 +42,17 @@ class Fm1SampleBank : SampleBank {
             )
         }
         if (BankHeader.hasUpdateMark(image)) throw SamplesException("The FM-1 wouldn't take these samples (a reserved mark).")
-        val count = line.countOfSamples()
+        val about = line.aboutBank()
+        val count = about[5]
         if (header.entries.isEmpty()) {
             if (count > 0 || line.isBeingWritten()) withContext(NonCancellable) { line.erase() }
             onProgress(1f)
             return
         }
-        // A bank from before 0.19 says the size it had then, and END refuses it. Its samples are where they are now.
+        // END refuses a bank that says another size than this FM-1's own: 216 KB before 0.19, 200 KB since. The samples are in
+        // the same places in both.
         val head = image.copyOf(BankHeader.SIZE)
-        le32(BankHeader.BANK.toLong()).copyInto(head, 16)
+        le32((about[1] or (about[2] shl 7)) * 1024L).copyInto(head, 16)
         val used = BankHeader.FIRST_ENTRY + header.entries.size * BankHeader.ENTRY
         val sounds = image.copyOfRange(BankHeader.SIZE, image.size)
         if (count == header.entries.size && line.hasHeader(head, used) &&
@@ -130,15 +132,18 @@ class Fm1SampleBank : SampleBank {
         throw SamplesException(SILENT)
     }
 
-    /** How many entries its bank has, LOOM-8's own sounds too. Throws for a LOOM-8 that has no bank to read. */
-    private suspend fun Fm1Line.countOfSamples(): Int {
+    /** How many entries its bank has, LOOM-8's own sounds too. */
+    private suspend fun Fm1Line.countOfSamples(): Int = aboutBank()[5]
+
+    /** What it says of its bank: its size in KB at 1, its entries at 5. Throws for a LOOM-8 that has no bank to read. */
+    private suspend fun Fm1Line.aboutBank(): IntArray {
         val name = ask(INFO, byteArrayOf(), 3_000, TRIES).takeWhile { it != 0 }.map { it.toChar() }.joinToString("")
         if (name.startsWith("LOOM-8 SD")) throw SamplesException("SPOOL-8 SD has its samples on the card, not in a bank.")
         val info = ask(BANK_INFO, byteArrayOf(0), 3_000, TRIES)
         if (info[0] != 2 || info.size < 6) {
             throw SamplesException("The firmware on this FM-1 is too old to back up its samples. Update it first.")
         }
-        return info[5]
+        return info
     }
 
     private suspend fun Fm1Line.readHeader(): Pair<ByteArray, BankHeader> {

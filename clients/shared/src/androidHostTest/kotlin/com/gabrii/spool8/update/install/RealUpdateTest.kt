@@ -136,7 +136,7 @@ class RealUpdateTest {
         assertEquals(MirrorEdition.STANDARD, stopped.edition)
         val now = flash.readBytes()
         val written = (0x4000 until 0xE0000 step 0x1000).filter { at -> (at until at + 0x1000).any { now[it] != before[it] } }
-        assertTrue(written.size <= 8 && written.all { it < 0xD000 }, "$written")
+        assertTrue(written.size <= 8 && written.all { it < 0x14000 }, "only the first few: $written")
         assertEquals(standard.identity, give(standard.file, listOf(waits, listOf(standard.firmware, flash.path))).getOrThrow().identity)
         assertTrue(standard.isIn(flash))
     }
@@ -210,7 +210,7 @@ class RealUpdateTest {
             val (said, asked) = site.get(120, TimeUnit.SECONDS).partition { it.startsWith("say ") }
             val (all, told) = app.get(120, TimeUnit.SECONDS)
             // (a waiting loader is first asked where it ends, which the site leaves out)
-            val first = if (case.isWaiting) 1 + 11 * 4 else 0
+            val first = if (case.isWaiting) 1 + 11 * 5 else 0
             assertTrue(all.take(first).none { it.length > 2 * 1_300 }, case.name)
             val sent = if (case.isWaiting) all.take(1) + all.takeLast(asked.size - 1) else all
             assertTrue(all.size <= asked.size + first, "${case.name}: ${all.size} and ${asked.size}")

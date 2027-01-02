@@ -45,6 +45,60 @@ class IdentifyTest {
         assertEquals(0, card.toFm1.count { it.size == 7 })
     }
 
+    private fun identifiedByItself(fm1: FakeFm1, told: Fm1Firmware? = null, over: ActiveFm1Transport = ActiveFm1Transport.USB): Fm1Firmware? {
+        var found: Result<Fm1Firmware?>? = null
+        val line = fm1.line(over)
+        CoroutineScope(LoopDispatcher(loop)).launch { found = runCatching { identify(line, told) } }
+        loop.run(30_000)
+        return found!!.getOrThrow()
+    }
+
+    private fun askedForItsVersion(fm1: FakeFm1) = fm1.toFm1.count { it.size == 8 && it[1] == 0x7D.toByte() }
+
+    private val card = Fm1Firmware(
+        FirmwareMaker.SPOOL8, "SPOOL-8", "0.48-1", build = 200, interfaceNumber = 1, edition = MirrorEdition.SD_CARD, identity = "FM-1_16004800",
+    )
+
+    @Test
+    fun whatSpool8ToldTheSessionIsNotAskedAgain() {
+        val fm1 = fm1("FM-1_16004800", "LOOM-8 SD 0.48-1")
+        assertEquals(card, identifiedByItself(fm1, told = card.copy(identity = null)))
+        assertEquals(0, askedForItsVersion(fm1))
+        // (its first word, before it told the rest: the version in its identity is the better one)
+        assertEquals(
+            Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", "0.48", edition = MirrorEdition.SD_CARD, identity = "FM-1_16004800"),
+            identifiedByItself(fm1, told = Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8")),
+        )
+        // over Bluetooth it's all there is
+        assertEquals(card.copy(identity = null), identifiedByItself(fm1, told = card.copy(identity = null), over = ActiveFm1Transport.BLUETOOTH))
+    }
+
+    @Test
+    fun withoutThatItIsAskedOnTheCable() {
+        val fm1 = fm1("FM-1_16004800", "LOOM-8 SD 0.48-1")
+        fm1.ownWords = { FakeFm1.versionMessage("0.48-1", 200, isCard = true) }
+        assertEquals(card, identifiedByItself(fm1))
+        assertEquals(1, askedForItsVersion(fm1))
+        // (the first answer can be lost)
+        fm1.cable = { _, m -> m.takeIf { askedForItsVersion(fm1) > 2 || m.getOrNull(5) != 0x59.toByte() } }
+        assertEquals(card, identifiedByItself(fm1))
+    }
+
+    @Test
+    fun aSpool8FromBeforeItRefusesAndLoom8IsSilent() {
+        val fm1 = fm1("FM-1_10004700", "LOOM-8 0.47")
+        val spool = Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", "0.47", edition = MirrorEdition.STANDARD, identity = "FM-1_10004700")
+        fm1.ownWords = { FakeFm1.VERSION_REFUSED }
+        assertEquals(spool, identifiedByItself(fm1))
+        fm1.ownWords = null
+        assertEquals(spool.copy(maker = FirmwareMaker.FM1_BASE, name = "LOOM-8"), identifiedByItself(fm1))
+        assertEquals(1 + 2, askedForItsVersion(fm1))
+        // and so is an update loader, whoever's
+        fm1.loader = "ota-FM-1_900"
+        fm1.ownWords = { FakeFm1.versionMessage("0.47", 47) }
+        assertEquals(true, identifiedByItself(fm1)?.isUpdating)
+    }
+
     @Test
     fun aDevelopmentBuildSaysItsVersionToAScreenReader() {
         val found = identified(fm1("FM-1_1000", "LOOM-8 0.48-dev"), speaksLcp = true)
@@ -134,6 +188,11 @@ class IdentifyTest {
         assertEquals(InstallNotice.ERASES_CARD, notice(card, MirrorEdition.STANDARD, "0.49"))
         assertEquals(InstallNotice.OTHER_FIRMWARE, notice(Fm1Firmware(FirmwareMaker.FM1_BASE, "X0X", "1.1"), MirrorEdition.STANDARD))
         assertEquals(InstallNotice.OTHER_FIRMWARE, notice(Fm1Firmware(FirmwareMaker.MVAVE, "M-VAVE's firmware", "V15"), MirrorEdition.STANDARD))
+        // (by the builds, when both are known: the versions may differ only after their dash)
+        fun notice(has: Int?, build: Int?) =
+            InstallNotice.of(standard.copy(version = "0.48-2", build = has), MirrorEdition.STANDARD, "0.48-1", build = build)
+        assertEquals(InstallNotice.OLDER, notice(50, 49))
+        for ((has, build) in listOf(49 to 49, 49 to 50, null to 49, 50 to null)) assertEquals(InstallNotice.KEEPS_ALL, notice(has, build))
         // (over Bluetooth nothing says which edition it is, and so what is lost)
         for (edition in MirrorEdition.entries) assertNull(notice(standard.copy(edition = null), edition))
 

@@ -67,7 +67,8 @@ internal class SessionLine(
     }
 
     fun hear(message: ByteArray) {
-        if (message.firstOrNull() != SYSEX || isSessions(message)) return
+        // (with the FM-1 to itself, this work may ask what it runs: LinkedFirmware's question)
+        if (message.firstOrNull() != SYSEX || (use == LineUse.BESIDE && isSessions(message))) return
         if (heard.size == MOST_HEARD) heard.removeFirst() // (nobody is listening)
         heard.addLast(message)
         wake()

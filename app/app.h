@@ -19,6 +19,12 @@ extern const int16_t SYNC_MS[16];
 #include "dsp/fx.h"
 
 #define APP_NAME "SPOOL-8"
+#define SPOOL_BUILD 48                  /* goes up with every release whose firmware is new: how the app knows the newer of two */
+#define SPOOL_INTERFACE 1               /* goes up when an app from before can't play with this firmware or draw its pages: the
+                                         * app's AppInterface.NEWEST (clients/shared, update/Release.kt) goes up with it */
+#define SPOOL_STR_(x) #x
+#define SPOOL_STR(x) SPOOL_STR_(x)
+#define SPOOL_NUMBERS APP_NAME " build " SPOOL_STR(SPOOL_BUILD) " interface " SPOOL_STR(SPOOL_INTERFACE)
 #define ANN_NAME "LOOM-8 " APP_VERSION  /* its answer to a HELLO over USB, never on a screen: upstream's pages find the FM-1 by this
                                          * name and by SB_INFO's (samples.c), so both stay */
 #define APP_BLOCK 256u                  /* frames a render (5.8 ms): fm1-base's USB audio input takes 256-frame halves

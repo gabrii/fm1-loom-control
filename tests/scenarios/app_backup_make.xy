@@ -1,0 +1,22 @@
+# a backup for the companion app's tests (tests/host/app_backup_vectors.mjs), made small: two projects, in slots 1 and 3,
+# the first playing user sample 2 on track 3 and user sample 1 on a kit's key; three user presets, one of them U40; a kit
+wait 300
+param 3 engine 6
+param 3 e1 18
+param 1 d2.model 10
+param 1 d2.k1 17
+bpm 91
+wait 50
+projsave 1
+expect slot 1 910 1
+bpm 122.5
+wait 50
+scenedef 2 1 1 1 1 1 1 1 1 1
+projsave 3
+knob 4 engine knit
+usersave 4 1
+usersave 4 2
+usersave 4 40
+sysexfile tests/fixtures/kitpack.syx
+wait 50
+backup out:app.loom8

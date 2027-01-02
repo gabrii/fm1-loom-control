@@ -183,11 +183,11 @@ class CardFilesTest {
 
     @Test
     fun tablesAsAFileHasThem() {
-        val tables = CardTables(ByteArray(300) { it.toByte() }, ByteArray(232) { 'i'.code.toByte() })
+        val tables = CardTables(ByteArray(300) { it.toByte() }, "i".repeat(231).encodeToByteArray() + 0)
         val back = CardTables.ofSection(tables.toSection())!!
         assertArrayEquals(tables.samples, back.samples)
         assertArrayEquals(tables.instruments, back.instruments)
-        assertEquals("i".repeat(232), back.instrument(1))
+        assertEquals("i".repeat(231), back.instrument(1))
         assertNull(back.instrument(2))
         assertNull(CardTables.ofSection(tables.toSection().copyOf(200)))
     }

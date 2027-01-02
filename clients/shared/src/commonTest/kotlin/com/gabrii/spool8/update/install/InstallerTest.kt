@@ -551,6 +551,44 @@ class InstallerTest {
     }
 
     @Test
+    fun theBuildTellsTwoOfOneVersionApart() {
+        val numbered = TestPackage("FM-1_10004800", flash = TestPackage.flashOf("FM-1_10004800", build = 148), resources = wavetables)
+        val firmware = FirmwarePackage.of(numbered.file)
+        assertEquals(148, firmware.build)
+        assertNull(FirmwarePackage.of(new.file).build)
+        firmware.requireToBe(MirrorEdition.STANDARD, "0.48-1", build = 148)
+        for ((file, build) in listOf(firmware to 149, FirmwarePackage.of(new.file) to 48)) {
+            val error = runCatching { file.requireToBe(MirrorEdition.STANDARD, "0.48", build = build) }.exceptionOrNull()
+            assertEquals(InstallProblem.WRONG_PACKAGE, (error as? InstallException)?.problem)
+        }
+
+        fun installed(says: (() -> ByteArray)?): Pair<FakeFm1, Result<Installed>> {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            fm1.ownWords = says
+            return fm1 to install(fm1, numbered)
+        }
+        installed { FakeFm1.versionMessage("0.48-1", 148) }.let { (fm1, result) -> checkInstalled(fm1, result, numbered) }
+        for (other in listOf(FakeFm1.versionMessage("0.48", 48), FakeFm1.VERSION_REFUSED)) {
+            assertEquals(InstallProblem.OTHER_IDENTITY, installed { other }.second.problem())
+        }
+        // (its identity is right, and it may be busy)
+        installed(null).let { (fm1, result) -> checkInstalled(fm1, result, numbered) }
+    }
+
+    /** What SPOOL-8 says to the app beside an install comes on the same cable. */
+    @Test
+    fun theWordsOfItsOwnLinkDoNotDisturb() {
+        for (canSendLong in listOf(true, false)) {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            fm1.chatter = FakeFm1.versionMessage("0.47", 47)
+            checkInstalled(fm1, install(fm1, canSendLong = canSendLong))
+            val waits = waiting(new, isFast = canSendLong)
+            waits.chatter = fm1.chatter
+            checkInstalled(waits, install(waits))
+        }
+    }
+
+    @Test
     fun whatShowsTheProgressMayFail() {
         val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
         onTold = { error("no screen") }

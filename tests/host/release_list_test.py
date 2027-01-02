@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """tools/release_list.py and tools/release_key.py: releases of made-up packages into a folder, what they refuse, and the signature, with keys
 made here and, on a Mac, a keychain of its own that is gone afterwards (never the login one)."""
+import base64
 import contextlib
 import io
 import json
@@ -68,8 +69,13 @@ def copy_of(folder, to):
 
 
 def key_tests():
+    one, two, doc, sig = tmp / "key1.pem", tmp / "key2.pem", site / "releases.json", site / "releases.sig"
+    signing = lambda also=(): said(rk.sign, doc, chain, list(also) or ([] if mac else [one]))
     knows()
-    check("RELEASE_KEYS in Signature.kt is empty" in said(rk.apps), "no key in the app: no app may be published")
+    free = said(rk.apps, doc)
+    check(free.startswith("warning: nothing is signed yet") and free.count("\n") == 1, "no key yet: apps may be published, with a warning in one line")
+    check(said(rk.apps, tmp / "none.json") == free, "and before there is a list")
+    check(said(rk.sign, doc, chain, []) == "releases.json: not signed\n" == said(rk.check, doc) and not sig.exists(), "the list goes out without a signature")
     made = []
     for n in (1, 2):
         copy = tmp / f"key{n}.pem"
@@ -79,33 +85,56 @@ def key_tests():
         check(public in got and "PRIVATE" not in got and oct(copy.stat().st_mode)[-3:] == "600", f"key {n}: made, its public half said, its copy only mine to read")
     check("is there already" in said(rk.make, tmp / "key1.pem", chain), "a copy is never written over")
     check("git repository" in said(rk.make, ROOT / "build-key.pem", chain) and not (ROOT / "build-key.pem").exists(), "and never into a repository")
-    one, two, doc = tmp / "key1.pem", tmp / "key2.pem", site / "releases.json"
+    check("goes there first" in signing([one]), "a key that the app doesn't know yet: nothing is signed with it")
     knows(made[0])
-    check("1 key(s)" in said(rk.apps), "a key in the app: apps may be published")
-    check("no " in said(rk.check, doc), "a list without a signature: refused")
-    signing = lambda also=(): said(rk.sign, doc, chain, list(also) or ([] if mac else [one]))
-    check(rk.name_of(made[0]) in signing() and len((site / "releases.sig").read_text().split()) == 1, "signed" + (" with the keychain's key, without a question" if mac else ""))
-    once = (site / "releases.sig").read_bytes()
-    check(signing() and (site / "releases.sig").read_bytes() == once, "asked again: it is signed already")
+    check("1 key(s)" in said(rk.apps, doc), "a key in the app: apps may be published, and the list isn't signed yet")
+    check("isn't signed" in said(rk.check, doc), "a list without a signature: refused")
+    check(rk.name_of(made[0]) in signing() and len(sig.read_text().split()) == 1, "signed" + (" with the keychain's key, without a question" if mac else ""))
+    check("1 key(s)" in said(rk.apps, doc), "the list is signed, by a key of the app's: apps may be published")
+    once = sig.read_bytes()
+    for keys, what in (((), "no key"), ((made[1],), "only another key")):
+        knows(*keys)
+        no = [said(rk.apps, doc), *([] if keys else [signing([]) if mac else said(rk.sign, doc, chain, []), said(rk.check, doc)])]
+        check(all(x.startswith("refused") and "signed already" in x for x in no) and sig.read_bytes() == once, f"back to a source with {what}: refused")
+    site_has = {"releases.json": doc.read_bytes(), "releases.sig": once}
+    asked, rk.on_site = rk.on_site, lambda name: site_has.get(name)
+    check("signed already" in said(rk.apps, None), "the same when it is the site that is asked")
+    knows(made[0])
+    check("1 key(s)" in said(rk.apps, None) and rk.name_of(made[0]) in said(rk.check, None), "and with the key: as it should be")
+    knows()
+    del site_has["releases.sig"]
+    check(said(rk.apps, None) == free and "not signed" in said(rk.check, None), "a site whose list isn't signed")
+    site_has.clear()
+    check(said(rk.apps, None) == free and "no list yet" in said(rk.check, None), "a site without a list")
+
+    def offline(name):
+        raise OSError("no route")
+    rk.on_site = offline
+    check("can't be reached" in (got := said(rk.apps, None)) and not got.startswith("refused") and said(rk.check, None).startswith("refused"), "no network: said")
+    rk.on_site = asked
+    knows(made[0])
+    check(signing() and sig.read_bytes() == once, "asked again: it is signed already")
     check(said(rl.check, site, before).startswith("releases/"), "the signature isn't taken for a file too many")
     doc.write_bytes(text)
     check("none of its signatures" in said(rk.check, doc), "another list with that signature: refused")
     signing()
-    check(len((site / "releases.sig").read_text().split()) == 2, "signed again: the list before keeps its signature beside it")
+    check(len(sig.read_text().split()) == 2, "signed again: the list before keeps its signature beside it")
     knows(made[1])
     if mac:
         security("delete-generic-password", "-a", rk.name_of(made[1]), "-s", rk.SERVICE, chain)
         check("none of RELEASE_KEYS is in this keychain" in signing(), "a key that this keychain hasn't: said")
         said_back = said(lambda: print(rk.store(rk.read_copy(two), chain)))
         check(made[1] in said_back and rk.name_of(made[1]) in signing(), "back from its copy: signs again")
-    (site / "releases.sig").unlink()
+    sig.unlink()
     signing([one])
     knows(made[0])
     a = said(rk.check, doc)
     knows(made[1])
     check(rk.name_of(made[0]) in a and (not mac or rk.name_of(made[1]) in said(rk.check, doc)), "signed with two: apps with either key take it")
+    knows(base64.b64encode(rk.SPKI_HEAD + b"\4" + b"\xff" * 64).decode(), made[0])
+    check("2 key(s)" in said(rk.apps, doc), "a key with // in it is no comment")
     knows("AAAA")
-    check("isn't a line of" in said(rk.apps), "a line that is no key: said")
+    check("isn't a line of" in said(rk.apps, doc), "a line that is no key: said")
 
 
 with tempfile.TemporaryDirectory() as tmp:

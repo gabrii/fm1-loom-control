@@ -78,12 +78,18 @@ internal class TestPackage(
         }
 
         /** The boot area and then the app, of which every third sector is this firmware's own. */
-        fun flashOf(identity: String, sectors: Int = SECTORS): ByteArray {
+        fun flashOf(identity: String, sectors: Int = SECTORS, build: Int? = null): ByteArray {
             val flash = noise(APP + sectors * SECTOR, 1)
             putBootloader(flash)
             for (i in 0 until sectors step 3) noise(SECTOR, identity.hashCode() + i).copyInto(flash, APP + i * SECTOR)
             // (its first 32 bytes are right, which the FM-1 reads with its own chip's key)
             le16(crc16(flash, APP + 2, APP + 32)).copyInto(flash, APP)
+            // (as SPOOL-8's own image has it, enciphered: the same way back)
+            build?.let { "SPOOL-8 build $it interface 1\u0000".encodeToByteArray() }?.let { text ->
+                val line = ByteArray(64).also { text.copyInto(it, 3) }
+                line.copyInto(flash, APP + 0x1240)
+                appBytes(flash, 0x1240, line.size)!!.copyInto(flash, APP + 0x1240)
+            }
             return flash.also { (identity + "\u0000").encodeToByteArray().copyInto(it, IDENTITY_AT) }
         }
 

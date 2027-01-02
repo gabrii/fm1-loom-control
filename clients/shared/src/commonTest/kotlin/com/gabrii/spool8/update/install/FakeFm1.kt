@@ -2,6 +2,7 @@ package com.gabrii.spool8.update.install
 
 import com.gabrii.spool8.FakeLoop
 import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.lcpFrame
 import com.gabrii.spool8.link.Fm1Frame
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
@@ -13,6 +14,7 @@ import com.gabrii.spool8.link.u16
 import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.link.u8
 import com.gabrii.spool8.link.unpack7
+import com.gabrii.spool8.protocol.LcpConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -37,6 +39,12 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     /** Where its update loader stops writing: where the firmware it came with ends. */
     var loadersEnd: Int = flash.size
+
+    /** What SPOOL-8 answers over its own link when it's asked what it runs. Null for LOOM-8, which is silent there. */
+    var ownWords: (() -> ByteArray)? = null
+
+    /** Said before each of its answers: messages of its own link, which aren't an install's. */
+    var chatter: ByteArray? = null
 
     // What it can do, and how it goes wrong
     var loadersName = "ota-FM-1_900"
@@ -110,6 +118,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     private fun say(message: ByteArray) {
         toApp.add(message)
+        chatter?.let { app?.hear(it) }
         cable(messages, message)?.let { if (transport == ActiveFm1Transport.USB) app?.hear(it) ?: onSaid(it) }
     }
 
@@ -125,6 +134,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
                     message.contentEquals(READER_HELLO) -> readerName?.takeIf { loader == null }?.let {
                         own.send(READER_HELLO.copyOf(6) + "$it\u0000https://words.json".encodeToByteArray() + 0xF7.toByte())
                     }
+                    message.size == 8 && message.copyOf(6).contentEquals(WHICH_VERSION) -> ownWords?.takeIf { loader == null }?.let { own.send(it()) }
                     else -> Fm1Frame.of(message)?.let { take(it) }
                 }
             }
@@ -335,6 +345,14 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
         val HS = bytes("F0003245000000407FF7")
         val HS_WHOLE = bytes("F00032450800004000 7E01F7".replace(" ", ""))
         private val READER_HELLO = bytes("F07D53520101F7")
+        private val WHICH_VERSION = bytes("F07D4C500121")
+
+        /** SPOOL-8's own words for what it runs, and what one from before them says to the question. */
+        fun versionMessage(version: String, build: Int, isCard: Boolean = false): ByteArray {
+            val texts = listOf("SPOOL-8", version).flatMap { text -> listOf(text.length) + text.map { it.code } }
+            return lcpFrame(LcpConstants.MSG_VERSION, 1, build and 0x7F, build shr 7, 1, if (isCard) 1 else 0, *texts.toIntArray())
+        }
+        val VERSION_REFUSED = lcpFrame(LcpConstants.MSG_ACK, 1, LcpConstants.CMD_VERSION, 2)
 
         /** As chip/ota.c says it, the flash's number after the name. */
         fun identityMessage(name: String): ByteArray =
