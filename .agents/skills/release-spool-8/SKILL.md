@@ -107,7 +107,7 @@ Before any app is built to be published (the APK, Google Play's bundle, TestFlig
 "$PYTHON" tools/release_key.py apps
 ```
 
-Follow the `build-android-apk` skill (`clients/android/app/build/outputs/apk/release/app-release.apk`). The user types the
+`clients/android/play.sh` and `clients/ios/testflight.sh` run it themselves. Follow the `build-android-apk` skill (`clients/android/app/build/outputs/apk/release/app-release.apk`). The user types the
 keystore password: start the signing command in a terminal tab **and open that tab for them** (`mcp__terminal__run_in_terminal`, then at once
 `mcp__ccd_view__show_pane` with `pane: "terminal"` and its `tab_id`). Before packaging, verify:
 - File timestamp is newer than the latest Kotlin edits.
@@ -196,6 +196,13 @@ A wrong word in the notes: the same command again with the new `NOTES`, which ch
 
 Between releases the first and the last command, with the last release's `VER` and without `NOTES`, publish a changed page or browser app alone. The packages in
 `app/build/` have to be that release's own: compare their sums with its `SHA256SUMS` first (their names differ).
+
+**The privacy page goes with the app.** `tools/installer_page/privacy.html` and the texts in `clients/android/play/README.md` say what this tree's app
+does: that it gets releases from gabrii.com, and that backups and projects stay on the device, out of Google's and Apple's backup. Only
+`tools/publish_installer.sh` puts the page on the site, whatever it's run for, a changed page between releases too. So as long as no APK and no
+TestFlight build with all of that is out, don't run it from a tree with that text, and once it is, publish the site on the same day, with that day in
+the page's "In force since", and only then change the Play listing. When an app keeps, sends or asks for something new, its text changes in the same pull
+request.
 
 Its Features page (`tools/installer_page/features.html`) lists what this fork adds to LOOM-8: bring it up to date with the README's
 "Differences From Upstream" and with this release's changes, and take out of "Fixes" what upstream has fixed since. When the look of
