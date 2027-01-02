@@ -1,0 +1,257 @@
+# COPY and PASTE between a synth track and the conductor, both ways: a step's notes are its chord there. A pattern takes
+# its length and SCALE along, a bar its steps one to one. Locks stay behind: under the same numbers the other has other
+# things (a synth's e2 is the conductor's KEY). Kits and throws still take neither
+wait 300
+master 0
+bpm 120
+projnew
+knob 3 player 0
+knob 3 brain 1
+# T2: C, then Am a beat on, in two bars of sixteenths, with a lock that would be the conductor's KEY
+pat 2 1 32
+notes 2 1 1 4 110 60 64 67
+notes 2 1 5 4 90 57 60 64
+chance 2 1 9 1:2
+lock 2 1 1 e2 7
+# the conductor: a chord of its own, with a lock on its KEY
+notes 9 1 3 4 100 62 65 69
+lock 9 1 3 e2 5
+track 2
+tap SEQ
+tap SEL
+row COPY PATTERN
+tap SEL
+track 9
+listen
+tap SEL
+row PASTE
+rowval PASTE = pattern
+tap SEL
+wait 40
+said some locks left out
+expect noteat 9 1 1 1 60
+expect noteat 9 1 1 3 67
+expect stepvel 9 1 1 110
+expect note 9 1 3 0
+expect note 9 1 5 57
+expect plen9 32
+expect lane 9 1 e2 0
+# undone: the chord it had, its lock, its length; and again
+undo
+wait 40
+expect note 9 1 1 0
+expect note 9 1 3 62
+expect lock 9 1 3 e2 5
+expect plen9 16
+redo
+wait 40
+expect note 9 1 1 60
+expect lane 9 1 e2 0
+# played: the sixteenths kept, the chord moves T3 a beat in, T4 is heard with it (HEAR), the key stays C
+pat 3 1 1
+notes 3 1 1 1 100 60
+knob 4 player 0
+knob 9 e4 4
+track 3
+tap PLAY
+wait 300
+expect step 9 3
+expect degree 0
+expect sounding 60
+wait 320
+expect step 9 5
+expect degree -2
+expect sounding 57
+expect heldnotes 4 57 60 64
+expect par9.e2 0
+tap PLAY
+# back: the conductor's progression, a step a beat, onto T4, which plays it as chords; the KEY lock stays on COND
+projnew
+notes 9 1 1 1 100 60 64 67
+notes 9 1 2 1 100 53 57 60
+lock 9 1 2 e2 5
+lock 4 1 4 cut 9
+knob 4 player 0
+knob 4 brain 0
+track 9
+tap SEL
+row COPY PATTERN
+tap SEL
+track 4
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said some locks left out
+expect noteat 4 1 2 2 57
+expect lane 4 1 e2 0
+expect lane 4 1 cut 0
+tap PLAY
+wait 200
+expect heldnotes 4 60 64 67
+wait 500
+expect step 4 1
+expect heldnotes 4 53 57 60
+tap PLAY
+# a bar: steps one to one, whatever each one's SCALE (T2's sixteenths are beats on COND), the pattern made long enough
+projnew
+notes 2 1 1 4 100 60 64 67
+notes 2 1 9 4 100 55 59 62
+lock 2 1 9 cut 20
+notes 9 1 2 4 100 62 65 69
+track 2
+tap SEL
+row COPY BAR
+tap SEL
+track 9
+tap OCT+
+expect bar 2
+listen
+tap SEL
+row PASTE
+rowval PASTE = bar
+tap SEL
+wait 40
+said some locks left out
+expect plen9 32
+expect note 9 1 2 62
+expect note 9 1 17 60
+expect noteat 9 1 25 3 62
+expect lane 9 1 cut 0
+undo
+wait 40
+expect plen9 16
+expect note 9 1 2 62
+expect note 9 1 17 0
+redo
+wait 40
+expect note 9 1 17 60
+tap OCT-
+tap SEL
+row COPY BAR
+tap SEL
+track 6
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said PASTED bar
+unsaid locks
+expect noteat 6 1 2 2 65
+expect plen6 16
+# a step, onto one held: added to what is there, its lock left; undone
+notes 2 1 3 4 100 72
+lock 2 1 3 cut 20
+track 2
+key w2 down
+tap SEL
+row COPY STEP
+tap SEL
+key w2 up
+track 9
+key w1 down
+listen
+tap SEL
+row PASTE STEP
+tap SEL
+key w1 up
+wait 40
+said PASTED some locks left out
+expect noteat 9 1 2 1 62
+expect noteat 9 1 2 4 72
+expect lane 9 1 cut 0
+undo
+wait 40
+expect noteat 9 1 2 4 0
+# no room for its notes either: that is what is said
+notes 2 1 4 4 100 60 64 67
+lock 2 1 4 cut 20
+track 2
+key w3 down
+tap SEL
+row COPY STEP
+tap SEL
+key w3 up
+track 9
+key w1 down
+listen
+tap SEL
+row PASTE STEP
+tap SEL
+key w1 up
+wait 40
+said STEP FULL
+unsaid locks
+undo
+wait 40
+# the locks alone: nothing there means the same, so refused, both ways
+key w1 down
+listen
+tap SEL
+row PASTE LOCKS ONLY
+tap SEL
+key w1 up
+wait 40
+said CAN'T PASTE on this track
+expect lane 9 1 cut 0
+lock 9 1 2 e3 4
+key w1 down
+tap SEL
+row COPY STEP
+tap SEL
+key w1 up
+track 2
+key w3 down
+listen
+tap SEL
+row PASTE LOCKS ONLY
+tap SEL
+key w3 up
+wait 40
+said CAN'T PASTE on this track
+expect lane 2 1 e3 0
+# a kit's and the throws' steps are something else: neither goes to the conductor, nor the conductor's there
+track 1
+tap SEL
+row COPY PATTERN
+tap SEL
+track 9
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said CAN'T PASTE a kit's pattern
+expect note 9 1 2 62
+tap SEL
+row COPY BAR
+tap SEL
+track 1
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said CAN'T PASTE on a kit
+track 10
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said CAN'T PASTE on this track
+expect note 10 1 2 0
+notes 10 1 1 4 100 3
+tap SEL
+row COPY PATTERN
+tap SEL
+track 9
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said CAN'T PASTE on this track
+expect note 9 1 2 62

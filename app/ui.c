@@ -1533,8 +1533,15 @@ static void step_wipe(int trk, int pt, int s)       /* step s empty, its lanes o
     memset(st, 0, sizeof *st);
     st->vel = 100;
 }
+/* between a synth track and the conductor the notes are pasted without the locks: under the same numbers each has other
+ * parameters (a synth's TP_E2 is the conductor's KEY) */
+static int locks_fit(int from, int to) { return (from == AUX_BRAIN) == (to == AUX_BRAIN); }
+static void locks_left(int from, int to, unsigned full)   /* (said: FULL when they fit, no lane was free) */
+{
+    say_no_bb(locks_fit(from, to) ? full : S_PASTED, S_SOME_LOCKS_LEFT_OUT);
+}
 /* the locks of step as (lanes L, track at, pattern ap) onto step s where it has none (snd: a kit's key's alone, 0xFF
- * all): 0 a lock found no lane free */
+ * all): 0 a lock left out (no lane free, or !locks_fit) */
 static int step_locks_add(int trk, int pt, int s, const lane_t *L, int n, int at, int ap, int as, int snd)
 {
     int ok = 1;
@@ -1542,11 +1549,11 @@ static int step_locks_add(int trk, int pt, int s, const lane_t *L, int n, int at
         const unsigned p = L[k].param;
         if (L[k].trk == at && L[k].pat == ap && lane_on(&L[k], as) && L[k].val[LV(as)] != LOCK_NONE && !lane_is_note(p) &&
             (snd == 0xFF || tp_dkey((int)p) == snd) && lane_val(pats.lane, NLANE, trk, pt, p, s) == LOCK_NONE)
-            ok &= step_val_put(trk, pt, p, s, L[k].val[LV(as)]);
+            ok &= locks_fit(at, trk) && step_val_put(trk, pt, p, s, L[k].val[LV(as)]);
     }
     return ok;
 }
-enum { ADD_OK, ADD_FULL, ADD_LANES };
+enum { ADD_OK, ADD_LANES, ADD_FULL };               /* (the worst is said: a lock left out, a note) */
 /* step `a` (its lanes in L, track at, pattern ap, step as) added to step s: the notes not there yet, and the locks where
  * it has none. A step with notes keeps its own velocity, length, nudge, chance and tricks; an empty one gets a's. A
  * kit's: the sound snd (0xFF: all of them), each with its own velocity, pitch, chance and tricks */
@@ -1605,7 +1612,7 @@ static int step_add(int trk, int pt, int s, const step_t *a, const lane_t *L, in
                 hit_put(trk, pt, s, (int)k, &h) != HIT_OK)
                 r = ADD_LANES;
         }
-    if (!step_locks_add(trk, pt, s, L, n, at, ap, as, whole ? 0xFF : snd))
+    if (!step_locks_add(trk, pt, s, L, n, at, ap, as, whole ? 0xFF : snd) && r == ADD_OK)
         r = ADD_LANES;
     return r;
 }
@@ -1671,7 +1678,7 @@ static void mv_said(int r, const char *did, const char *what)
     if (r == ADD_FULL)
         say_no_bb(S_STEP_FULL, S_N_4_NOTES_AT_MOST);
     else if (r == ADD_LANES)
-        say_no_bb(S_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
+        locks_left(smv.copy ? smv.strk : sel_trk(), sel_trk(), S_LOCKS_FULL);
     else
         say(did, what);
 }
@@ -5607,9 +5614,10 @@ static void act_clear_locks(void)
     pattern_clear_locks(pats.lane, sel_trk(), cur_pat(sel_trk()));
     mark_dirty();
 }
-/* a track's kind for PASTE: the synth tracks share one, a kit, each aux track its own (each reads a step's notes its way) */
-static int pat_kind(int trk) { return is_drum(trk) ? NSEQT : trk < NTRK ? 0 : trk; }
-/* copy pattern steps and lanes from (st, sp) to (dt, dp); returns 1 if any lane ran out of room */
+/* a track's kind for PASTE: the synth tracks and the conductor share one (a step's notes, a chord there), a kit, each
+ * other aux track its own (each reads a step's notes its way) */
+static int pat_kind(int trk) { return is_drum(trk) ? NSEQT : trk <= AUX_BRAIN ? 0 : trk; }
+/* copy pattern steps and lanes from (st, sp) to (dt, dp); returns 1 if any lane was left out (no room, or !locks_fit) */
 __attribute__((noinline))
 static int pat_copy_lanes(int st, int sp, int dt, int dp)
 {
@@ -5621,7 +5629,7 @@ static int pat_copy_lanes(int st, int sp, int dt, int dp)
             lclear(k);
     for (int k = 0; k < NLANE; k++)
         if (pats.lane[k].used && pats.lane[k].trk == st && pats.lane[k].pat == sp) {
-            int d = lalloc(dt, dp, pats.lane[k].param, lane_page(&pats.lane[k]) * PAGE_STEPS);
+            int d = locks_fit(st, dt) ? lalloc(dt, dp, pats.lane[k].param, lane_page(&pats.lane[k]) * PAGE_STEPS) : -1;
             if (d >= 0)
                 memcpy(pats.lane[d].val, pats.lane[k].val, PAGE_STEPS);
             else
@@ -5645,7 +5653,7 @@ static void act_paste_pat(void)
     full = pat_copy_lanes(clip_trk, clip_pat, trk, pt);
     mark_dirty();
     if (full)
-        say_no_bb(S_PASTED_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
+        locks_left(clip_trk, trk, S_PASTED_LOCKS_FULL);
     else
         say_bb(S_PASTED, S_PATTERN_2);
 }
@@ -5674,7 +5682,7 @@ static void act_paste(int locks_only)
 {
     int trk = sel_trk(), pt = cur_pat(trk), ok = 1;
     ui.held_used = 1;                            /* (a step held: its release writes nothing) */
-    if (pat_kind(clip_trk) != pat_kind(trk)) {
+    if (pat_kind(clip_trk) != pat_kind(trk) || (locks_only && !locks_fit(clip_trk, trk))) {
         say_no_bb(S_CAN_T_PASTE, is_drum(clip_trk) ? S_A_KIT_S_STEPS : is_drum(trk) ? S_ON_A_KIT : S_ON_THIS_TRACK);
         return;
     }
@@ -5698,7 +5706,7 @@ static void act_paste(int locks_only)
         ok = paste_steps(trk, pt, 0, 0, NSTEP, 1);
     mark_dirty();
     if (!ok)
-        say_no_bb(S_PASTED_LOCKS_FULL, S_SOME_LOCKS_LEFT_OUT);
+        locks_left(clip_trk, trk, S_PASTED_LOCKS_FULL);
     else
         say_bb(S_PASTED, locks_only ? S_LOCKS : clip_kind == CK_BAR ? S_BAR_3 : S_STEP_2);
 }
