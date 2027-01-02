@@ -1145,12 +1145,41 @@ static int set_put(void *ctx, const uint8_t *p, uint32_t n)
         io_buf[o->fill++] = *p++;
     return 0;
 }
+/* FOLLOWS "chord" and tartan's CHORD "notes" are not in LOOM-8: it opens a project that has them with their defaults
+ * ("diatonic", "major") in their place, and saves those. So which of T1-T8 have them is also in WEAVE's par[], after the
+ * chord pads' bytes (pages.c pad_fol), where LOOM-8 keeps what it finds: back from there, a track still at that default
+ * has its own again. A project with neither has nothing there, the bytes LOOM-8 would save */
+#define OWN_MODES 0xA4u
+enum { OWN_CHORD = 1, OWN_NOTES = 2 };
+_Static_assert((NTRK + 1) * 16 + 2 * NTRK <= TP_DRUMX0 - TP_DRUM0, "the modes of SPOOL-8's own: within a kit's keys");
+static uint8_t *own_modes(int t) { return &proj.trk[AUX_WEAVE].par[TP_DRUM0 + (NTRK + 1) * 16 + NTRK + t]; }
+static void own_modes_note(void)                  /* before a save */
+{
+    for (int t = 0; t < NTRK; t++) {
+        const uint8_t *p = proj.trk[t].par;
+        const uint32_t m = (p[TP_BRAIN] == BM_CHORD ? OWN_CHORD : 0u) | (p[TP_ENGINE] == EG_TARTAN && p[TP_E1] == TT_NOTES ? OWN_NOTES : 0u);
+        if (m || *own_modes(t) / 4u == OWN_MODES / 4u)
+            *own_modes(t) = (uint8_t)(m ? OWN_MODES | m : 0u);
+    }
+}
+static void own_modes_back(void)                  /* after a load */
+{
+    for (int t = 0; t < NTRK; t++) {
+        uint8_t *p = proj.trk[t].par;
+        const uint32_t m = *own_modes(t) / 4u == OWN_MODES / 4u ? *own_modes(t) : 0u;
+        if ((m & OWN_CHORD) && p[TP_BRAIN] == tp_info_par(TP_BRAIN, p)->def)
+            p[TP_BRAIN] = BM_CHORD;
+        if ((m & OWN_NOTES) && p[TP_ENGINE] == EG_TARTAN && p[TP_E1] == tp_info_par(TP_E1, p)->def)
+            p[TP_E1] = TT_NOTES;
+    }
+}
 /* proj into io_buf as the settings object: its size, or -1 (the tracks do not pack into one object: never seen;
  * a project of eight kits with every knob of every key random packs into about two thirds of it) */
 static int settings_pack(void)
 {
     set_out_t o = {SET_HDR + 4u};
     lz_sink_t sink = {set_put, &o};
+    own_modes_note();
     for (uint32_t i = 0; i < SET_HDR; i++)
         io_buf[i] = ((const uint8_t *)&proj)[i];
     if (lz_compress((const uint8_t *)proj.trk, SET_TRK, &sink))
@@ -1303,6 +1332,7 @@ int project_load(int slot)
         stored_hash[OBJ_SLOT(slot, 0)] = hash_of(io_buf, (uint32_t)n);
     if (settings_unpack(n) == 0 && settings_valid(&proj)) {
         load_format = (uint8_t)proj.format;
+        own_modes_back();
         proj.format = PROJ_FORMAT;                    /* (an older one migrated: saved as this format next) */
         if (load_format < 13u)                        /* (before 13 the conductor's LFO slots held a knit's defaults:
                                                        * the shared LFO from its start) */
