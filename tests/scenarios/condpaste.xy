@@ -166,7 +166,7 @@ undo
 wait 40
 expect noteat 9 1 2 4 0
 # no room for its notes either: that is what is said
-notes 2 1 4 4 100 60 64 67
+notes 2 1 4 4 100 72 74 76 77 79 81
 lock 2 1 4 cut 20
 track 2
 key w3 down
@@ -182,8 +182,9 @@ row PASTE STEP
 tap SEL
 key w1 up
 wait 40
-said STEP FULL
+said STEP FULL some notes left out
 unsaid locks
+expect noteat 9 1 2 8 79
 undo
 wait 40
 # the locks alone: nothing there means the same, so refused, both ways
@@ -255,3 +256,131 @@ tap SEL
 wait 40
 said CAN'T PASTE on this track
 expect note 9 1 2 62
+# a step of five to eight notes (packed in its four bytes) goes over and back the same: a pattern
+projnew
+knob 4 player 0
+knob 4 brain 0
+knob 9 e4 4
+knob 3 player 0
+knob 3 brain 1
+pat 3 1 1
+notes 3 1 1 1 100 60
+pat 2 1 16 4
+notes 2 1 1 1 110 60 64 67 71 74
+notes 2 1 2 1 90 48 52 55 59 62 65 69 72
+notes 2 1 3 1 100 57 60 64 67 71 74
+track 2
+tap SEL
+row COPY PATTERN
+tap SEL
+track 9
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said PASTED pattern
+unsaid locks
+expect noteat 9 1 1 1 60
+expect noteat 9 1 1 5 74
+expect noteat 9 1 1 6 0
+expect stepvel 9 1 1 110
+expect noteat 9 1 2 1 48
+expect noteat 9 1 2 2 52
+expect noteat 9 1 2 3 55
+expect noteat 9 1 2 4 59
+expect noteat 9 1 2 5 62
+expect noteat 9 1 2 6 65
+expect noteat 9 1 2 7 69
+expect noteat 9 1 2 8 72
+expect noteat 9 1 3 6 74
+# played: HEAR's track has every note, the chord's lowest moves T3
+track 4
+tap PLAY
+wait 150
+expect chordon 60 64 67 71 74
+expect degree 0
+wait 500
+expect chordon 48 52 55 59 62 65 69 72
+track 3
+wait 450
+expect degree -2
+expect sounding 57
+tap PLAY
+wait 300
+# a bar back, onto T5's second
+track 9
+tap SEQ
+tap SEL
+row COPY BAR
+tap SEL
+track 5
+tap OCT+
+expect bar 2
+listen
+tap SEL
+row PASTE
+tap SEL
+wait 40
+said PASTED bar
+expect noteat 5 1 17 1 60
+expect noteat 5 1 17 5 74
+expect noteat 5 1 17 6 0
+expect noteat 5 1 18 1 48
+expect noteat 5 1 18 2 52
+expect noteat 5 1 18 3 55
+expect noteat 5 1 18 4 59
+expect noteat 5 1 18 5 62
+expect noteat 5 1 18 6 65
+expect noteat 5 1 18 7 69
+expect noteat 5 1 18 8 72
+expect noteat 5 1 19 6 74
+# a step: onto an empty one the same; onto one with a note, what still fits, and the rest said
+tap OCT-
+track 2
+key w1 down
+tap SEL
+row COPY STEP
+tap SEL
+key w1 up
+track 9
+notes 9 1 6 1 100 50
+key w4 down
+key w5 down
+listen
+tap SEL
+row Paste to steps
+tap SEL
+key w5 up
+key w4 up
+wait 40
+said STEP FULL some notes left out
+expect noteat 9 1 5 1 48
+expect noteat 9 1 5 2 52
+expect noteat 9 1 5 3 55
+expect noteat 9 1 5 4 59
+expect noteat 9 1 5 5 62
+expect noteat 9 1 5 6 65
+expect noteat 9 1 5 7 69
+expect noteat 9 1 5 8 72
+expect noteat 9 1 6 1 48
+expect noteat 9 1 6 2 50
+expect noteat 9 1 6 8 69
+# and back
+key w4 down
+tap SEL
+row COPY STEP
+tap SEL
+key w4 up
+track 6
+key w0 down
+listen
+tap SEL
+row PASTE STEP
+tap SEL
+key w0 up
+wait 40
+said PASTED step
+expect noteat 6 1 1 1 48
+expect noteat 6 1 1 5 62
+expect noteat 6 1 1 8 72
