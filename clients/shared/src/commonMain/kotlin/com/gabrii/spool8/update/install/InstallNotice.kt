@@ -27,15 +27,33 @@ enum class InstallNotice(val text: String) {
 
     /** There is nothing to save: an FM-1 in its update mode gives nothing. */
     FINISHES("An install on this FM-1 was cut off. This one carries on with it."),
+
+    /** This one isn't what it waits for, and is refused. */
+    CANT_FINISH("The install that was cut off on this FM-1 was of another edition or firmware, and only that one can finish it."),
+
+    /** For the person to say which it was ([InstallProblem.WHICH_CUT_OFF]). */
+    MAY_NOT_FINISH(
+        "An install on this FM-1 was cut off, and nothing here tells which. Only the same firmware can finish it: with another " +
+            "one the FM-1 may not start again.",
+    ),
     ;
 
     companion object {
-        /** For SPOOL-8 [version], "0.48", as [edition] on an FM-1 that runs [now]. */
-        fun of(now: Fm1Firmware, edition: MirrorEdition, version: String): InstallNotice {
+        /**
+         * For SPOOL-8 [version], "0.48", as [edition] on an FM-1 that runs [now], or in its update mode is [waiting] for
+         * something ([findWaitingInstall]). Null while it isn't known which edition runs, as over Bluetooth: what is lost depends
+         * on it, and the cable tells.
+         */
+        fun of(now: Fm1Firmware, edition: MirrorEdition, version: String, waiting: WaitingInstall? = null): InstallNotice? {
             val isLooms = now.maker == FirmwareMaker.SPOOL8 || (now.maker == FirmwareMaker.FM1_BASE && now.edition != null)
             return when {
-                now.isUpdating -> FINISHES
+                now.isUpdating -> when {
+                    waiting?.appEnd == null -> MAY_NOT_FINISH
+                    waiting.edition == edition -> FINISHES
+                    else -> CANT_FINISH
+                }
                 !isLooms -> OTHER_FIRMWARE
+                now.edition == null -> null
                 now.edition == MirrorEdition.STANDARD && edition == MirrorEdition.SD_CARD -> ERASES_STANDARD
                 now.edition == MirrorEdition.SD_CARD && edition == MirrorEdition.STANDARD -> ERASES_CARD
                 now.version != null && (LoomIdentity.compare(now.version, version) ?: 0) > 0 -> OLDER

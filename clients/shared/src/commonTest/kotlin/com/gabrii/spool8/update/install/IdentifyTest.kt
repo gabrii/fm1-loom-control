@@ -134,6 +134,23 @@ class IdentifyTest {
         assertEquals(InstallNotice.ERASES_CARD, notice(card, MirrorEdition.STANDARD, "0.49"))
         assertEquals(InstallNotice.OTHER_FIRMWARE, notice(Fm1Firmware(FirmwareMaker.FM1_BASE, "X0X", "1.1"), MirrorEdition.STANDARD))
         assertEquals(InstallNotice.OTHER_FIRMWARE, notice(Fm1Firmware(FirmwareMaker.MVAVE, "M-VAVE's firmware", "V15"), MirrorEdition.STANDARD))
-        assertEquals(InstallNotice.FINISHES, notice(Fm1Firmware(FirmwareMaker.FM1_BASE, "ota-FM-1_900", isUpdating = true), MirrorEdition.STANDARD))
+        // (over Bluetooth nothing says which edition it is, and so what is lost)
+        for (edition in MirrorEdition.entries) assertNull(notice(standard.copy(edition = null), edition))
+
+        val loader = Fm1Firmware(FirmwareMaker.FM1_BASE, "ota-FM-1_900", isUpdating = true)
+        fun finishes(edition: MirrorEdition, end: Int?) = InstallNotice.of(loader, edition, "0.48", WaitingInstall(end, null))
+        assertEquals(InstallNotice.MAY_NOT_FINISH, notice(loader, MirrorEdition.STANDARD))
+        assertEquals(InstallNotice.MAY_NOT_FINISH, finishes(MirrorEdition.STANDARD, null))
+        assertEquals(InstallNotice.FINISHES, finishes(MirrorEdition.STANDARD, 0x97000))
+        assertEquals(InstallNotice.FINISHES, finishes(MirrorEdition.SD_CARD, 0xAD000))
+        assertEquals(InstallNotice.CANT_FINISH, finishes(MirrorEdition.SD_CARD, 0x97000))
+        assertEquals(InstallNotice.CANT_FINISH, finishes(MirrorEdition.STANDARD, 0xAD000))
+        assertEquals("an older LOOM-8's, or M-VAVE's", InstallNotice.CANT_FINISH, finishes(MirrorEdition.STANDARD, 0x93000))
+    }
+
+    @Test
+    fun anotherDevicesLoaderIsNoInstallOfOurs() {
+        val found = identified(fm1("FM-1_10004700").also { it.loader = "ota-SMC-PAD_012" })!!
+        assertEquals(Fm1Firmware(FirmwareMaker.OTHER, "ota-SMC-PAD_012", identity = "ota-SMC-PAD_012"), found)
     }
 }

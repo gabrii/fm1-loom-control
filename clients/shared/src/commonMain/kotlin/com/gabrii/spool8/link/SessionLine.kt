@@ -16,6 +16,7 @@ internal class SessionLine(
     private val write: (ByteArray) -> Unit,
     /** Looks for the FM-1 again: one that couldn't be opened as it came back isn't told of twice. */
     private val look: () -> Unit = {},
+    private val count: () -> Int = { 1 },
 ) : Fm1Line {
     private val heard = ArrayDeque<ByteArray>()
     private var waiting: CancellableContinuation<Unit>? = null
@@ -28,6 +29,7 @@ internal class SessionLine(
     private var isClosed = false
 
     override val transport: ActiveFm1Transport get() = now()
+    override val fm1s: Int get() = count()
     override fun nowMs(): Long = loop.nowMs()
 
     override fun send(message: ByteArray) {

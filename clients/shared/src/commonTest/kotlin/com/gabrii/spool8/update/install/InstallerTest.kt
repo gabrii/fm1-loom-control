@@ -6,14 +6,21 @@ import com.gabrii.spool8.assertFalse
 import com.gabrii.spool8.assertNull
 import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.link.Fm1Frame
+import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.link.LoopDispatcher
+import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.sha256
+import com.gabrii.spool8.link.u32
 import com.gabrii.spool8.mirror.MirrorEdition
 import kotlin.test.Test
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+/** Where a read is, or what answers one. */
+private fun placeOf(message: ByteArray): Long? = Fm1Frame.of(message)?.takeIf { it.cmd == 0x30 }?.body?.u32(1)
 
 /** An install over a fake FM-1 ([FakeFm1]), with everything that goes wrong on the way. */
 class InstallerTest {
@@ -24,13 +31,40 @@ class InstallerTest {
     private val told = mutableListOf<InstallProgress>()
     private var ended: Result<Installed>? = null
 
+    /** What the app remembers, and the order it did it in among what the FM-1 heard. */
+    private val memory = object : BegunInstalls {
+        var begun: BegunInstall? = null
+        val written = mutableListOf<BegunInstall?>()
+        var isBroken = false
+        override suspend fun read() = if (isBroken) error("no files") else begun
+        override suspend fun write(begun: BegunInstall?) {
+            if (isBroken) error("no files")
+            this.begun = begun
+            written.add(begun)
+        }
+    }
+    private var isChosen = false
+    private var onTold: (InstallProgress) -> Unit = {}
+
     private fun begin(fm1: FakeFm1, file: TestPackage = new, resources: ByteArray? = wavetables, canSendLong: Boolean = true): Job {
         ended = null
         told.clear()
-        val installer = Installer(packages.getOrPut(file) { FirmwarePackage.of(file.file) }, resources?.let(FirmwareResources::of), canSendLong) { told.add(it) }
+        val firmware = packages.getOrPut(file) { FirmwarePackage.of(file.file) }
+        val installer = Installer(firmware, resources?.let(FirmwareResources::of), memory, isChosen, canSendLong) {
+            told.add(it)
+            onTold(it)
+        }
         val line = fm1.line(fm1.transport)
         return CoroutineScope(LoopDispatcher(loop)).launch { ended = runCatching { installer.run(line) } }
     }
+
+    /** Goes on until [isThere], in steps of 10 ms. */
+    private fun runUntil(isThere: () -> Boolean) {
+        repeat(6_000) { if (isThere()) return else loop.run(10) }
+        error("it never was")
+    }
+
+    private fun isRestarting() = told.lastOrNull()?.step == InstallStep.RESTARTING_TO_UPDATE
 
     private fun install(fm1: FakeFm1, file: TestPackage = new, resources: ByteArray? = wavetables, canSendLong: Boolean = true): Result<Installed> {
         begin(fm1, file, resources, canSendLong)
@@ -96,6 +130,7 @@ class InstallerTest {
         // M-VAVE's own loader is never asked for a fast install, and its firmware has no resources
         val stock = TestPackage("FM-1_017", loader = TestPackage.updateLoader("M-VAVE"))
         fm1.loadersName = "ota-FM-1_017"
+        fm1.isLoaderForeign = true
         fm1.tellsAllAfter = null
         fm1.toFm1.clear()
         checkInstalled(fm1, install(fm1, stock, resources = null), stock)
@@ -132,10 +167,14 @@ class InstallerTest {
             val fm1 = FakeFm1(loop, runs = "FM-1_015")
             fm1.loader = name
             fm1.isLoaderFast = false
+            fm1.isLoaderForeign = true
             fm1.tellsAllAfter = null
+            isChosen = false
             assertEquals(InstallProblem.FOREIGN_LOADER, install(fm1).problem())
-            assertTrue("only asked what it runs", fm1.toFm1.all { it.contentEquals(FakeFm1.HS) })
             val stock = TestPackage("FM-1_017", loader = TestPackage.updateLoader("M-VAVE"))
+            assertEquals("nobody knows which", InstallProblem.WHICH_CUT_OFF, install(fm1, stock, resources = null).problem())
+            assertTrue("only asked what it runs", fm1.toFm1.all { it.contentEquals(FakeFm1.HS) })
+            isChosen = true
             checkInstalled(fm1, install(fm1, stock, resources = null), stock)
         }
     }
@@ -233,7 +272,310 @@ class InstallerTest {
     fun anotherModel() {
         val fm1 = FakeFm1(loop, runs = "FM-1_10004700", model = "FM-2")
         assertEquals(InstallProblem.NOT_AN_FM1, install(fm1).problem())
+        for (loader in listOf("ota-SMC-PAD_012", "ota-SMC-PAD_900", "OTA-XX1_015", "ota-LOOM_1")) {
+            fm1.loader = loader
+            assertEquals(loader, InstallProblem.NOT_AN_FM1, install(fm1).problem())
+        }
         assertFalse(fm1.toFm1.any { it.contentEquals(UPGRADE) })
+        val shouting = waiting(new).apply { loader = "OTA-FM-1_900" }
+        checkInstalled(shouting, install(shouting))
+    }
+
+    // An install that was cut off, and another firmware than that one
+
+    /** As the two editions': this one's app ends later, and its loader writes as far. */
+    private val longer = TestPackage("FM-1_16004800", flash = TestPackage.flashOf("FM-1_16004800", sectors = 11), resources = wavetables)
+
+    private fun waiting(end: TestPackage, isFast: Boolean = true) = FakeFm1(loop, runs = "FM-1_10004700").apply {
+        loader = "ota-FM-1_900"
+        loadersEnd = end.flash.size
+        isLoaderFast = isFast
+    }
+
+    @Test
+    fun whereAWaitingLoaderEndsIsFoundWithoutAWrite() {
+        for (isFast in listOf(true, false)) for (end in listOf(0x5000, 0x93000, 0x97000, 0xA9000, 0xAD000, 0xFF000, 0x100000)) {
+            val fm1 = waiting(new, isFast)
+            fm1.loadersEnd = end
+            val before = fm1.flash
+            var found: Result<WaitingInstall?>? = null
+            val line = fm1.line()
+            val began = loop.nowMs()
+            var took = 0L
+            CoroutineScope(LoopDispatcher(loop)).launch {
+                found = runCatching { findWaitingInstall(line, memory) }
+                took = loop.nowMs() - began
+            }
+            loop.run(300_000)
+            assertEquals("fast $isFast", end, found!!.getOrThrow()?.appEnd)
+            assertTrue("in $took ms", took < 1_500)
+            assertTrue("nothing was written", fm1.flash === before)
+            val served = fm1.toFm1.filter { FakeFm1.commandOf(it) == 0x30 }
+            assertTrue("no more than the header and one wrong piece of 32 bytes", served.size <= 11 * 3 && served.all { it.size < 620 })
+        }
+        // (and none that waits for nothing)
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        var found: Result<WaitingInstall?>? = null
+        val line = fm1.line()
+        CoroutineScope(LoopDispatcher(loop)).launch { found = runCatching { findWaitingInstall(line, memory) } }
+        loop.run(30_000)
+        assertNull(found!!.getOrThrow())
+        assertFalse(fm1.toFm1.any { it.contentEquals(UPGRADE) })
+    }
+
+    @Test
+    fun anotherEditionsPackageIsRefusedByAWaitingLoaderAndTheRightOneFinishes() {
+        for (isFast in listOf(true, false)) for ((its, other) in listOf(new to longer, longer to new)) {
+            val fm1 = waiting(its, isFast)
+            val before = fm1.flash
+            val result = install(fm1, other)
+            assertEquals(InstallProblem.OTHER_CUT_OFF, result.problem())
+            assertTrue((result.exceptionOrNull() as InstallException).isInUpdateMode)
+            assertTrue("nothing was written", fm1.flash === before)
+            assertEquals("ota-FM-1_900", fm1.loader)
+            assertEquals("and nothing is remembered of it", emptyList<BegunInstall?>(), memory.written)
+            checkInstalled(fm1, install(fm1, its), its)
+            memory.written.clear()
+        }
+    }
+
+    @Test
+    fun theOneToInstallInsteadIsNamed() {
+        for ((end, edition) in listOf(0x97000 to MirrorEdition.STANDARD, 0xAD000 to MirrorEdition.SD_CARD, 0x93000 to null)) {
+            val error = install(waiting(new).apply { loadersEnd = end }).exceptionOrNull() as InstallException
+            assertEquals(edition, error.edition)
+            val its = when (edition) {
+                MirrorEdition.STANDARD -> "Only the standard SPOOL-8 can finish it"
+                MirrorEdition.SD_CARD -> "Only SPOOL-8 SD can finish it"
+                null -> "of another firmware"
+            }
+            assertTrue(error.message!!, its in error.message!!)
+        }
+    }
+
+    /** Without that question, or if it's ever wrong: the fast install's own number stops it, and no harm is done. */
+    @Test
+    fun aLoaderThatComparesAnotherNumberOfSectorsIsStopped() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        begin(fm1, longer)
+        runUntil(::isRestarting)
+        fm1.loadersEnd = new.flash.size
+        loop.run(900_000)
+        assertEquals(InstallProblem.OTHER_CUT_OFF, ended!!.problem())
+        assertEquals("ota-FM-1_900", fm1.loader)
+        checkInstalled(fm1, install(fm1))
+    }
+
+    @Test
+    fun whatWasBegunIsRememberedFromJustBeforeTheLoaderUntilTheNewFirmwareRuns() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        val firmware = FirmwarePackage.of(new.file)
+        val its = BegunInstall("FM-1_10004800", MirrorEdition.STANDARD, "0.48", new.flash.size, firmware.sha256)
+        fm1.cable = { _, m ->
+            val isStaged = placeOf(m) == STAGED
+            if (isStaged && FakeFm1.commandOf(m) == 0x30 && m.size > 25) assertEquals("before the answer to it", its, memory.begun)
+            if (FakeFm1.commandOf(m) == 0x30 && !isStaged && fm1.loader == null) assertNull("not earlier", memory.begun)
+            m
+        }
+        checkInstalled(fm1, install(fm1))
+        assertEquals(listOf(its, null), memory.written)
+
+        // cut off: it stays. And an app without its files installs all the same
+        val cut = FakeFm1(loop, runs = "FM-1_10004700")
+        cut.cable = { _, m -> if (cut.loader != null && m.size > 4_096) null.also { cut.unplug() } else m }
+        assertEquals(InstallProblem.LOST, install(cut).problem())
+        assertEquals(its, memory.begun)
+        memory.isBroken = true
+        cut.cable = { _, m -> m }
+        cut.plug()
+        checkInstalled(cut, install(cut))
+        checkInstalled(FakeFm1(loop, runs = "FM-1_10004700").also { ended = install(it) }, ended!!)
+    }
+
+    @Test
+    fun aLoaderThatCantBeAskedGetsWhatWasBegun() {
+        fun strange() = waiting(new).apply { isLoaderForeign = true }
+        assertEquals(InstallProblem.WHICH_CUT_OFF, install(strange()).problem())
+        memory.begun = BegunInstall("FM-1_16004800", MirrorEdition.SD_CARD, "0.48", longer.flash.size, "")
+        assertEquals(InstallProblem.OTHER_CUT_OFF, install(strange()).problem())
+        memory.begun = BegunInstall("FM-1_10004700", MirrorEdition.STANDARD, "0.47", new.flash.size, "")
+        strange().let { checkInstalled(it, install(it)) }
+        memory.begun = null
+        isChosen = true
+        strange().let { checkInstalled(it, install(it)) }
+        // (the FM-1 knows better than either)
+        memory.begun = BegunInstall("FM-1_10004700", MirrorEdition.STANDARD, "0.47", new.flash.size, "")
+        assertEquals(InstallProblem.OTHER_CUT_OFF, install(waiting(longer)).problem())
+    }
+
+    // More than one FM-1, an app that sleeps, words that get lost
+
+    @Test
+    fun withTwoFm1sNothingBegins() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        fm1.fm1s = 2
+        assertEquals(InstallProblem.MORE_THAN_ONE, install(fm1).problem())
+        assertEquals(0, fm1.messages)
+        // and one that is plugged in on the way isn't taken for the first
+        fm1.fm1s = 1
+        begin(fm1)
+        runUntil(::isRestarting)
+        fm1.fm1s = 2
+        loop.run(900_000)
+        assertEquals(InstallProblem.MORE_THAN_ONE, ended!!.problem())
+        assertTrue((ended!!.exceptionOrNull() as InstallException).isInUpdateMode)
+        fm1.fm1s = 1
+        checkInstalled(fm1, install(fm1))
+    }
+
+    /** An app with a clock of its own, which stops with it, as on a phone. */
+    private inner class Phone(private val fm1s: FakeLoop, private val fm1: FakeFm1) {
+        private val clock = FakeLoop()
+        private val line = SessionLine(clock, LineUse.ALONE, { fm1.transport }, fm1::hear)
+        var isAsleep = false
+        var result: Result<Installed>? = null
+
+        /** Messages that come meanwhile are there when it wakes up, or lost. */
+        var isKept = false
+
+        fun begin() {
+            fm1.onSaid = { if (!isAsleep || isKept) line.hear(it) }
+            fm1.onLinkChanged = line::onLinkChanged
+            val installer = Installer(FirmwarePackage.of(new.file), FirmwareResources.of(wavetables), memory, canSendLong = true)
+            CoroutineScope(LoopDispatcher(clock)).launch { result = runCatching { installer.run(line) } }
+        }
+
+        fun runUntil(isThere: () -> Boolean) {
+            repeat(12_000) {
+                if (isThere()) return
+                clock.run(10)
+                fm1s.run(10)
+            }
+            error("it never was")
+        }
+    }
+
+    @Test
+    fun anAppThatWasSuspendedWhileItWroteGoesOn() {
+        for (isKept in listOf(true, false)) {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            val phone = Phone(loop, fm1)
+            phone.isKept = isKept
+            phone.begin()
+            fm1.cable = { _, m -> m.also { if (m.size > 4_096) phone.isAsleep = true }.takeIf { !phone.isAsleep } }
+            phone.runUntil { phone.isAsleep }
+            fm1.cable = { _, m -> m }
+            loop.run(600_000)
+            assertEquals("ota-FM-1_900", fm1.loader)
+            phone.isAsleep = false
+            phone.runUntil { phone.result != null }
+            checkInstalled(fm1, phone.result!!)
+        }
+    }
+
+    /** The FM-1 still asks for the bytes that the closed app was to give it. */
+    @Test
+    fun anAppThatWasClosedAndOpenedAtOnceGoesOn() {
+        for (ms in listOf(10L, 3_000L, 14_000L)) {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            val closed = Phone(loop, fm1)
+            closed.begin()
+            fm1.cable = { _, m -> m.takeIf { m.size < 4_096 } }
+            closed.runUntil { fm1.toFm1.any { it.size > 4_096 } }
+            closed.isAsleep = true
+            fm1.cable = { _, m -> m }
+            loop.run(ms)
+            checkInstalled(fm1, install(fm1))
+        }
+    }
+
+    @Test
+    fun anAppThatSleptWhileItWroteGoesOn() {
+        for (canSendLong in listOf(true, false)) for (asleep in listOf(4_000L, 21_000L)) {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            val large = if (canSendLong) 4_096 else 512
+            var since = Long.MAX_VALUE
+            var progress = 0f
+            fm1.cable = { _, m ->
+                if (since == Long.MAX_VALUE && fm1.loader != null && fm1.toFm1.takeLast(3).count { it.size > large } >= 2) {
+                    since = loop.nowMs()
+                    progress = told.last().progress
+                }
+                m.takeIf { loop.nowMs() < since || loop.nowMs() - since > asleep }
+            }
+            begin(fm1, canSendLong = canSendLong)
+            runUntil { since != Long.MAX_VALUE }
+            var back = 0L
+            onTold = { if (back == 0L) back = loop.nowMs() }
+            loop.run(900_000)
+            onTold = {}
+            checkInstalled(fm1, ended!!)
+            assertTrue("$asleep: after ${back - since} ms", back - since < asleep + 26_000)
+            val writing = told.filter { it.step == InstallStep.WRITING }.map { it.progress }
+            assertTrue(writing.max() >= progress)
+            assertEquals("never back", writing.sorted(), writing)
+        }
+    }
+
+    @Test
+    fun aLoaderThatBeginsAgainAndAgainGetsNoFurther() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        fm1.cable = { _, m -> m.takeIf { it.size < 4_096 } }
+        val began = loop.nowMs()
+        var took = 0L
+        begin(fm1).invokeOnCompletion { took = loop.nowMs() - began }
+        loop.run(900_000)
+        assertEquals(InstallProblem.STOPPED, ended!!.problem())
+        assertTrue("$took ms", took < 130_000)
+        fm1.cable = { _, m -> m }
+        checkInstalled(fm1, install(fm1))
+    }
+
+    @Test
+    fun theAnswerToItsLastQuestionLost() {
+        for (last in listOf(STAGED, WRITTEN)) for (times in 1..12) {
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            var left = times
+            fm1.cable = { _, m -> if (left > 0 && m.size in 26..40 && placeOf(m) == last && m === fm1.toFm1.last()) null.also { left-- } else m }
+            val result = install(fm1)
+            if (last == STAGED && times == 12) {
+                // (it asked four times three times, gave up and plays on)
+                assertEquals(InstallProblem.NO_LOADER, result.problem())
+                assertEquals(InstallProblem.NO_LOADER.unchanged, result.exceptionOrNull()?.message)
+                assertEquals("FM-1_10004700", fm1.runs)
+                assertNull("nothing waits", memory.begun)
+            } else {
+                checkInstalled(fm1, result)
+            }
+        }
+    }
+
+    @Test
+    fun whatShowsTheProgressMayFail() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        onTold = { error("no screen") }
+        checkInstalled(fm1, install(fm1))
+    }
+
+    @Test
+    fun mvavesAnotherVersionIsNotTheOneInstalled() {
+        val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+        val odd = TestPackage("FM-1_017", flash = TestPackage.flashOf("FM-1_015"), loader = TestPackage.updateLoader("M-VAVE"))
+        fm1.loadersName = "ota-FM-1_017"
+        fm1.isLoaderForeign = true
+        assertEquals(InstallProblem.OTHER_IDENTITY, install(fm1, odd, resources = null).problem())
+    }
+
+    @Test
+    fun theTextsSayWhetherAnythingWasChanged() {
+        val silent = FakeFm1(loop, runs = "FM-1_10004700").apply { takesAnUpdate = false }
+        assertTrue("Nothing was changed on it" in install(silent).exceptionOrNull()!!.message!!)
+        val pulled = FakeFm1(loop, runs = "FM-1_10004700")
+        pulled.cable = { n, m -> if (n == 9) null.also { pulled.unplug() } else m }
+        assertTrue("Nothing was changed on it" in install(pulled).exceptionOrNull()!!.message!!)
+        val dark = waiting(new).apply { comesBack = false }
+        assertTrue("Switch it off and on" in install(dark).exceptionOrNull()!!.message!!)
+        for (problem in InstallProblem.entries) assertTrue(problem.name, problem.text.endsWith('.') && problem.unchanged.endsWith('.'))
     }
 
     @Test
@@ -273,7 +615,7 @@ class InstallerTest {
     fun cancelledOnceItHasTheLoaderItGoesOnToTheEnd() {
         val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
         val job = begin(fm1)
-        while (told.lastOrNull()?.step != InstallStep.RESTARTING_TO_UPDATE) loop.run(10)
+        runUntil(::isRestarting)
         assertFalse(told.last().canCancel)
         job.cancel()
         loop.run(900_000)

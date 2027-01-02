@@ -34,7 +34,7 @@ internal fun firmwareOf(who: FirmwareIdentity?, called: String?, isSpool8: Boole
     val isLooms = loom != null || name == LOOM || (who == null && isSpool8)
     return when {
         who == null && called == null && !isSpool8 -> null
-        who != null && who.isLoader -> Fm1Firmware(
+        who != null && who.isLoader && who.device == "FM-1" -> Fm1Firmware(
             maker = if (who.isMvavesLoader) FirmwareMaker.MVAVE else FirmwareMaker.FM1_BASE,
             name = who.text,
             identity = who.text,

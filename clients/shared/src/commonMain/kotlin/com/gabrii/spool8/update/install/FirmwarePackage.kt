@@ -34,11 +34,18 @@ class FirmwarePackage private constructor(
     internal val hasOurLoader: Boolean = image.holds(LOADER_MARK)
 
     /**
+     * Where the app's part of the flash ends for this firmware and its update loader: 0x97000 for the standard edition, 0xAD000
+     * for the card's. An older LOOM-8 and M-VAVE's own have others.
+     */
+    val appEnd: Int = part(FLASH)?.size ?: 0
+    internal val appSectors: Int get() = (appEnd - APP) / SECTOR
+
+    /**
      * The bytes that the running firmware reads (the header, the loader's head twice, its body), and then the loader (the
      * header, all of the firmware, and the app's part again as it's written).
      */
     internal val bytesToStage: Int = 0x800 + (part(LOADER)?.size ?: 0)
-    internal val bytesToWrite: Int = 0x420 + (part(FLASH)?.let { 2 * it.size - 0x4000 } ?: image.size)
+    internal val bytesToWrite: Int = 0x420 + (part(FLASH)?.let { 2 * it.size - APP } ?: image.size)
 
     /**
      * Throws [InstallException] unless it's SPOOL-8 [version] for [edition], the release's "0.48" or "0.48-2" (the same
@@ -129,18 +136,18 @@ class FirmwarePackage private constructor(
         }
 
         private fun damaged(what: String): Nothing = throw InstallException(InstallProblem.DAMAGED_PACKAGE, what)
-
-        /** JieLi's cipher, with the key that every package's header and list have. */
-        private fun deciphered(image: ByteArray, at: Int, size: Int): ByteArray {
-            val out = image.copyOfRange(at, at + size)
-            var key = 0xFFFF
-            for (i in out.indices) {
-                out[i] = (out[i].toInt() xor key).toByte()
-                key = ((key shl 1) xor (if (key and 0x8000 != 0) CRC16_POLYNOMIAL else 0)) and 0xFFFF
-            }
-            return out
-        }
     }
+}
+
+/** JieLi's cipher, the same both ways, with the key that every package's header and list have. */
+internal fun deciphered(bytes: ByteArray, at: Int = 0, size: Int = bytes.size, key: Int = 0xFFFF): ByteArray {
+    val out = bytes.copyOfRange(at, at + size)
+    var k = key
+    for (i in out.indices) {
+        out[i] = (out[i].toInt() xor k).toByte()
+        k = ((k shl 1) xor (if (k and 0x8000 != 0) CRC16_POLYNOMIAL else 0)) and 0xFFFF
+    }
+    return out
 }
 
 /** The resource region's file (-res.bin: jacquard's wavetables, the 909's cymbals, the large letters), read and checked. */
