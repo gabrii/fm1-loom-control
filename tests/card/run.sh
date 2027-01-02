@@ -7,6 +7,10 @@ cd "$(dirname "$0")/../.."
 PY="${PYTHON:-python3}"
 ./build.sh --card --host >/dev/null
 mkdir -p build/gen build/card
+off_card()   # FROM DIR: files of the card's image into a folder, each by its name (some mtools add a _ to a file's they name themselves)
+{
+    mdir -b -i build/gen/card.img "$1" | while read -r f; do mcopy -n -i build/gen/card.img "$f" "$2/${f##*/}" </dev/null; done
+}
 "$PY" tests/card/make_image.py build/gen/card.img
 app/build/host/loom-card_host tests/card/card.xy build/card > build/card/log.txt 2>&1 || { cat build/card/log.txt; exit 1; }
 if grep -q FAIL build/card/log.txt; then grep FAIL build/card/log.txt; exit 1; fi
@@ -41,9 +45,7 @@ grep -c "  ok" build/card/proj16.txt | sed "s/^/proj16.xy: /; s/$/ checks ok/"
 "$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
 rm -rf build/card/openslot && mkdir -p build/card/openslot
 app/build/host/loom-card_host tests/card/openslot_make.xy build/card > build/card/openslot.txt 2>&1 || { cat build/card/openslot.txt; exit 1; }
-for k in 0 1; do   # (each by name: some mtools write S16K0 as S16K0_ into a folder)
-    mcopy -n -i build/gen/card.img ::/FM1/FM-1_16/PROJ/S16K$k build/card/openslot/S16K$k
-done
+off_card '::/FM1/FM-1_16/PROJ/S16K*' build/card/openslot
 "$PY" tests/card/keep_image.py build/card/keep_src.loom8 build/card/openslot
 "$PY" tests/card/make_image.py build/gen/card.img   # (a fresh card again)
 app/build/host/loom-card_host tests/card/openslot.xy build/card >> build/card/openslot.txt 2>&1 || { cat build/card/openslot.txt; exit 1; }
@@ -161,8 +163,8 @@ if grep -q FAIL build/card/audition_kit.txt; then grep FAIL build/card/audition_
 "$PY" tests/card/make_image.py build/gen/card.img
 app/build/host/loom-card_host tests/card/pack.xy build/card > build/card/pack.txt 2>&1 || { cat build/card/pack.txt; exit 1; }
 rm -rf build/csp/pack build/csp/wav && mkdir -p build/csp/pack build/csp/wav
-mcopy -n -i build/gen/card.img "::/FM1/FM-1_16/PACK/*" build/csp/pack/
-for f in pad tone24 float loop blip marked; do mcopy -n -i build/gen/card.img ::/samples/$f.wav build/csp/wav/; done
+off_card "::/FM1/FM-1_16/PACK/*" build/csp/pack
+for f in pad tone24 float loop blip marked; do off_card ::/samples/$f.wav build/csp/wav; done
 # (and each packed file as the FM-1 decodes it, card.c cs_read: the page's decoder must give the same)
 mkdir -p build/csp/pcm && : > build/csp/pcm.xy && echo "sd build/gen/card.img" >> build/csp/pcm.xy && echo "cardcheck" >> build/csp/pcm.xy
 for f in build/csp/pack/*.CSP; do b=$(basename "$f"); echo "cardpcm /FM1/FM-1_16/PACK/$b build/csp/pcm/${b%_*}.raw" >> build/csp/pcm.xy; done
