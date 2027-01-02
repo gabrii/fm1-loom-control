@@ -116,8 +116,9 @@ def make():
     p = Place(name="base")
     with p.sim() as s:
         a = App(s.wire)
-        s.do("projnew", "bpm 120", "wait 20", "projsave 1", "wait 20", "projnew", "bpm 133", "wait 20", "patnoise 7", "wait 20",
-             "projsave 2", "wait 20")
+        s.do("projnew", "bpm 120", "wait 20", "projsave 1", "wait 20", "projnew")
+        for bpm, seed in ((50, 5), (60, 6), (70, 8), (133, 7)):   # (older copies of it in the flash too, in any order)
+            s.do(f"bpm {bpm}", "wait 20", f"patnoise {seed}", "wait 20", "projsave 2", "wait 20")
         if SD:
             m = a.stat(0)["mark"]
             s.do("wait 2100")
