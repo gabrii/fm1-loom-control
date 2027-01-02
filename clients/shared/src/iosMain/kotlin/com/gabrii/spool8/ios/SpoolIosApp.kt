@@ -9,13 +9,20 @@ import com.gabrii.spool8.engine.SpoolConfigStore
 import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.engine.UserDefaultsStore
+import com.gabrii.spool8.hub.HubParts
+import com.gabrii.spool8.hub.HubPlatform
+import com.gabrii.spool8.library.IosFileExchange
+import com.gabrii.spool8.library.IosFileStore
 import com.gabrii.spool8.midi.CoreBluetoothMidiClient
 import com.gabrii.spool8.midi.CoreMidiSystem
+import com.gabrii.spool8.net.IosFetcher
 import com.gabrii.spool8.session.SpoolSession
 import com.gabrii.spool8.ui.SpoolApp
 import com.gabrii.spool8.ui.SpoolAppState
+import platform.Foundation.NSDate
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSURL
+import platform.Foundation.timeIntervalSince1970
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIBackgroundTaskInvalid
@@ -47,7 +54,14 @@ class SpoolIosApp {
         },
     )
 
-    fun start() = session.start()
+    private val parts = HubParts(
+        HubPlatform(IosFetcher(), IosFileStore(), IosFileExchange(), now = { (NSDate().timeIntervalSince1970 * 1000).toLong() }),
+    )
+
+    fun start() {
+        session.start()
+        parts.onSession(session)
+    }
 
     fun viewController(): UIViewController = ComposeUIViewController {
         SpoolApp(
@@ -61,6 +75,7 @@ class SpoolIosApp {
                 keepsScreenOn = on
                 UIApplication.sharedApplication.idleTimerDisabled = on
             },
+            hub = parts.hub,
         )
     }
 
