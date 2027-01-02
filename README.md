@@ -141,7 +141,7 @@ Wire protocol implemented by SPOOL-8's firmware (`app/controller.h`, `app/contro
 | `0x09` | `SCENE_SELECT` | `req, scene, flags` | Select/cue scene `0..31`. `flags` bit0=allow create on empty (default `0`: refuses empty with `ERR_EMPTY`), bit1=immediate `SCENE_NOW`. |
 | `0x0A` | `SCENE_CREATE` | `req, scene, flags` | Explicitly create copy of current scene in unused slot `0..31` using native `scene_go()`. Refuses already-used slot with `ERR_STATE`. |
 | `0x0B` | `SCENE_PAGE` | `req, page` | Set browse page `0` (S1–S16), `1` (S17–S32), or `0x7F` (toggle). |
-| `0x0C` | `TRANSPORT_SET` | `req, mode` | `0` stop, `1` play from top, `2` continue, `4` toggle play/stop (`3` returns `ERR_UNSUP`). Works with internal and external clock. |
+| `0x0C` | `TRANSPORT_SET` | `req, mode` | `0` stop, `1` play from top (with record armed: live recording, after the count-in), `2` continue, `4` toggle play/stop (`3` returns `ERR_UNSUP`). Works with internal and external clock. |
 | `0x0D` | `RECORD_SET` | `req, mode` | `0` off, `1` live latched (starts playback with count-in if stopped), `2` arm step record (stopped only), `3` toggle. |
 | `0x0E` | `PANIC` | `req` | Native `engine_panic()` (chokes voices & sends note-offs; does not erase patterns). |
 | `0x0F` | `TEMPO_SET` | `req, bpm_lo, bpm_hi` | Set project tempo in tenths of BPM (`400..3000`). |

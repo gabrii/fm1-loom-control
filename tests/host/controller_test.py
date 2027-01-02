@@ -410,6 +410,27 @@ def test_t05_t08_t09_scenes_transport_mutes():
     print("  ok   T05/T08/T09 scenes/cue/safeguard, transport/record/tempo, mutes/solo, projnew snapshot")
 
 
+def test_armed_rec_then_play():
+    """Record armed while stopped, then play: live recording, without a count-in too (as REC, then PLAY on the FM-1)."""
+    _, msgs = run_scenario([
+        "wait 40",
+        sx(CMD_HELLO, 1, 0x3F, 0x00, 50),
+        "wait 200",
+        sx(CMD_SELECT_TRACK, 2, 1),
+        "wait 60",
+        sx(CMD_RECORD_SET, 3, 2),
+        "wait 60",
+        sx(CMD_TRANSPORT_SET, 4, 1),
+        "wait 200",
+        sx(CMD_TRANSPORT_SET, 5, 0),
+        "wait 60",
+    ])
+    assert all(acks_of(msgs)[k] == 0 for k in (2, 3, 4, 5)), acks_of(msgs)
+    trans = [(m["play"], m["rec"]) for m in msgs if m.get("msg") == MSG_TRANSPORT]
+    assert (0, 1) in trans and (1, 4) in trans and trans[-1] == (0, 0), trans
+    print("  ok   Record armed, then play: live recording")
+
+
 def test_t06_t07_t10_meters_drums_robustness():
     _, msgs = run_scenario([
         "wait 40",
@@ -2068,6 +2089,7 @@ def main():
     test_t01_handshake_and_reconnect()
     test_t02_t03_t04_tracks_presets_params()
     test_t05_t08_t09_scenes_transport_mutes()
+    test_armed_rec_then_play()
     test_t06_t07_t10_meters_drums_robustness()
     test_ble_cin_path_and_edge_cases()
     test_usb_unplug_stall_and_ble_failover()
