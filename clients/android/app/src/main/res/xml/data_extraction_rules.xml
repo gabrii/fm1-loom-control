@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12 and later: the app's settings are in the phone's backup and go to a new phone. The backups and projects that people
-     keep in the app (AndroidFileStore.kt) are on this phone only. A part that is missing here would take everything -->
+<!-- Android 12 and later: the app's settings are in the phone's backup and go to a new phone. The backups, projects and themes that
+     people keep in the app (AndroidFileStore.kt) are on this phone only. A part that is missing here would take everything -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="library/" />
