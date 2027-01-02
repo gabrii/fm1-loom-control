@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -21,6 +22,8 @@ import release_list as rl  # noqa: E402
 
 fwsc = rl.fwsc
 fwsc.sdk_file = lambda rel: bytes(range(64)) * 8                      # (the SDK's files, which aren't what is tested)
+made_by_the_tool, sounds = rl.make_sounds, {"standard": {"bank.bin": b"the bank"}, "card": {"orch hit.wav": b"a hit", "9hh.csp": b"a hat"}}
+rl.make_sounds = lambda: sounds
 fails = []
 
 
@@ -66,6 +69,28 @@ def build(at, version, numbers="SPOOL-8 build 48 interface 1", std=None, card=No
 def copy_of(folder, to):
     subprocess.run(["cp", "-R", str(folder), str(to)], check=True)
     return to
+
+
+def real_sounds(work):
+    """the tool's own: what the app puts on an FM-1, against what the site's installers do"""
+    made = made_by_the_tool()
+    sys.path.insert(0, str(ROOT / "tools"))
+    import factory_files
+    import gen_samples
+    import sampleio
+    (name, bank), = made["standard"].items()
+    check(len(bank) <= sampleio.BANK_SIZE and max(map(len, (bank, *made["card"].values()))) <= rl.app_number("MAX_FILE"),
+          f"LOOM-8's own sounds: {name} fits the FM-1's sample bank ({len(bank):,} of {sampleio.BANK_SIZE:,} B)")
+    check({*made["card"]} == {*(f"{n}.wav" for n in gen_samples.names()), *(f"9{n}.csp" for n in factory_files.CYMBALS)}, "the card's: every factory row's, and the 909 cymbals")
+    if node := shutil.which("node"):
+        for of, samples in (("breaks", gen_samples.breaks()), ("factory", gen_samples.factory_set()), ("bank", None)):
+            (work / f"{of}.bin").write_bytes(sampleio.user_bank(samples) if samples else bank)
+        code = f"""import {{ readFileSync }} from "fs";
+            const {{ keptOf, factoryOf, build }} = await import("{(ROOT / 'app/web/samples/loom_samples.js').as_uri()}");
+            const read = (name) => new Uint8Array(readFileSync("{work}/" + name + ".bin"));
+            const img = build([...keptOf(read("breaks")), ...factoryOf(read("factory"))]).img;
+            process.exit(Buffer.compare(Buffer.from(img), Buffer.from(read("bank"))) ? 1 : 0);"""
+        check(subprocess.run([node, "--input-type=module", "-e", code]).returncode == 0, "the bank is the one that the site's installer makes for an FM-1 without samples")
 
 
 def key_tests():
@@ -150,21 +175,32 @@ with tempfile.TemporaryDirectory() as tmp:
     check("--notes" in add("0.48", ()), "a new release without what is new in it: refused")
     first = add("0.48")
     r = the_list()["releases"][0]
-    check("build 48, interface 1" in first and (r["version"], r["build"], r["interface"], r["date"]) == ("0.48", 48, 1, "2027-01-31"), "0.48: its numbers, read in the packages")
+    check("MB of sounds" in first and "build 48, interface 1" in first and (r["version"], r["build"], r["interface"], r["date"]) == ("0.48", 48, 1, "2027-01-31"), "0.48: its numbers, read in the packages")
     check(sorted(f.name for f in (site / "0.48").iterdir()) == ["spool-8-0.48-pages.wasm", "spool-8-0.48-res.bin", "spool-8-0.48.fwsc",
           "spool-8-sd-0.48-pages.wasm", "spool-8-sd-0.48-res.bin", "spool-8-sd-0.48.fwsc"], "its six files")
+    bank, (hit, hat) = r["standard"]["sounds"][0], r["card"]["sounds"]
+    check((bank["name"], hit["name"], hat["name"]) == ("bank.bin", "orch hit.wav", "9hh.csp") and hit["file"]["size"] == 5
+          and re.fullmatch(r"sounds/orch-hit-[0-9a-f]{16}\.wav", hit["file"]["path"]) and hit["file"]["path"][-20:-4] == hit["file"]["sha256"][:16]
+          and (site / hit["file"]["path"]).read_bytes() == b"a hit", "LOOM-8's own sounds, by their names on the card, in files with their sums in the name")
     check((site / r["card"]["firmware"]["path"]).read_bytes() == (built / "loom-card-0.48.fwsc").read_bytes(), "SPOOL-8 SD's are the card build's")
     kt = (ROOT / "clients/shared/src/commonTest/kotlin/com/gabrii/spool8/update/SignedList.kt").read_text(encoding="utf-8")
     app = json.loads(re.search(r'TEXT = """(.*?)"""', kt, re.S)[1])
     check({*r} == {*app["releases"][0]} - {"more"} and {*r["card"]} == {*app["releases"][0]["card"]} - {"later"} and {*the_list()} == {*app} - {"extra"}
-          and {*r["card"]["core"]} == {*app["releases"][0]["card"]["core"]}, "the list has the fields of the one that the app's tests read")
+          and {*r["card"]["core"]} == {*app["releases"][0]["card"]["core"]} and {*hit} == {*app["releases"][0]["card"]["sounds"][0]}, "the list has the fields of the one that the app's tests read")
     text = (site / "releases.json").read_bytes()
     (built / "mirror_std.wasm").write_bytes(b"what the source makes of it by now")
     check("stays as it was" in add("0.48", ()) and (site / "releases.json").read_bytes() == text, "the same release again, from a later source: nothing changes")
     check("list 3" in add("0.48", ("Better words.",)) and the_list()["releases"][0]["notes"] == ["Better words."], "with other words: the list only, and its number goes up")
     build(built, "0.49", "SPOOL-8 build 49 interface 1")
+    sounds = {**sounds, "card": {**sounds["card"], "orch hit.wav": b"a better hit"}}
     add("0.49")
     check([x["version"] for x in the_list()["releases"]] == ["0.49", "0.48"] and "2 release(s)" in said(rl.check, site, None), "0.49: before it, and all of it checks")
+    new, old = the_list()["releases"]
+    check(len([*(site / "sounds").iterdir()]) == 4 and new["standard"]["sounds"] == old["standard"]["sounds"] and new["card"]["sounds"][1] == hat
+          and new["card"]["sounds"][0]["file"]["path"] != hit["file"]["path"] and old["card"]["sounds"][0] == hit, "a sound that changed is there twice, the others once")
+    build(built, "0.49-2", "SPOOL-8 build 50 interface 1")
+    again = said(rl.add, copy_of(site, tmp / "again"), "0.49-2", ["New."], "2027-01-31", built, built)
+    check("the sounds that are there already" in again and len([*(tmp / "again/sounds").iterdir()]) == 4, "a release with the same sounds brings none")
 
     check("isn't listed" in add("0.50-rc1") and len(the_list()["releases"]) == 2, "a release candidate: not listed, and no reason to stop")
 
@@ -213,13 +249,28 @@ with tempfile.TemporaryDirectory() as tmp:
     spoilt("a file that isn't the list's", "isn't what the list says", lambda at: (at / "0.48/spool-8-0.48.fwsc").write_bytes(b"x"))
     spoilt("a file of an old release gone", "isn't what the list says", lambda at: (at / "0.48/spool-8-0.48.fwsc").unlink())
     spoilt("a file that isn't in the list", "not in the list", lambda at: (at / "0.48/more").write_bytes(b"x"))
+    spoilt("a sound that isn't in the list", "not in the list", lambda at: (at / "sounds/more.wav").write_bytes(b"x"))
+    spoilt("a sound that changed", "isn't what the list says", lambda at: (at / hit["file"]["path"]).write_bytes(b"A hit"))
+    spoilt("a sound of an old release gone", "isn't what the list says", lambda at: (at / hit["file"]["path"]).unlink())
 
     def without(at):
         other(at, lambda l: l["releases"].pop(), 1)
-        subprocess.run(["rm", "-r", str(at / "0.48")], check=True)
+        subprocess.run(["rm", "-r", str(at / "0.48"), str(at / hit["file"]["path"])], check=True)
     spoilt("an old release gone, from the list too", "has changed or gone", without)
     spoilt("an old release's number changed", "something else of 0.48", lambda at: other(at, lambda l: l["releases"][1].update(build=47), 1))
     spoilt("a list that changed and has the same number", "didn't go up", lambda at: other(at, lambda l: l["releases"][1].update(notes=["x"])))
+
+    def without_sounds(at):
+        other(at, lambda l: [l["releases"][1][ed].pop("sounds") for ed in rl.EDITIONS])
+        (at / hit["file"]["path"]).unlink()
+    late = copy_of(before, tmp / "late")
+    without_sounds(late)
+    was = copy_of(late, tmp / "late_before")
+    build(built, "0.48")
+    said(rl.add, late, "0.48", ["Better words still."], "2027-01-31", built, built)
+    check(said(rl.check, late, was).startswith("releases/: 2") and "sounds" not in json.loads((late / "releases.json").read_text())["releases"][1]["card"],
+          "a list from before it had sounds: still good, and what it says of an old release stays")
+    real_sounds(tmp)
 
     # ---- the key and the signature
     rk.KEYS_FILE = tmp / "Signature.kt"
