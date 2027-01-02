@@ -31,6 +31,9 @@ interface ProjectsModel {
     /** Which projects of [ProjectsState.offer] come in, by their slots: none closes it. */
     fun bring(slots: Set<Int>)
 
+    /** The same once more, where [ProjectsState.canTryAgain]. */
+    fun tryAgain()
+
     /** Closes what [ProjectsState.error] and [ProjectsState.note] say. */
     fun dismiss()
 }
@@ -51,6 +54,8 @@ data class ProjectsState(
     val offer: ProjectOffer? = null,
     val work: CopyWork? = null,
     val error: String? = null,
+    /** What went wrong may go well the next time, once the person has done what [error] says. */
+    val canTryAgain: Boolean = false,
     /** What was done, and what else there is to know of it. */
     val note: String? = null,
 )
@@ -63,8 +68,8 @@ data class ProjectQuestion(
     val replaces: ProjectSummary?,
     /** Changes of the open project that aren't saved, and would be lost. */
     val losesChanges: Boolean = false,
-    /** What the project plays and this FM-1 doesn't have, or not as the project knows it. */
-    val missingSamples: List<MissingSample> = emptyList(),
+    /** What the project plays and this FM-1 doesn't have, or not as the project knows it. Null when that can't be seen. */
+    val missingSamples: List<MissingSample>? = emptyList(),
     /** The FM-1 asks too, on its screen. */
     val asksOnFm1: Boolean = false,
     /** It was asked before, and what was there has changed since. */

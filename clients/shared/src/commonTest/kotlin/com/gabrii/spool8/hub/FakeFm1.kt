@@ -27,7 +27,7 @@ internal val SPOOL8_SD = SPOOL8.copy(edition = MirrorEdition.SD_CARD)
 internal val FELUCCA = Fm1Firmware(FirmwareMaker.MVAVE, "Felucca", "1.0.3")
 
 /** The way to an FM-1, and whether its cable is in. [line]: a new one for each use, or none that anything is sent on. */
-internal class FakeAccess(private val line: (() -> Fm1Line)? = null) : Fm1Access {
+internal class FakeAccess(private val line: ((LineUse) -> Fm1Line)? = null) : Fm1Access {
     override val transport = MutableStateFlow(ActiveFm1Transport.USB)
     override val isTaken = MutableStateFlow(false)
     val firmware = MutableStateFlow<Fm1Firmware?>(SPOOL8)
@@ -40,7 +40,7 @@ internal class FakeAccess(private val line: (() -> Fm1Line)? = null) : Fm1Access
         uses += use
         if (use == LineUse.ALONE) isTaken.value = true
         try {
-            return (line?.invoke() ?: NoLine(transport.value)).work()
+            return (line?.invoke(use) ?: NoLine(transport.value)).work()
         } finally {
             if (use == LineUse.ALONE) isTaken.value = false
         }
@@ -87,6 +87,7 @@ internal class FakeFiles : HubFiles {
     val samples = mutableSetOf("kick")
     var notes = emptyList<String>()
     var savedNotes = emptyList<String>()
+    var seesSamples = true
 
     override fun contentsOf(file: ByteArray): BackupContents {
         val lines = file.decodeToString().lines()
@@ -104,7 +105,7 @@ internal class FakeFiles : HubFiles {
 
     override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray) =
         contentsOf(file).projects.single().samples.filterNot { it in samples }
-            .map { MissingSample(ProjectSample(SoundKind.USER, 1, it), MissingSample.Why.GONE) }
+            .map { MissingSample(ProjectSample(SoundKind.USER, 1, it), MissingSample.Why.GONE) }.takeIf { seesSamples }
 
     override fun fullBackup(name: String, file: ByteArray): NewEntry? = if (file.contentEquals(FULL)) fullEntry(name) else null
 }

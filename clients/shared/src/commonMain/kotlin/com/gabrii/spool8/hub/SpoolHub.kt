@@ -53,6 +53,7 @@ private object NoProjects : ProjectsModel {
     override fun give(id: String) = Unit
     override fun take() = Unit
     override fun bring(slots: Set<Int>) = Unit
+    override fun tryAgain() = Unit
     override fun dismiss() = Unit
 }
 

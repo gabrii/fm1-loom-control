@@ -8,6 +8,7 @@ import com.gabrii.spool8.backup.ProjectSection
 import com.gabrii.spool8.backup.UsbBackup
 import com.gabrii.spool8.backup.needsOf
 import com.gabrii.spool8.card.CardFiles
+import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.mirror.MirrorEdition
@@ -27,8 +28,11 @@ interface HubFiles {
     /** The project in [slot] of the whole backup [file], as a file with that one alone. */
     fun oneProject(file: ByteArray, slot: Int): ByteArray
 
-    /** What [file]'s project plays that the FM-1 at [line] doesn't have, or not as the project knows it. */
-    suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample>
+    /**
+     * What [file]'s project plays that the FM-1 at [line] doesn't have, or not as the project knows it. Null when that can't be seen:
+     * the FM-1 tells what is on its card over USB only.
+     */
+    suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample>?
 
     /** What the library says of a full backup called [name], or null when [file] isn't one. */
     fun fullBackup(name: String, file: ByteArray): NewEntry?
@@ -56,7 +60,7 @@ class Loom8Files(
         return Loom8File.join(whole.imageOf(slot), sections)
     }
 
-    override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample> {
+    override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample>? {
         val from = Loom8File.of(file)
         val needs = from.needsOf(from.projects.single(), from.bank())
         val isFromSd = from.section(Loom8File.FROM_SD) != null
@@ -64,6 +68,7 @@ class Loom8Files(
             needs.isEmpty() -> emptyList()
             // (one edition's are files on a card, and the other's are in its memory)
             isFromSd != (edition == MirrorEdition.SD_CARD) -> needs.map { MissingSample(it, MissingSample.Why.GONE) }
+            isFromSd && line.transport == ActiveFm1Transport.BLUETOOTH -> null
             isFromSd -> missingFrom(line, card, needs)
             else -> missingFrom(bank.names(line), needs)
         }

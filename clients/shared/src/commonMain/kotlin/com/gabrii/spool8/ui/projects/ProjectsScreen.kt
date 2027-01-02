@@ -353,7 +353,10 @@ private fun Foot(
     val work = state.work
     when {
         work != null -> Working(work.inWords(), work.progress, if (work.isToFm1 && !work.isPreparing) KEEP_IN else KEEP_ON, palette)
-        said != null -> Said(said, isError = state.error != null, palette, model::dismiss)
+        said != null -> Said(
+            said, isError = state.error != null, palette, model::dismiss, isNarrow = isNarrow,
+            onAgain = if (state.canTryAgain) model::tryAgain else null,
+        )
         else -> {
             val entry = state.here.firstOrNull { it.id == picks.here }
             val hint: @Composable (Modifier) -> Unit = { Saying(hint(state, picks, entry), palette, it, isQuiet = true) }
@@ -393,6 +396,8 @@ private fun CopyWork.inWords(): String = when {
 
 private const val KEEP_IN = "Keep the FM-1 connected and switched on."
 private const val KEEP_ON = "Keep the FM-1 connected."
+private const val CANNOT_SEE_SAMPLES =
+    "Over Bluetooth the app can't see whether the card has its samples. Where one isn't there, another may sound in its place, or none."
 
 private fun hint(state: ProjectsState, picks: Picks, entry: LibraryEntry?): String {
     val place = picks.places.singleOrNull()
@@ -431,7 +436,8 @@ private fun PutQuestion(question: ProjectQuestion, palette: SpoolUiPalette, onAn
         if (question.losesChanges) {
             Explained("Changes that weren't saved on the FM-1 are lost. To keep them, cancel and save the open project there first.", palette)
         }
-        question.missingSamples.inWords().forEach { Explained(it, palette) }
+        val missing = question.missingSamples
+        if (missing == null) Explained(CANNOT_SEE_SAMPLES, palette) else missing.inWords().forEach { Explained(it, palette) }
         if (question.asksOnFm1) Explained("The FM-1 asks too: press SEL on it then.", palette)
     }
 }

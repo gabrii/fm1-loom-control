@@ -13,6 +13,10 @@ import com.gabrii.spool8.library.EntryKind
 import com.gabrii.spool8.library.FileExchange
 import com.gabrii.spool8.library.Library
 import com.gabrii.spool8.library.LibraryEntry
+import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.link.LineBusyException
+import com.gabrii.spool8.link.LineLostException
+import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.update.install.identify
 import kotlinx.coroutines.CancellationException
@@ -26,8 +30,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * [ProjectsModel] on the [Library] and whatever way to the FM-1's projects [linkTo] has for what is there now: null for a
- * firmware that is too old for any.
+ * [ProjectsModel] on the [Library] and whatever way to its projects the FM-1 has: [linkOn] asks it, and is null for one that has
+ * none over Bluetooth. It's asked once for each link, when the page needs it.
  */
 class ProjectMover(
     scope: CoroutineScope,
@@ -35,7 +39,7 @@ class ProjectMover(
     library: Library,
     exchange: FileExchange,
     files: HubFiles,
-    private val linkTo: (Fm1Now) -> ProjectsLink?,
+    private val linkOn: suspend (Fm1Line) -> ProjectsLink?,
     private val now: () -> Long,
 ) : LibraryPage(scope, library, exchange, files), ProjectsModel {
     private val _state = MutableStateFlow(ProjectsState())
@@ -43,6 +47,13 @@ class ProjectMover(
 
     private var isShown = false
     private var seen = ActiveFm1Transport.NONE
+
+    /** Counts the links, so that what one of them still had to say isn't taken for the next one's. */
+    private var links = 0
+
+    /** What the FM-1 that is there now has answered to [linkOn]. */
+    private class Way(val link: ProjectsLink?)
+    private var way: Way? = null
 
     /** When the FM-1 was last asked for its projects, and whether that went wrong: it isn't asked again by itself then. */
     private var lookedAt: Long? = null
@@ -59,6 +70,9 @@ class ProjectMover(
     private class Asked(val question: ProjectQuestion, val file: ByteArray, val expected: Long)
     private var asked: Asked? = null
 
+    /** What [tryAgain] does. */
+    private var again: (() -> Unit)? = null
+
     /** The file behind [ProjectsState.offer]. */
     private var offered: ByteArray? = null
 
@@ -69,21 +83,44 @@ class ProjectMover(
         scope.launch { fm1.now.collect { onFm1(it) } }
     }
 
-    override fun fail(why: String) = _state.update { it.copy(error = why, note = null) }
-    override fun tell(what: String) = _state.update { it.copy(note = what, error = null) }
-    override fun dismiss() = _state.update { it.copy(error = null, note = null) }
+    override fun fail(why: String) = say(error = why)
+    override fun tell(what: String) = say(note = what)
+    override fun dismiss() = say()
+
+    private fun say(error: String? = null, note: String? = null, again: (() -> Unit)? = null) {
+        this.again = again
+        _state.update { it.copy(error = error, note = note, canTryAgain = again != null) }
+    }
+
+    override fun tryAgain() {
+        val it = again ?: return
+        if (_state.value.work != null || asked != null) return
+        dismiss()
+        it()
+    }
+
+    /** As [trying], for what may go well with [again]. */
+    private suspend fun trying(again: () -> Unit, work: suspend () -> Unit) {
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            say(error = e.inWords(), again = again.takeIf { e.mayPass })
+        }
+    }
 
     override fun setShown(shown: Boolean) {
         isShown = shown
         if (!shown) return
         lookFailed = false
-        val link = linkTo(fm1.now.value)
-        val isFresh = lookedAt?.let { link?.isSlow == true && now() - it < FRESH } == true
+        val isFresh = lookedAt?.let { way?.link?.isSlow == true && now() - it < FRESH } == true
         if (!isFresh) lookedAt = null
         onFm1(fm1.now.value)
     }
 
     override fun look() {
+        if (way?.link == null) way = null // (a poor link may have lost its answer)
         lookedAt = null
         lookFailed = false
         onFm1(fm1.now.value)
@@ -93,11 +130,13 @@ class ProjectMover(
         // (another one, or the same after an install. Not by its firmware: work of ours makes the session meet it anew, and it
         // may be told in other words then)
         if (there.transport != seen) {
+            links++
             lookedAt = null
             lookFailed = false
         }
+        if (there.transport != seen || there.isBusyElsewhere) way = null // (an install may be what it's busy with)
         seen = there.transport
-        val why = whyNot(there)
+        val why = there.whyNot(WHAT, needsCable = false)
         when {
             // (an install has the FM-1 now: its projects stay on the page)
             why != null && there.isBusyElsewhere && _state.value.onFm1 != null -> Unit
@@ -113,28 +152,32 @@ class ProjectMover(
         }
     }
 
-    private fun whyNot(there: Fm1Now): String? {
-        val why = there.whyNot(WHAT, needsCable = false)
-        if (why != null) return why
-        val link = linkTo(there) ?: return "This SPOOL-8 is too old for this. Update it: press FIRMWARE at the top."
-        return there.whyNot(WHAT, link.needsCable)
-    }
-
-    private fun link(): ProjectsLink {
-        whyNot(fm1.now.value)?.let { throw ProjectException(it, ProjectProblem.NOT_ALLOWED) }
-        return linkTo(fm1.now.value)!!
+    private suspend fun link(): ProjectsLink {
+        val there = fm1.now.value
+        there.whyNot(WHAT, needsCable = false)?.let { why ->
+            val problem = when {
+                there.transport == ActiveFm1Transport.NONE -> ProjectProblem.LINK
+                there.isBusyElsewhere || there.firmware == null -> ProjectProblem.BUSY
+                else -> ProjectProblem.NOT_ALLOWED
+            }
+            throw ProjectException(why, problem)
+        }
+        val link = links
+        val known = way ?: Way(fm1.use(LineUse.BESIDE) { linkOn(this) }).also { if (link == links) way = it }
+        return known.link ?: throw ProjectException(OLDER, ProjectProblem.NOT_ALLOWED)
     }
 
     private suspend fun list() {
+        val at = links
         try {
             val link = link()
             val slots = fm1.use(link.reads) { link.projects.list(this) }
-            lookedAt = now()
+            if (at == links) lookedAt = now()
             _state.update { it.copy(onFm1 = slots, fm1Says = null, fm1Lacks = lacks(link, slots)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            lookFailed = true
+            lookFailed = at == links
             // (what was known may have been long ago: better none than wrong ones)
             _state.update { it.copy(onFm1 = null, fm1Says = e.inWords(), fm1Lacks = null) }
         } finally {
@@ -145,15 +188,15 @@ class ProjectMover(
 
     private fun lacks(link: ProjectsLink, slots: List<ProjectSlot>): String? = when {
         fm1.now.value.firmware?.edition != MirrorEdition.SD_CARD -> null
-        slots.size < link.places -> "The card isn't in the FM-1, so its other projects are out of reach."
-        link.places < ON_CARD -> "With this SPOOL-8 the app reaches projects 1 to ${link.places} only."
+        slots.size < link.placesOnSd -> "The card isn't in the FM-1, so its other projects are out of reach."
+        link.placesOnSd < ProjectsLink.ON_SD -> "With this SPOOL-8 the app reaches projects 1 to ${link.placesOnSd} only."
         else -> null
     }
 
     override fun saveHere(slot: Int) {
         if (slot in toSave || _state.value.work?.let { !it.isToFm1 && it.slot == slot } == true) return
         toSave += slot
-        _state.update { it.copy(error = null, note = null) }
+        dismiss()
         scope.launch { jobs.withLock { saveNext() } }
     }
 
@@ -183,9 +226,10 @@ class ProjectMover(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            val after = toSave.size
+            val after = toSave.toList()
             toSave.clear()
-            fail(e.inWords() + if (saved + after > 0) unsaved(slot, saved, after) else "")
+            val which = if (saved + after.size > 0) unsaved(slot, saved, after.size) else ""
+            say(error = e.inWords() + which, again = { (listOf(slot) + after).forEach(::saveHere) }.takeIf { e.mayPass })
         }
         if (toSave.isEmpty()) {
             saved = 0
@@ -208,9 +252,10 @@ class ProjectMover(
     override fun putOnFm1(id: String, slot: Int) {
         if (_state.value.work != null || asked != null) return
         val entry = library.entries.value.firstOrNull { it.id == id } ?: return
-        _state.update { it.copy(error = null, note = null, work = CopyWork(isToFm1 = true, slot, 0f, isPreparing = true)) }
+        dismiss()
+        _state.update { it.copy(work = CopyWork(isToFm1 = true, slot, 0f, isPreparing = true)) }
         scope.launch {
-            jobs.withLock { trying { prepare(entry, slot) } }
+            jobs.withLock { trying(again = { putOnFm1(id, slot) }) { prepare(entry, slot) } }
             _state.update { it.copy(work = null) }
         }
     }
@@ -260,10 +305,15 @@ class ProjectMover(
     override fun answer(yes: Boolean) {
         val it = asked ?: return
         asked = null
-        _state.update { s -> s.copy(question = null, work = if (yes) CopyWork(isToFm1 = true, it.question.slot, 0f) else null) }
-        if (!yes) return
+        _state.update { s -> s.copy(question = null) }
+        if (yes) startWriting(it)
+    }
+
+    /** Again after something went wrong, it is the very same write: that goes on from where it was, if the way there can. */
+    private fun startWriting(it: Asked) {
+        _state.update { s -> s.copy(work = CopyWork(isToFm1 = true, it.question.slot, 0f)) }
         scope.launch {
-            jobs.withLock { trying { write(it) } }
+            jobs.withLock { trying(again = { startWriting(it) }) { write(it) } }
             _state.update { s -> s.copy(work = null) }
         }
     }
@@ -339,7 +389,12 @@ class ProjectMover(
         /** A whole backup for each list: not again within a minute, when nobody asks for it. */
         const val FRESH = 60_000L
 
-        /** The places that SPOOL-8 SD has. */
-        const val ON_CARD = 16
+        const val OLDER = "${LinkProjects.OLDER_OVER_BLUETOOTH} Or connect it with the USB cable."
+
+        /** It is over after a while, or once the person has done what it says. */
+        val PASSING = setOf(ProjectProblem.PLAYING, ProjectProblem.BUSY, ProjectProblem.CARD, ProjectProblem.LINK)
+
+        val Throwable.mayPass: Boolean
+            get() = this is LineLostException || this is LineBusyException || (this is ProjectException && problem in PASSING)
     }
 }

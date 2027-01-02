@@ -20,9 +20,11 @@ import com.gabrii.spool8.library.inTurns
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.sha256Hex
+import com.gabrii.spool8.projects.LinkProjects
 import com.gabrii.spool8.projects.ProjectMover
 import com.gabrii.spool8.projects.ProjectsLink
 import com.gabrii.spool8.projects.UsbProjects
+import com.gabrii.spool8.projects.oneProjectFile
 import com.gabrii.spool8.samples.MissingSample
 import com.gabrii.spool8.update.Fm1Firmware
 import kotlin.test.Test
@@ -43,14 +45,15 @@ class PagesOverServicesTest {
         var outAfter = Int.MAX_VALUE
         private var nowMs = 1_798_900_000_000L
         private val access = FakeAccess { FakeLine(fm1).also { it.outAfter = outAfter } }.apply { firmware.value = runs }
-        private val exchange = FakeExchange()
+        val exchange = FakeExchange()
         private val store = MemoryStore()
         private val work = Fm1Work(access, access.firmware, scope)
         val library = FileLibrary(store, { nowMs++ }, { sha256Hex(it) })
         private val backup = UsbBackup(bank, card)
         private val files = Loom8Files(backup, bank, card)
-        private val link = ProjectsLink.of(UsbProjects(bank, card))
-        val projects = ProjectMover(scope, work, library, exchange, files, { link }, { nowMs })
+        private val link = LinkProjects(bank::names)
+        private val usb = UsbProjects(bank, card)
+        val projects = ProjectMover(scope, work, library, exchange, files, { ProjectsLink.on(it, link, usb) }, { nowMs })
         val backups = BackupKeeper(scope, work, library, exchange, files, backup, NoFullRestore, store, { nowMs })
 
         suspend fun take(name: String, file: ByteArray) {
@@ -156,7 +159,7 @@ class PagesOverServicesTest {
         settle()
         val question = assertNotNull(projects.state.value.question)
         assertNull(question.replaces)
-        assertEquals(listOf("piano", "a.b-c d"), question.missingSamples.map { it.sample.name })
+        assertEquals(listOf("piano", "a.b-c d"), question.missingSamples?.map { it.sample.name })
         projects.answer(true)
         settle()
         assertEquals(listOf(91f, null, null), tempos())
@@ -178,7 +181,7 @@ class PagesOverServicesTest {
         val missing = assertNotNull(projects.state.value.question).missingSamples
         assertEquals(
             listOf("a.wav" to MissingSample.Why.CHANGED, "gone.wav" to MissingSample.Why.GONE, "keys.sfz" to MissingSample.Why.GONE),
-            missing.map { it.sample.name to it.why },
+            missing?.map { it.sample.name to it.why },
         )
         projects.answer(true)
         settle()
@@ -219,6 +222,23 @@ class PagesOverServicesTest {
         settle()
         assertContentEquals(standard.image, fm1.image)
         assertEquals("\"${entry.what.name}\" is back on the FM-1.", backups.state.value.note)
+    }
+
+    /** A backup's restore would put it into the first place: only the projects page lets the person pick one. */
+    @Test
+    fun aFileWithOneProjectIsNeverRestoredAsABackup() = onStandard {
+        val one = Loom8File.of(vector("one")).projects.single()
+        exchange.toTake = TakenFile("Encore.loom8", oneProjectFile(11, one.parts + ByteArray(0), isSd = false))
+        backups.take()
+        settle()
+        val entry = kept.single()
+        assertEquals(EntryKind.PROJECT, entry.what.kind)
+        assertEquals("\"Encore\" is one project. It's on the Projects tab now.", backups.state.value.note)
+        assertEquals(emptyList(), backups.state.value.entries)
+        backups.restore(entry.id)
+        settle()
+        assertNull(backups.state.value.question)
+        assertEquals(0, fm1.asked)
     }
 
     @Test

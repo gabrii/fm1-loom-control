@@ -100,12 +100,13 @@ class ProjectMoverTest {
         val store = MemoryStore()
         val library = FileLibrary(store, { nowMs }, { sha256Hex(it) })
         val fm1 = FakeProjects(access, slots.toMutableList())
-        var isTooOld = false
+        var hasNoWay = false
+        var asked = 0
         val link = ProjectsLink(
-            fm1, places = slots.size, reads = if (isSlow) LineUse.ALONE else LineUse.BESIDE, writes = LineUse.ALONE, needsCable = isSlow,
+            fm1, placesOnSd = slots.size, reads = if (isSlow) LineUse.ALONE else LineUse.BESIDE, writes = LineUse.ALONE,
             asksOnFm1 = isSlow, tellsChanges = !isSlow, isSlow = isSlow,
         )
-        val model = ProjectMover(scope, Fm1Work(access, access.firmware, scope), library, exchange, files, { link.takeUnless { isTooOld } }, { nowMs })
+        val model = ProjectMover(scope, Fm1Work(access, access.firmware, scope), library, exchange, files, { asked++; link.takeUnless { hasNoWay } }, { nowMs })
         val state get() = model.state.value
         val here get() = library.entries.value.filter { it.what.kind == EntryKind.PROJECT }
 
@@ -192,14 +193,63 @@ class ProjectMoverTest {
         access.plugIn(SPOOL8.copy(isUpdating = true))
         settle()
         assertContains(state.fm1Says!!, "cut off")
-        access.plugIn(SPOOL8, ActiveFm1Transport.BLUETOOTH)
-        settle()
-        assertContains(state.fm1Says!!, "USB cable")
-        isTooOld = true
-        access.plugIn(SPOOL8.copy(version = "0.40"))
-        settle()
-        assertContains(state.fm1Says!!, "too old")
         assertFalse(state.canLook)
+    }
+
+    @Test
+    fun theFm1IsAskedOnceForEachLinkWhichWayItHas() = run(project(0, 11)) {
+        assertEquals(0, asked)
+        open()
+        model.saveHere(0)
+        settle()
+        model.look()
+        settle()
+        assertEquals(1, asked)
+        access.unplug()
+        settle()
+        access.plugIn(on = ActiveFm1Transport.BLUETOOTH)
+        settle()
+        assertEquals(2, asked)
+        access.isTaken.value = true // (an install, which may bring another firmware)
+        settle()
+        access.isTaken.value = false
+        settle()
+        model.look()
+        settle()
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun whatTheLastLinkSaidIsNotTheNextOnes() = run(project(0, 11)) {
+        hasNoWay = true
+        access.plugIn(on = ActiveFm1Transport.BLUETOOTH)
+        settle()
+        model.setShown(true)
+        while (asked == 0) yield()
+        access.plugIn() // (the cable, while the answer is on its way)
+        hasNoWay = false
+        settle()
+        assertNull(state.fm1Says)
+        assertEquals(1, state.onFm1?.size)
+    }
+
+    @Test
+    fun anOlderFirmwareOverBluetoothSaysWhatToDo() = run(project(0, 11)) {
+        hasNoWay = true
+        access.plugIn(on = ActiveFm1Transport.BLUETOOTH)
+        settle()
+        open()
+        assertEquals("Update SPOOL-8 on the FM-1 to copy single projects over Bluetooth. Or connect it with the USB cable.", state.fm1Says)
+        assertNull(state.onFm1)
+        model.setShown(false)
+        open()
+        assertEquals(1, asked)
+        assertContains(state.fm1Says!!, "Update SPOOL-8")
+        hasNoWay = false // (its answer had only got lost)
+        assertTrue(state.canLook)
+        model.look()
+        settle()
+        assertEquals(listOf(11L), state.onFm1?.map { it.project?.checksum })
     }
 
     @Test
@@ -267,11 +317,15 @@ class ProjectMoverTest {
         assertNull(state.work)
         assertEquals(NO_FM1, state.fm1Says)
         fm1.onStep = {}
+        model.tryAgain()
+        settle()
+        assertContains(state.error!!, NO_FM1)
         access.plugIn()
         settle()
-        model.saveHere(1)
+        model.tryAgain()
         settle()
-        assertEquals("Project 2 is saved here.", state.note)
+        assertEquals("2 projects are saved here.", state.note)
+        assertEquals(setOf(11L, 22L, 33L), here.map { it.what.checksum }.toSet())
     }
 
     @Test
@@ -285,7 +339,7 @@ class ProjectMoverTest {
         assertTrue(wasPreparing)
         val question = assertNotNull(state.question)
         assertEquals(11L, question.replaces?.checksum)
-        assertEquals(listOf("vox"), question.missingSamples.map { it.sample.name })
+        assertEquals(listOf("vox"), question.missingSamples?.map { it.sample.name })
         assertFalse(question.losesChanges)
         assertNull(state.work)
         assertEquals("\"Kept\" went in its place", here.single { it.what.checksum == 11L }.what.savedBefore)
@@ -412,10 +466,46 @@ class ProjectMoverTest {
             settle()
             assertEquals("It's $problem.", state.error)
             assertNull(state.work)
+            assertEquals(problem in listOf(ProjectProblem.PLAYING, ProjectProblem.BUSY, ProjectProblem.CARD, ProjectProblem.LINK), state.canTryAgain)
             model.dismiss()
             assertNull(state.error)
+            assertFalse(state.canTryAgain)
+            model.tryAgain()
+            settle()
         }
         assertEquals(emptyList(), fm1.written)
+    }
+
+    @Test
+    fun theSameIsTriedAgainWithoutAskingTwice() = run(project(0, 11)) {
+        val entry = keep(project(0, 77))
+        open()
+        fm1.problem = ProjectProblem.PLAYING
+        model.putOnFm1(entry.id, 0) // (as its copy is made)
+        settle()
+        assertTrue(state.canTryAgain)
+        model.tryAgain()
+        settle()
+        assertNotNull(state.question)
+        fm1.problem = ProjectProblem.PLAYING
+        model.answer(true)
+        settle()
+        assertTrue(state.canTryAgain)
+        model.tryAgain()
+        settle()
+        assertNull(state.question)
+        assertEquals(listOf(0 to 77L), fm1.written)
+        assertEquals("\"Kept\" is on the FM-1 as project 1 now.", state.note)
+    }
+
+    @Test
+    fun samplesThatCannotBeSeenAreNotCalledMissing() = run(null) {
+        val entry = keep(project(0, 77, samples = listOf("vox")))
+        files.seesSamples = false
+        open()
+        model.putOnFm1(entry.id, 0)
+        settle()
+        assertNull(assertNotNull(state.question).missingSamples)
     }
 
     @Test

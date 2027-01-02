@@ -183,21 +183,40 @@ internal fun Saying(text: String, palette: SpoolUiPalette, modifier: Modifier = 
     )
 }
 
-/** What went wrong, or what was done, until the person has read it. */
+/** What went wrong, or what was done, until the person has read it. [onAgain]: for what may go well the next time. */
 @Composable
-internal fun Said(text: String, isError: Boolean, palette: SpoolUiPalette, onClose: () -> Unit, modifier: Modifier = Modifier) {
+internal fun Said(
+    text: String,
+    isError: Boolean,
+    palette: SpoolUiPalette,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    isNarrow: Boolean = false,
+    onAgain: (() -> Unit)? = null,
+) {
+    val box = modifier
+        .fillMaxWidth()
+        .clip(ROW_SHAPE)
+        .background(palette.panel)
+        .border(1.dp, if (isError) palette.warn else palette.line, ROW_SHAPE)
+    if (onAgain != null && isNarrow) {
+        Column(box.padding(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Saying(text, palette, Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp), isUrgent = isError)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                PageButton("OK", palette, onClose, Modifier.weight(1f))
+                PageButton("Try again", palette, onAgain, Modifier.weight(1f), ButtonLook.MAIN)
+            }
+        }
+        return
+    }
     Row(
-        modifier
-            .fillMaxWidth()
-            .clip(ROW_SHAPE)
-            .background(palette.panel)
-            .border(1.dp, if (isError) palette.warn else palette.line, ROW_SHAPE)
-            .padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        box.padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Saying(text, palette, Modifier.weight(1f).padding(vertical = 4.dp), isUrgent = isError)
         PageButton("OK", palette, onClose)
+        if (onAgain != null) PageButton("Try again", palette, onAgain, look = ButtonLook.MAIN)
     }
 }
 
