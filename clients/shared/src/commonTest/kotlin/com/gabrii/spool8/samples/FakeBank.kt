@@ -3,8 +3,8 @@ package com.gabrii.spool8.samples
 import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.u32
 
-/** LOOM-8's sample bank as app/samples.c answers for it. */
-internal class FakeBank(image: ByteArray? = null, private val name: String = "LOOM-8 DEV") {
+/** LOOM-8's sample bank as app/samples.c answers for it. [kb]: its size, 216 before 0.19. */
+internal class FakeBank(image: ByteArray? = null, private val name: String = "LOOM-8 DEV", private val kb: Int = 200) {
     val flash = ByteArray(0x32000) { -1 }
     private var staged = ByteArray(2048)
     private var isOpen = false
@@ -34,7 +34,7 @@ internal class FakeBank(image: ByteArray? = null, private val name: String = "LO
             message[4],
             when (message[4].toInt()) {
                 1 -> "$name\u0000\u0000\u0000".encodeToByteArray()
-                15 -> byteArrayOf(2, 72, 1, 0, 0, count.toByte(), 0, 0)
+                15 -> byteArrayOf(2, (kb and 0x7F).toByte(), (kb shr 7).toByte(), 0, 0, count.toByte(), 0, 0)
                 11 -> {
                     isOpen = true
                     flash.fill(-1, 0, 4096)
@@ -70,7 +70,7 @@ internal class FakeBank(image: ByteArray? = null, private val name: String = "LO
     private fun end(): Byte {
         if (!isOpen) return 4
         val length = staged.u32(8).toInt()
-        if (staged.u32(0) != 0x504D534CL || length > flash.size - 2048 || staged.u32(16) != 0x32000L) return 5
+        if (staged.u32(0) != 0x504D534CL || length > flash.size - 2048 || staged.u32(16) != kb * 1024L) return 5
         if (crc32(flash, 2048, 2048 + length) != staged.u32(12)) return 6
         staged.copyInto(flash, 0, 0, 64 + 40 * staged[6])
         isOpen = false

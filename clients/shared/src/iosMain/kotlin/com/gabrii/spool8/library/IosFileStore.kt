@@ -18,12 +18,13 @@ import platform.posix.unlink
 /**
  * The app's files in Application Support: for what an app keeps for itself, as these are by numbers, two for each thing saved. The
  * Files app doesn't show it, so nothing in it is renamed or moved behind the app's back: what people want out of it goes through the
- * share sheet. iOS has it in the iPhone's backups, in iCloud too.
+ * share sheet. It's meant to be on this iPhone only: see [keepOutOfBackups].
  */
 internal class IosFileStore(private val folder: String = applicationSupport() + "/library") : FileStore {
     /** What was being written when the app was ended goes before anything else is done here. */
     private val isReady by lazy {
         makeFolder(folder)
+        keepOutOfBackups(folder)
         list().filter { it.endsWith(UNFINISHED) }.forEach { unlink("$folder/$it") }
         true
     }
