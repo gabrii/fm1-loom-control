@@ -134,17 +134,26 @@ class SpoolSession(
         if (use == LineUse.ALONE) {
             engine.sendByeIfReady()
             engine.onFm1TransportDisconnected(FM1_TAKEN)
-            // (it restarts, and is opened again however the cable's use is set)
-            if (usbBridge.isUsbFm1Connected()) usbBridge.setAutoConnectFm1(true)
         }
         val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1, usbBridge::findRestarted, usbBridge::countFm1s)
         line = opened
         if (isAway) {
+            keepLinkOf(opened)
             _isFm1Taken.value = true
             linksChanged()
             publishDashboardImmediately()
         }
         return opened
+    }
+
+    /**
+     * The link that [work] began on is opened again, however its use is set: the FM-1 restarts, and Bluetooth goes by itself. A cable
+     * that is plugged in cuts off nothing over Bluetooth: it waits until the work is done, or Bluetooth is lost.
+     */
+    private fun keepLinkOf(work: SessionLine) {
+        if (work.openedOn == ActiveFm1Transport.USB) return usbBridge.setAutoConnectFm1(true)
+        bleClient.setAutoReconnect(true)
+        usbBridge.setAutoConnectFm1(fm1Now() == ActiveFm1Transport.NONE && shouldAutoConnectUsbFm1(_config.value))
     }
 
     private fun closeLine(opened: SessionLine) {
@@ -154,6 +163,7 @@ class SpoolSession(
         if (!wasAway) return
         _isFm1Taken.value = false
         if (bridgeStopped) return
+        bleClient.setAutoReconnect(shouldAutoReconnectBle(_config.value))
         usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(_config.value))
         if (fm1Now() != ActiveFm1Transport.NONE) {
             engine.onFm1TransportConnected(loop.nowMs())
@@ -395,6 +405,7 @@ class SpoolSession(
         val on = fm1Now()
         _fm1Transport.value = on
         line?.onLinkChanged()
+        line?.takeIf { isAway && !bridgeStopped }?.let(::keepLinkOf)
     }
 
     /** In Auto mode, gracefully fall back to remembered BLE FM-1 if configured */
@@ -713,9 +724,11 @@ class SpoolSession(
             val updated = transform(prev)
             _config.value = updated
             configStore.save(updated)
-            bleClient.setAutoReconnect(shouldAutoReconnectBle(updated))
             usbBridge.setSwapApcPorts(updated.swapApcPorts)
-            if (!isAway) usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(updated))
+            if (!isAway) {
+                bleClient.setAutoReconnect(shouldAutoReconnectBle(updated))
+                usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(updated))
+            }
             engine.updateConfig(updated, loop.nowMs())
             publishDashboardImmediately()
         }
