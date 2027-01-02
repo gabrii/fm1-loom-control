@@ -163,6 +163,21 @@ class IdentifyTest {
         assertEquals(Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", "0.48"), firmwareOf(null, "LOOM-8 0.48", isSpool8 = true))
     }
 
+    /** To the question of the page for samples, which has been answered there since the projects have messages of their own. */
+    @Test
+    fun overBluetoothItTellsItsEditionToo() {
+        val fm1 = fm1("FM-1_10004800", "LOOM-8 0.48").apply { loomName = "LOOM-8 SD 0.48-2" }
+        val spool = Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", "0.48-2", edition = MirrorEdition.SD_CARD)
+        assertEquals(spool, identified(fm1, speaksLcp = true, over = ActiveFm1Transport.BLUETOOTH))
+        fm1.loomName = "LOOM-8 0.48"
+        val loom = Fm1Firmware(FirmwareMaker.FM1_BASE, "LOOM-8", "0.48", edition = MirrorEdition.STANDARD)
+        assertEquals(loom, identified(fm1, over = ActiveFm1Transport.BLUETOOTH))
+        fm1.loomName = "LOOM-8 DEV"
+        assertEquals(loom.copy(version = null), identified(fm1, over = ActiveFm1Transport.BLUETOOTH))
+        fm1.loomName = "LOOM-8 of somebody"
+        assertEquals(Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8"), identified(fm1, speaksLcp = true, over = ActiveFm1Transport.BLUETOOTH))
+    }
+
     @Test
     fun theAnswersOfEveryMaker() {
         assertEquals("FM-1_10004800", FirmwareIdentity.of(FakeFm1.identityMessage("FM-1_10004800"))?.text)
