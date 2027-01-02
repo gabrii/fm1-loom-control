@@ -1546,6 +1546,8 @@ class SpoolEngineTest {
         assertEquals("GLO Master EQ", engine.buildUiState().run { "$headerSectionText $headerPageText" })
         engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 41, 1, 1, 0, 10), 1210L)
         assertEquals("ENV Amp Env", engine.buildUiState().run { "$headerSectionText $headerPageText" })
+        engine.onFm1MidiMessage(lcpFrame(LcpConstants.MSG_TRACK_SELECTED, 42, 1, 1, 0, 43), 1220L)
+        assertEquals("SEQ Grid", engine.buildUiState().run { "$headerSectionText $headerPageText" })
 
         // 2. Throws section tag is EDIT on AUX_PUNCH and FX on instrument tracks
         assertEquals("EDIT", LcpConstants.sectionFor(21, uiTrack1 = LcpConstants.AUX_PUNCH + 1))

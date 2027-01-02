@@ -116,8 +116,9 @@ internal fun MirrorView(
                             if (shown != null) {
                                 InItsOwnSize { NoScreen(shown, onAct, palette) }
                             } else {
+                                // (a taller page: all of it in the same place, so smaller)
                                 Band(
-                                    picture, MirrorPicture.PAGE_TOP, PAGE_PIXELS, MirrorPicture.SIDE, pageHeight,
+                                    picture, MirrorPicture.PAGE_TOP, picture.pageBottom - MirrorPicture.PAGE_TOP, MirrorPicture.SIDE, pageHeight,
                                     Modifier.semantics { contentDescription = "The FM-1's screen" },
                                 )
                             }

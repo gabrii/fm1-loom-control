@@ -257,7 +257,7 @@ object LcpConstants {
     fun sectionFor(wirePage: Int, uiTrack1: Int = 1): String = when {
         wirePage == 21 && uiTrack1 == AUX_PUNCH + 1 -> "EDIT"
         wirePage == 0 || wirePage == 1 -> "HOME"
-        wirePage == 2 || wirePage == 3 || wirePage == 37 || wirePage == 38 || wirePage == 40 -> "SEQ"
+        wirePage == 2 || wirePage == 3 || wirePage == 37 || wirePage == 38 || wirePage == 40 || wirePage == 43 -> "SEQ"
         wirePage in 4..9 -> "EDIT"
         wirePage in 10..15 -> "ENV"
         wirePage == 16 || wirePage == 17 || wirePage == 18 || wirePage == 21 || wirePage == 41 -> "FX"
@@ -312,7 +312,7 @@ object LcpConstants {
     /** The pages whose knobs (or steps) are one sound's on a kit, as the FM-1's own line names it: not the kit's bus. */
     fun isDrumSoundPage(wirePage: Int): Boolean =
         wirePage == 2 || wirePage in 4..12 || wirePage == 14 || wirePage == 15 || wirePage == 18 ||
-            wirePage == 22 || wirePage == 23 || wirePage == 38 || wirePage == 40
+            wirePage == 22 || wirePage == 23 || wirePage == 38 || wirePage == 40 || wirePage == 43
 
     val DEFAULT_R1_NAMES = listOf("Master", "Select", "Presets", "Algorithm")
     val DEFAULT_R2_NAMES = listOf("Attack", "Decay", "Sustain", "Release")
