@@ -14,3 +14,5 @@ if command -v node >/dev/null; then run installer-page node tests/host/installer
 # the companion app's backups: what its tests hold is what the website's code and the firmware's backup.c make (after a change
 # that should show there: tests/host/app_backup.sh --write)
 if command -v node >/dev/null; then run app-backup env PYTHON="$PY" sh tests/host/app_backup.sh; fi
+# the scripts of a campaign over several agents (tools/campaign): the queue, the FM-1's turns, the alarm
+if command -v lockf >/dev/null; then run campaign tests/host/campaign_test.sh; else echo "  skip campaign (no lockf: macOS has it)"; fi
