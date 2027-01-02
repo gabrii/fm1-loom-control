@@ -12,6 +12,8 @@ import com.gabrii.spool8.engine.ActiveFm1Transport
 import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.projects.partsFor
+import com.gabrii.spool8.projects.projectsOwn
 import com.gabrii.spool8.samples.BankSample
 import com.gabrii.spool8.samples.MissingSample
 import com.gabrii.spool8.samples.SampleBank
@@ -33,6 +35,9 @@ interface HubFiles {
      * the FM-1 tells what is on its card over USB only.
      */
     suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample>?
+
+    /** Whether [one] and [other], files with one project each, have the very same one: byte for byte, and with the same samples. */
+    fun isSameProject(one: ByteArray, other: ByteArray): Boolean
 
     /** What the library says of a full backup called [name], or null when [file] isn't one. */
     fun fullBackup(name: String, file: ByteArray): NewEntry?
@@ -58,6 +63,16 @@ class Loom8Files(
             whole.section(Loom8File.FROM_SD)?.let { Loom8File.Section(Loom8File.FROM_SD, it) },
         )
         return Loom8File.join(whole.imageOf(slot), sections)
+    }
+
+    override fun isSameProject(one: ByteArray, other: ByteArray): Boolean {
+        if (one.contentEquals(other)) return true
+        // (saved from another place, or with another clock on the FM-1, it is the same project)
+        val files = listOf(Loom8File.of(one), Loom8File.of(other))
+        val isFromSd = files.map { it.section(Loom8File.FROM_SD) != null }
+        val (a, b) = files.zip(isFromSd) { file, isSd -> file.partsFor(isSd).let { listOf(projectsOwn(it[0])) + it.drop(1) } }
+        val (samples, others) = files.map { it.needsOf(it.projects.single(), it.bank()) }
+        return isFromSd[0] == isFromSd[1] && samples == others && a.zip(b).all { (x, y) -> x.contentEquals(y) }
     }
 
     override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray): List<MissingSample>? {

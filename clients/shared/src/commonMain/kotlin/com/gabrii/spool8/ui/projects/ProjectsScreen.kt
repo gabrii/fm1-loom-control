@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -20,10 +22,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,11 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,7 +57,6 @@ import com.gabrii.spool8.projects.ProjectSlot
 import com.gabrii.spool8.projects.ProjectsModel
 import com.gabrii.spool8.projects.ProjectsState
 import com.gabrii.spool8.projects.inWords
-import com.gabrii.spool8.projects.listed
 import com.gabrii.spool8.ui.MenuGlyph
 import com.gabrii.spool8.ui.MenuGlyphIcon
 import com.gabrii.spool8.ui.SpoolUiPalette
@@ -94,6 +100,14 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
     var picked by remember { mutableStateOf(Picks()) }
     val picks = picked.among(state.onFm1, state.here)
     var asks by remember { mutableStateOf<EntryQuestion?>(null) }
+    // (what was picked stays so until it's done: after a "no", or when something has to be moved first, the person goes on from there)
+    var endWhenDone by remember { mutableStateOf<Picks?>(null) }
+    LaunchedEffect(state.note) {
+        if (state.note == null) return@LaunchedEffect
+        if (picked == endWhenDone) picked = Picks()
+        endWhenDone = null
+    }
+    val ways = Ways(state, picks, platformWords.here)
     fun pick(now: Picks) {
         picked = now
         model.dismiss() // (what can be done with it is shown where something was said)
@@ -109,21 +123,31 @@ internal fun ProjectsScreen(model: ProjectsModel, palette: SpoolUiPalette, modif
                 Row(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(if (isNarrow) 6.dp else 12.dp)) {
                     OnFm1(state, picks, isNarrow, palette, onPick = { pick(picks.tapPlace(it)) }, model::look, Modifier.weight(1f))
                     Arrows(
-                        state, picks, isNarrow, palette,
-                        onSave = { slots ->
-                            slots.sorted().forEach(model::saveHere)
-                            picked = Picks()
+                        ways, isNarrow, palette,
+                        onCopy = {
+                            endWhenDone = picked
+                            ways.slots.forEach(model::saveHere)
                         },
-                        onPut = { id, slot ->
-                            model.putOnFm1(id, slot)
-                            picked = Picks()
+                        onMove = {
+                            // (a project that waits for the room keeps its place, which is empty then)
+                            endWhenDone = picked.takeIf { ways.entry == null }
+                            ways.slots.forEach(model::moveHere)
+                        },
+                        onPut = {
+                            endWhenDone = picked
+                            model.putOnFm1(ways.entry!!.id, ways.slots.single())
                         },
                     )
                     Here(state, picks, isNarrow, palette, onPick = { pick(picks.tapHere(it)) }, model::take, Modifier.weight(1f))
                 }
-                Foot(state, picks, isNarrow, palette, model, onAsk = { asks = it })
+                Foot(state, ways, isNarrow, palette, model, onAsk = { asks = it })
             }
-            state.question?.let { PutQuestion(it, palette, model::answer) }
+            state.question?.let {
+                PutQuestion(it, palette) { yes ->
+                    if (!yes) endWhenDone = null
+                    model.answer(yes)
+                }
+            }
             state.offer?.let { WhichOnes(it, palette, model::bring) }
             asks?.let { EntryQuestionOver(it, palette, model::rename, model::remove) { asks = null } }
         }
@@ -146,6 +170,9 @@ private fun OnFm1(
             item {
                 Saying(state.fm1Says ?: "Looking for its projects…", palette, Modifier.padding(vertical = 6.dp), isUrgent = false)
             }
+        }
+        if (slots != null && slots.isNotEmpty() && slots.all { it.project == null }) {
+            item { Saying("The FM-1 has no projects yet.", palette, Modifier.padding(vertical = 6.dp), isQuiet = true) }
         }
         items(slots.orEmpty(), key = { it.slot }) { place ->
             Place(place, state.here, place.slot in picks.places, isOneOnly = picks.here != null, isNarrow, palette) { onPick(place.slot) }
@@ -220,7 +247,7 @@ private fun Here(
     Side(title, palette, modifier) {
         item { PageButton("Add a file", palette, onTake, Modifier.fillMaxWidth(), enabled = state.work == null) }
         if (state.here.isEmpty()) {
-            item { Saying("No projects are saved here yet.", palette, Modifier.padding(vertical = 6.dp), isQuiet = true) }
+            item { Saying("No projects are saved here yet. Copy or move one here, or add a file.", palette, Modifier.padding(vertical = 6.dp), isQuiet = true) }
         }
         items(state.here, key = { it.id }) { entry ->
             Kept(entry, entry.id == picks.here, isNarrow, palette) { onPick(entry.id) }
@@ -269,71 +296,61 @@ private fun Side(name: String, palette: SpoolUiPalette, modifier: Modifier, cont
 
 /** The ways from one side to the other. The one that the picks are for stands out. */
 @Composable
-private fun Arrows(
-    state: ProjectsState,
-    picks: Picks,
-    isNarrow: Boolean,
-    palette: SpoolUiPalette,
-    onSave: (Set<Int>) -> Unit,
-    onPut: (id: String, slot: Int) -> Unit,
-) {
-    val isFree = state.work == null && !state.isLooking
-    val filled = state.onFm1.orEmpty().filter { it.slot in picks.places && it.project != null }.map { it.slot }.toSet()
-    val entry = state.here.firstOrNull { it.id == picks.here }
-    val place = picks.places.singleOrNull()
-    val canPut = isFree && entry != null && place != null
-    val canSave = isFree && filled.isNotEmpty() && filled.size == picks.places.size
-    Column(
-        Modifier.fillMaxHeight().width(if (isNarrow) 48.dp else 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Arrow(
-            "Save here", isToFm1 = false, isMain = canSave && !canPut, canSave, isNarrow, palette,
-            says = when (filled.size) {
-                0 -> "Save here"
-                1 -> "Save project ${filled.single() + 1} here"
-                else -> "Save projects ${listed(filled.sorted().map { "${it + 1}" }, most = 16)} here"
-            },
-        ) { onSave(filled) }
-        Arrow(
-            "Put on FM-1", isToFm1 = true, isMain = canPut, canPut, isNarrow, palette,
-            says = if (entry == null || place == null) "Put on the FM-1" else "Put \"${entry.what.name}\" on the FM-1 as project ${place + 1}",
-        ) { if (entry != null && place != null) onPut(entry.id, place) }
+private fun Arrows(ways: Ways, isNarrow: Boolean, palette: SpoolUiPalette, onCopy: () -> Unit, onMove: () -> Unit, onPut: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxHeight().width(if (isNarrow) 56.dp else 88.dp), contentAlignment = Alignment.Center) {
+        // (with large text on a low screen there is room for the symbols alone, which say it too)
+        val label = with(LocalDensity.current) { LABEL.toDp() }
+        val isLow = maxHeight < (GLYPH + label + 14.dp).coerceAtLeast(48.dp) * 3 + 20.dp
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Way("Copy", WayGlyph.COPY, toLeft = false, ways.canCopy, isMain = !ways.canPut, isLow, palette, ways.copySays, onCopy)
+            Way("Move", WayGlyph.MOVE, toLeft = false, ways.canMove, isMain = false, isLow, palette, ways.moveSays, onMove)
+            Spacer(Modifier.height(if (isLow) 0.dp else 8.dp))
+            Way(
+                if (ways.isReplace) "Replace" else "Copy", if (ways.isReplace) WayGlyph.REPLACE else WayGlyph.COPY, toLeft = true,
+                ways.canPut, isMain = true, isLow, palette, ways.putSays, onPut,
+            )
+        }
     }
 }
 
+private val GLYPH = 17.dp
+private val LABEL = 17.sp
+
 @Composable
-private fun Arrow(
+private fun Way(
     label: String,
-    isToFm1: Boolean,
-    isMain: Boolean,
+    glyph: WayGlyph,
+    toLeft: Boolean,
     enabled: Boolean,
-    isNarrow: Boolean,
+    isMain: Boolean,
+    isLow: Boolean,
     palette: SpoolUiPalette,
     says: String,
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
+    val ground = if (!enabled) palette.panel else if (isMain) palette.text else palette.panel2
     val ink = if (!enabled) palette.faint else if (isMain) palette.bg else palette.text
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 48.dp)
             .clip(BUTTON_SHAPE)
-            .background(if (isMain) palette.text else if (enabled) palette.panel2 else palette.panel)
-            .focusRing(source, palette, if (isMain) palette.bg else palette.text, BUTTON_SHAPE)
+            .background(ground)
+            .focusRing(source, palette, if (enabled && isMain) palette.bg else palette.text, BUTTON_SHAPE)
             .clickable(source, ripple(), enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = says }
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+            .padding(vertical = 5.dp, horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        MenuGlyphIcon(MenuGlyph.OPENS, ink, if (isToFm1) Modifier.scale(-1f, 1f) else Modifier, pixel = 2.dp)
-        if (!isNarrow) {
-            Text(
-                label, Modifier.clearAndSetSemantics {}, color = ink, fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
+        WayGlyphIcon(glyph, toLeft, ink)
+        if (!isLow) {
+            BasicText(
+                label, Modifier.clearAndSetSemantics {},
+                style = LocalTextStyle.current.merge(TextStyle(fontSize = 14.sp, lineHeight = LABEL, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
+                color = { ink }, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
             )
         }
     }
@@ -343,7 +360,7 @@ private fun Arrow(
 @Composable
 private fun Foot(
     state: ProjectsState,
-    picks: Picks,
+    ways: Ways,
     isNarrow: Boolean,
     palette: SpoolUiPalette,
     model: ProjectsModel,
@@ -352,14 +369,14 @@ private fun Foot(
     val said = state.error ?: state.note
     val work = state.work
     when {
-        work != null -> Working(work.inWords(), work.progress, if (work.isToFm1 && !work.isPreparing) KEEP_IN else KEEP_ON, palette)
+        work != null -> Working(work.inWords(), work.progress, if ((work.isToFm1 && !work.isPreparing) || work.isMove) KEEP_IN else KEEP_ON, palette)
         said != null -> Said(
             said, isError = state.error != null, palette, model::dismiss, isNarrow = isNarrow,
             onAgain = if (state.canTryAgain) model::tryAgain else null,
         )
         else -> {
-            val entry = state.here.firstOrNull { it.id == picks.here }
-            val hint: @Composable (Modifier) -> Unit = { Saying(hint(state, picks, entry), palette, it, isQuiet = true) }
+            val entry = ways.entry
+            val hint: @Composable (Modifier) -> Unit = { Saying(ways.hint, palette, it, isQuiet = true) }
             val buttons: @Composable (Modifier) -> Unit = { modifier ->
                 if (entry != null) {
                     Row(modifier, Arrangement.spacedBy(8.dp)) {
@@ -390,8 +407,8 @@ private fun CopyWork.inWords(): String = when {
     isPreparing -> "Saving a copy of project ${slot + 1} first, and looking for the samples…"
     isAsking -> "The FM-1 asks: press SEL on it."
     isToFm1 -> "Putting it on the FM-1 as project ${slot + 1}…"
-    of > 1 -> "Saving project ${slot + 1} here, $number of $of…"
-    else -> "Saving project ${slot + 1} here…"
+    isRemoving -> "Project ${slot + 1} is saved here. Taking it off the FM-1…"
+    else -> "${if (isMove) "Moving" else "Copying"} project ${slot + 1} here${if (of > 1) ", $number of $of" else ""}…"
 }
 
 private const val KEEP_IN = "Keep the FM-1 connected and switched on."
@@ -399,33 +416,13 @@ private const val KEEP_ON = "Keep the FM-1 connected."
 private const val CANNOT_SEE_SAMPLES =
     "Over Bluetooth the app can't see whether the card has its samples. Where one isn't there, another may sound in its place, or none."
 
-private fun hint(state: ProjectsState, picks: Picks, entry: LibraryEntry?): String {
-    val place = picks.places.singleOrNull()
-    val there = state.onFm1?.firstOrNull { it.slot == place }?.project
-    return when {
-        entry != null && state.onFm1 == null -> "To put it on the FM-1, connect one."
-        entry != null && place == null -> "Now pick its place on the FM-1."
-        entry != null && there == null -> "It goes to place ${place!! + 1}, which is empty."
-        entry != null && state.here.copyOf(there!!) != null -> "It replaces project ${place!! + 1}, which is saved here."
-        entry != null -> "It replaces project ${place!! + 1}, which is saved here first."
-        picks.places.size > 1 && state.onFm1.orEmpty().any { it.slot in picks.places && it.project == null } -> "One of them is empty: pick only projects to save them here."
-        picks.places.size > 1 -> "${picks.places.size} projects to save here."
-        place != null && there == null -> "Place ${place + 1} is empty. Pick a project to put there."
-        place != null && state.here.isEmpty() -> "Save it here with the arrow."
-        place != null -> "Save it here, or pick a project to put in its place."
-        state.onFm1 != null -> "Pick a project to copy it to the other side."
-        state.here.isNotEmpty() -> "Pick a project to download, rename or delete it."
-        else -> "A project that you download from here can be added again with \"Add a file\"."
-    }
-}
-
 @Composable
 private fun PutQuestion(question: ProjectQuestion, palette: SpoolUiPalette, onAnswer: (Boolean) -> Unit) {
     val place = question.slot + 1
     val there = question.replaces
     Question(
-        if (there != null) "Replace project $place with \"${question.entry.what.name}\"?" else "Put \"${question.entry.what.name}\" in place $place?",
-        yes = if (there != null) "Replace" else "Put it there", palette, onYes = { onAnswer(true) }, onNo = { onAnswer(false) },
+        if (there != null) "Replace project $place with \"${question.entry.what.name}\"?" else "Copy \"${question.entry.what.name}\" to place $place?",
+        yes = if (there != null) "Replace" else "Copy", palette, onYes = { onAnswer(true) }, onNo = { onAnswer(false) },
     ) {
         if (question.hasChanged) Explained("What is on the FM-1 has changed since you were asked, so please look again.", palette)
         if (there != null) {

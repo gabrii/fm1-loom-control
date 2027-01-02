@@ -20,6 +20,7 @@ import com.gabrii.spool8.library.MemoryStore
 import com.gabrii.spool8.library.TakenFile
 import com.gabrii.spool8.library.inTurns
 import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.link.le32
 import com.gabrii.spool8.link.sha256Hex
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -29,6 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.yield
 
 /** The projects page over the FM-1's own messages for projects, with an FM-1 that answers them as they are specified. */
 class PageOverLinkTest {
@@ -38,10 +40,14 @@ class PageOverLinkTest {
 
         /** The link goes at this message of the next write, and only comes back with [plugIn]. */
         var cutAt = Int.MAX_VALUE
+
+        /** Only its answer doesn't come any more. */
+        var isHeard = false
         private val access: FakeAccess = FakeAccess { use ->
             // (one that is for reads doesn't wait for a link that went)
             val line = ProjLine(fm1.takeIf { knowsProjects }, clock, on, if (cutAt < Int.MAX_VALUE) LineUse.BESIDE else use)
             if (use == LineUse.ALONE) line.cutAt = cutAt
+            line.isHeard = isHeard
             line.also { it.onCut = { unplug() } }
         }
         private val exchange = FakeExchange()
@@ -63,7 +69,11 @@ class PageOverLinkTest {
             access.plugIn(runs, on)
         }
 
-        fun plugIn() = access.plugIn(runs, on)
+        suspend fun plugIn() {
+            cutAt = Int.MAX_VALUE
+            access.plugIn(runs, on)
+            settle()
+        }
         private fun unplug(): Unit = access.unplug()
 
         suspend fun open() {
@@ -115,7 +125,7 @@ class PageOverLinkTest {
         val question = assertNotNull(state.question)
         assertFalse(question.asksOnFm1 || question.losesChanges)
         yes()
-        assertEquals("\"New\" is on the FM-1 as project 1 now.", state.note)
+        assertEquals("\"New\" replaced project 1 on the FM-1.", state.note)
         assertEquals(bodyOf(ProjParts.simB), bodyOf(fm1.slots[0]))
         assertEquals(projectMark(ProjParts.simB), state.onFm1?.first()?.project?.checksum)
         assertEquals(1, uses.count { it == LineUse.ALONE })
@@ -164,12 +174,10 @@ class PageOverLinkTest {
         assertEquals(projectMark(ProjParts.simA), projectMark(fm1.slots[2]))
         val sent = fm1.asked.count { it == ProjOp.DATA }
         assertTrue(sent > 10)
-        cutAt = Int.MAX_VALUE
         plugIn()
-        settle()
         page.tryAgain()
         settle()
-        assertEquals("\"New\" is on the FM-1 as project 3 now.", state.note)
+        assertEquals("\"New\" replaced project 3 on the FM-1.", state.note)
         assertEquals(bodyOf(ProjParts.simB), bodyOf(fm1.slots[2]))
         assertEquals(ProjParts.simB.sumOf { (it.size + 191) / 192 }, fm1.asked.count { it == ProjOp.DATA })
     }
@@ -188,7 +196,7 @@ class PageOverLinkTest {
         fm1.refuses[ProjOp.BEGIN] = ProjCode.ROOM.ordinal
         page.tryAgain()
         settle()
-        assertContains(state.error!!, "memory is full")
+        assertContains(state.error!!, "Move one here first")
         assertFalse(state.canTryAgain)
         assertEquals(projectMark(ProjParts.simA), projectMark(fm1.slots[2]))
         fm1.refuses.clear()
@@ -205,6 +213,99 @@ class PageOverLinkTest {
         assertEquals(true, state.question?.losesChanges)
         yes()
         assertEquals(bodyOf(ProjParts.simB), bodyOf(fm1.slots[2]))
+    }
+
+    /** The link goes at each message of a move, before it is heard or before its answer is: the project is never nowhere. */
+    @Test
+    fun aMoveThatIsCutOffAnywhereIsGoneOnFrom() {
+        for (heard in listOf(false, true)) {
+            var at = 0
+            var isWhole = false
+            while (!isWhole) {
+                at++
+                run {
+                    fm1.save(2, ProjParts.simA)
+                    fm1.open = 0
+                    open()
+                    cutAt = at
+                    isHeard = heard
+                    page.moveHere(2)
+                    settle()
+                    isWhole = state.error == null
+                    val isThere = projectMark(fm1.slots[2]) == projectMark(ProjParts.simA)
+                    val kept = library.entries.value
+                    assertTrue(isThere || kept.single().what.checksum == projectMark(ProjParts.simA), "$at")
+                    if (!isWhole) {
+                        plugIn()
+                        page.tryAgain()
+                        settle()
+                    }
+                    assertContains(state.note!!, "Its place on the FM-1 is empty", message = "$at")
+                    assertEquals(0L, projectMark(fm1.slots[2]))
+                    assertEquals(bodyOf(ProjParts.simA), bodyOf(partsIn(library.read(library.entries.value.single().id))))
+                }
+            }
+            assertTrue(at > 20, "$at")
+        }
+    }
+
+    @Test
+    fun noRoomIsMadeByMovingOne() = run {
+        fun big(n: Int): List<ByteArray> {
+            val patterns = le32(2) + le32(9) + le32(9) + le32((3_840L - 4) * (n - 1) - 12) + ByteArray(3_840 - 16)
+            return listOf(ProjParts.simB[0], patterns) + List(n - 2) { le32(2) + ByteArray(3_836) } + List(8 - n) { ByteArray(0) }
+        }
+        fm1.save(0, big(7))
+        fm1.save(1, big(6))
+        fm1.save(2, big(4))
+        open()
+        val entry = take("Big", oneProjectFile(0, big(7), isSd = false))
+        put(entry, 1)
+        yes()
+        assertContains(state.error!!, "The FM-1 has no room for this project. Move one here first")
+        assertEquals(bodyOf(big(6)), bodyOf(fm1.slots[1]))
+        page.moveHere(1)
+        settle()
+        assertEquals(projectMark(big(6)), library.entries.value.first { it.id != entry.id }.what.checksum)
+        assertEquals(0L, projectMark(fm1.slots[1]))
+        put(entry, 1)
+        assertNull(assertNotNull(state.question).replaces)
+        yes()
+        assertEquals("\"Big\" is on the FM-1 as project 2 now.", state.note)
+        assertEquals(bodyOf(big(7)), bodyOf(fm1.slots[1]))
+    }
+
+    @Test
+    fun whatIsSavedOnTheFm1BetweenTheCopyAndTheRemovalStays() = run {
+        fm1.save(2, ProjParts.simA)
+        fm1.open = 0
+        open()
+        page.moveHere(2)
+        while (library.entries.value.isEmpty()) yield()
+        fm1.save(2, ProjParts.simB)
+        settle()
+        assertContains(state.error!!, "It stays there, and the copy here is from before.")
+        assertEquals(bodyOf(ProjParts.simB), bodyOf(fm1.slots[2]))
+        fm1.isPlaying = true
+        page.tryAgain()
+        settle()
+        assertContains(state.error!!, "Stop the music on the FM-1 first. Project 3 is saved here, and still on the FM-1 too.")
+        fm1.isPlaying = false
+        page.tryAgain()
+        settle()
+        assertEquals(0L, projectMark(fm1.slots[2]))
+        assertEquals(setOf(projectMark(ProjParts.simA), projectMark(ProjParts.simB)), library.entries.value.map { it.what.checksum }.toSet())
+    }
+
+    @Test
+    fun theOneThatWasOpenedMeanwhileStays() = run {
+        fm1.save(2, ProjParts.simA)
+        open()
+        fm1.open = 2
+        page.moveHere(2)
+        settle()
+        assertContains(state.error!!, "Project 3 is open. Open another one on the FM-1 first.")
+        assertEquals(bodyOf(ProjParts.simA), bodyOf(fm1.slots[2]))
     }
 
     @Test

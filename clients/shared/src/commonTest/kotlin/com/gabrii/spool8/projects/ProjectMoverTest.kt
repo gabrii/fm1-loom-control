@@ -45,6 +45,16 @@ class ProjectMoverTest {
         /** What the next call throws. */
         var problem: ProjectProblem? = null
 
+        /** The place that is removed from gets this before: what happens between the copy and the removal. */
+        var beforeClear: (Int) -> Unit = {}
+
+        /** The place is emptied, and its answer gets lost with the link. */
+        var losesAnswer = false
+        val cleared = ArrayList<Int>()
+
+        /** As many projects as it has the room for. */
+        var room = Int.MAX_VALUE
+
         /** The cable comes out once this many steps of a read or a write are done. */
         var unplugsAfter: Int? = null
         var onStep: () -> Unit = {}
@@ -82,6 +92,7 @@ class ProjectMoverTest {
             failing()
             if (slot == open && isChanged && !loseChanges) throw ProjectException("unsaved", ProjectProblem.UNSAVED)
             if ((slots[slot]?.checksum ?: 0) != expected) throw ProjectException("changed", ProjectProblem.CHANGED)
+            if (slots.indices.count { it != slot && slots[it] != null } >= room) throw ProjectException("No room.", ProjectProblem.ROOM)
             onAsked()
             onStep()
             steps(onProgress)
@@ -89,6 +100,22 @@ class ProjectMoverTest {
             slots[slot] = new.copy(slot = slot)
             written += slot to new.checksum
             return WrittenProject(new.checksum, "Mind the gap.".takeIf { new.bpm == 99f })
+        }
+
+        override suspend fun clear(line: Fm1Line, slot: Int, expected: Long) {
+            beforeClear(slot)
+            access.talk()
+            failing()
+            if (slots[slot] == null) return
+            if (slots[slot]?.checksum != expected) throw ProjectException("changed", ProjectProblem.CHANGED)
+            check(slot != open) { "the open one" }
+            slots[slot] = null
+            cleared += slot
+            if (losesAnswer) {
+                losesAnswer = false
+                access.unplug()
+                access.talk()
+            }
         }
     }
 
@@ -104,7 +131,7 @@ class ProjectMoverTest {
         var asked = 0
         val link = ProjectsLink(
             fm1, placesOnSd = slots.size, reads = if (isSlow) LineUse.ALONE else LineUse.BESIDE, writes = LineUse.ALONE,
-            asksOnFm1 = isSlow, tellsChanges = !isSlow, isSlow = isSlow,
+            asksOnFm1 = isSlow, tellsChanges = !isSlow, cannotMove = "It's too old.".takeIf { isSlow }, isSlow = isSlow,
         )
         val model = ProjectMover(scope, Fm1Work(access, access.firmware, scope), library, exchange, files, { asked++; link.takeUnless { hasNoWay } }, { nowMs })
         val state get() = model.state.value
@@ -347,7 +374,7 @@ class ProjectMoverTest {
         model.answer(true)
         settle()
         assertEquals(listOf(0 to 77L), fm1.written)
-        assertEquals("\"Kept\" is on the FM-1 as project 1 now.", state.note)
+        assertEquals("\"Kept\" replaced project 1 on the FM-1.", state.note)
         assertEquals(77L, state.onFm1?.first()?.project?.checksum)
         assertNull(state.work)
     }
@@ -372,7 +399,7 @@ class ProjectMoverTest {
         assertEquals(emptyList(), fm1.reads)
         model.answer(true)
         settle()
-        assertEquals("\"Kept\" is on the FM-1 as project 1 now. Mind the gap.", state.note)
+        assertEquals("\"Kept\" replaced project 1 on the FM-1. Mind the gap.", state.note)
         model.putOnFm1(entry.id, 0)
         settle()
         assertEquals("\"Kept\" is on the FM-1 as project 1 already.", state.note)
@@ -458,7 +485,7 @@ class ProjectMoverTest {
     fun eachProblemIsSaidAndLeavesThePageFree() = run(project(0, 11)) {
         val entry = keep(project(0, 77))
         open()
-        for (problem in ProjectProblem.entries - ProjectProblem.UNSAVED - ProjectProblem.CHANGED) {
+        for (problem in ProjectProblem.entries - ProjectProblem.UNSAVED - ProjectProblem.CHANGED - ProjectProblem.ROOM) {
             model.putOnFm1(entry.id, 0)
             settle()
             fm1.problem = problem
@@ -495,7 +522,185 @@ class ProjectMoverTest {
         settle()
         assertNull(state.question)
         assertEquals(listOf(0 to 77L), fm1.written)
-        assertEquals("\"Kept\" is on the FM-1 as project 1 now.", state.note)
+        assertEquals("\"Kept\" replaced project 1 on the FM-1.", state.note)
+    }
+
+    @Test
+    fun aMovedProjectIsHereBeforeItGoes() = run(project(0, 11), project(1, 22), null) {
+        open()
+        var hereThen: List<Long?>? = null
+        var work: CopyWork? = null
+        fm1.beforeClear = { hereThen = here.map { it.what.checksum }; work = state.work }
+        model.moveHere(1)
+        settle()
+        assertEquals(listOf<Long?>(22L), hereThen)
+        assertTrue(work!!.isMove && work!!.isRemoving)
+        assertEquals(listOf(1), fm1.cleared)
+        assertEquals(listOf(11L, null, null), state.onFm1?.map { it.project?.checksum })
+        assertEquals("Project 2 is here now. Its place on the FM-1 is empty.", state.note)
+        assertNull(state.question)
+        assertNull(state.work)
+    }
+
+    @Test
+    fun oneThatIsHereAlreadyCountsOnlyIfItIsTheSame() = run(null, project(1, 22), project(2, 33)) {
+        keep(project(1, 22), "Live set")
+        open()
+        model.moveHere(1)
+        settle()
+        assertEquals("Project 2 is here: it's \"Live set\". Its place on the FM-1 is empty now.", state.note)
+        assertEquals(1, here.size)
+        val old = keep(project(2, 33), "Old one")
+        store.files.entries.single { it.value.contentEquals(fileOf(project(2, 33))) }.setValue("damaged".encodeToByteArray())
+        model.moveHere(2)
+        settle()
+        assertEquals("Project 3 is here now. Its place on the FM-1 is empty.", state.note)
+        val new = here.single { it.what.checksum == 33L && it.id != old.id }
+        assertEquals(fileOf(project(2, 33)).toList(), library.read(new.id).toList())
+    }
+
+    @Test
+    fun aCopyThatDiffersOrCannotBeKeptRemovesNothing() = run(null, project(1, 22)) {
+        open()
+        files.badCopy = "22"
+        model.moveHere(1)
+        settle()
+        assertEquals("The copy here didn't come out right. Try again. Project 2 stays on the FM-1.", state.error)
+        assertEquals(emptyList(), here)
+        files.badCopy = null
+        store.failsAfter = 4 // (two files were written, and removed again)
+        store.endsThere = true
+        model.moveHere(1)
+        settle()
+        assertContains(state.error!!, "Project 2 stays on the FM-1.")
+        assertEquals(emptyList(), fm1.cleared)
+        assertEquals(22L, state.onFm1?.last()?.project?.checksum)
+    }
+
+    @Test
+    fun onePutThereBetweenTheCopyAndTheRemovalStays() = run(null, project(1, 22)) {
+        open()
+        fm1.beforeClear = { fm1.slots[1] = project(1, 23) }
+        model.moveHere(1)
+        settle()
+        assertEquals("changed It stays there, and the copy here is from before.", state.error)
+        assertEquals(emptyList(), fm1.cleared)
+        assertEquals(23L, state.onFm1?.last()?.project?.checksum)
+        fm1.beforeClear = {}
+        model.tryAgain() // (from the beginning: what is there now is read)
+        settle()
+        assertEquals(listOf(1), fm1.cleared)
+        assertEquals(setOf(22L, 23L), here.map { it.what.checksum }.toSet())
+    }
+
+    @Test
+    fun theCableComesOutBetweenTheCopyAndTheRemoval() = run(null, project(1, 22)) {
+        open()
+        fm1.beforeClear = { access.unplug() }
+        model.moveHere(1)
+        settle()
+        assertEquals(
+            "The FM-1 was disconnected. Connect it and try again. Project 2 is saved here, and may still be on the FM-1 too.", state.error,
+        )
+        assertEquals(22L, fm1.slots[1]?.checksum)
+        fm1.beforeClear = {}
+        access.plugIn()
+        settle()
+        assertTrue(state.canTryAgain)
+        fm1.reads.clear()
+        model.tryAgain()
+        settle()
+        assertEquals(emptyList(), fm1.reads)
+        assertEquals(listOf(1), fm1.cleared)
+        assertEquals(1, here.size)
+        assertContains(state.note!!, "Its place on the FM-1 is empty")
+    }
+
+    @Test
+    fun theRemovalsAnswerGetsLost() = run(null, project(1, 22)) {
+        open()
+        fm1.losesAnswer = true
+        model.moveHere(1)
+        settle()
+        assertContains(state.error!!, "may still be on the FM-1")
+        access.plugIn()
+        settle()
+        assertNull(state.onFm1?.last()?.project)
+        model.remove(here.single().id) // (meanwhile: the only copy there is)
+        settle()
+        model.tryAgain()
+        settle()
+        assertEquals(listOf(1), fm1.cleared)
+        assertEquals(listOf<Long?>(22L), here.map { it.what.checksum })
+        assertContains(state.note!!, "Its place on the FM-1 is empty")
+    }
+
+    @Test
+    fun ofSeveralEachIsDoneBeforeTheNextAndTheRestStay() = run(null, project(1, 22), project(2, 33), project(3, 44)) {
+        open()
+        val order = ArrayList<String>()
+        fm1.onStep = { if (order.lastOrNull() != "read ${fm1.reads.last()}") order += "read ${fm1.reads.last()}" }
+        fm1.beforeClear = {
+            order += "clear $it"
+            if (it == 2) fm1.problem = ProjectProblem.PLAYING
+        }
+        for (slot in 1..3) model.moveHere(slot)
+        settle()
+        assertEquals(listOf("read 1", "clear 1", "read 2", "clear 2"), order)
+        assertEquals("It's PLAYING. Project 3 is saved here, and still on the FM-1 too. Project 4 wasn't touched. Project 2 is moved.", state.error)
+        assertEquals(listOf(null, null, 33L, 44L), state.onFm1?.map { it.project?.checksum })
+        fm1.beforeClear = {}
+        model.tryAgain()
+        settle()
+        assertEquals(listOf(1, 2, 3), fm1.cleared)
+        assertEquals("2 projects are here now. Their places on the FM-1 are empty.", state.note)
+        assertEquals(3, here.size)
+    }
+
+    @Test
+    fun theOpenOneStays() = run(project(0, 11), project(1, 22)) {
+        open()
+        assertEquals("Project 1 is open. Open another one on the FM-1 first.", state.whyNotMoved(setOf(0, 1)))
+        assertNull(state.whyNotMoved(setOf(1)))
+        model.moveHere(0)
+        settle()
+        assertContains(state.error!!, "Project 1 is open.")
+        assertEquals(emptyList(), fm1.reads)
+        assertEquals(11L, fm1.slots[0]?.checksum)
+    }
+
+    @Test
+    fun withoutRoomOneIsMovedFirstAndThenItGoesThere() = run(project(0, 11), project(1, 22), project(2, 33)) {
+        val entry = keep(project(0, 77))
+        fm1.room = 2
+        open()
+        model.putOnFm1(entry.id, 1)
+        settle()
+        model.answer(true)
+        settle()
+        assertEquals("The FM-1 has no room for this project. Move one here first: pick it on the left and press Move.", state.error)
+        assertFalse(state.canTryAgain)
+        assertEquals(emptyList(), fm1.cleared)
+        for (slot in 1..2) model.moveHere(slot)
+        settle()
+        assertEquals(listOf(1, 2), fm1.cleared)
+        model.putOnFm1(entry.id, 1)
+        settle()
+        assertNull(assertNotNull(state.question).replaces)
+        model.answer(true)
+        settle()
+        assertEquals("\"Kept\" is on the FM-1 as project 2 now.", state.note)
+        assertEquals(listOf(11L, 77L, null), state.onFm1?.map { it.project?.checksum })
+    }
+
+    @Test
+    fun anOlderFirmwareLetsNothingBeMoved() = run(project(0, 11), isSlow = true) {
+        open()
+        assertEquals("It's too old.", state.whyNotMoved(setOf(0)))
+        model.moveHere(0)
+        settle()
+        assertContains(state.error!!, "It's too old.")
+        assertEquals(emptyList(), fm1.reads)
     }
 
     @Test

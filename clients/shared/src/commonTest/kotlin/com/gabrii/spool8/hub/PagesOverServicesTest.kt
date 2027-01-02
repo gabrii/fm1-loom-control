@@ -25,6 +25,9 @@ import com.gabrii.spool8.projects.ProjectMover
 import com.gabrii.spool8.projects.ProjectsLink
 import com.gabrii.spool8.projects.UsbProjects
 import com.gabrii.spool8.projects.oneProjectFile
+import com.gabrii.spool8.projects.oneProjectIn
+import com.gabrii.spool8.projects.partsFor
+import com.gabrii.spool8.projects.whyNotMoved
 import com.gabrii.spool8.samples.MissingSample
 import com.gabrii.spool8.update.Fm1Firmware
 import kotlin.test.Test
@@ -115,13 +118,45 @@ class PagesOverServicesTest {
         settle()
         assertEquals(1, fm1.asked)
         assertEquals(listOf(91f, null, 91f), tempos())
-        assertEquals("\"Project 1\" is on the FM-1 as project 3 now.", projects.state.value.note)
+        assertEquals("\"Project 1\" replaced project 3 on the FM-1.", projects.state.value.note)
         projects.look()
         settle()
         assertEquals(listOf(91f, null, 91f), tempos())
         projects.putOnFm1(entry.id, 2)
         settle()
         assertEquals("\"Project 1\" is on the FM-1 as project 3 already.", projects.state.value.note)
+    }
+
+    /** A backup's restore could empty a place, but nobody could say that it's the open one's. */
+    @Test
+    fun nothingIsMovedOverTheBackupProtocol() = onStandard {
+        open()
+        assertEquals("To move projects, update SPOOL-8 on the FM-1: press FIRMWARE at the top.", projects.state.value.whyNotMoved(setOf(0)))
+        projects.moveHere(0)
+        settle()
+        assertContains(projects.state.value.error!!, "update SPOOL-8")
+        assertEquals(0, fm1.asked)
+        assertContentEquals(standard.image, fm1.image)
+        assertEquals(emptyList(), kept)
+    }
+
+    @Test
+    fun theSameProjectIsToldFromAnotherOne() = inTurns {
+        val files = Loom8Files(UsbBackup(PlainBank(), PlainCard()), PlainBank(), PlainCard())
+        for ((file, isSd) in listOf(vector("one") to false, vector("oneSd") to true)) {
+            val parts = oneProjectIn(file).partsFor(isSd)
+            val samples = if (isSd) emptyList() else PlainBank().namesIn(standard.section(Loom8File.BANK)!!)
+            fun fileOf(slot: Int, parts: List<ByteArray>) = oneProjectFile(slot, parts, isSd, bank = samples)
+            val from = fileOf(0, parts)
+            assertTrue(files.isSameProject(from, fileOf(1, parts)), "from another place")
+            val later = parts.mapIndexed { i, part -> if (i > 0) part else part.copyOf().also { it[36] = 77 } }
+            assertTrue(files.isSameProject(from, fileOf(0, later)), "saved once more as it was")
+            for (i in parts.indices.filter { parts[it].size > 42 }) {
+                val other = parts.mapIndexed { at, part -> if (at != i) part else part.copyOf().also { it[it.size - 1] = (it.last() + 1).toByte() } }
+                assertEquals(false, files.isSameProject(from, fileOf(0, other)), "another part $i")
+            }
+        }
+        assertEquals(false, files.isSameProject(vector("one"), vector("oneSd")))
     }
 
     @Test

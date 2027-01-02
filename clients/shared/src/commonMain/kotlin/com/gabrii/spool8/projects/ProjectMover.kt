@@ -62,9 +62,12 @@ class ProjectMover(
     /** One after the other: a list, a copy, a write. */
     private val jobs = Mutex()
 
-    /** Asked for together, and not begun yet. */
-    private val toSave = ArrayDeque<Int>()
-    private var saved = 0
+    /** A project that is to come here. [file]: as it was read already, when only the rest of a move is left. */
+    private class Coming(val slot: Int, val isMove: Boolean, val file: ByteArray? = null)
+
+    /** Asked for together, and not begun yet; and those of them that are done. */
+    private val coming = ArrayDeque<Coming>()
+    private val done = ArrayList<Int>()
 
     /** What [ProjectsState.question] is about. */
     private class Asked(val question: ProjectQuestion, val file: ByteArray, val expected: Long)
@@ -173,7 +176,7 @@ class ProjectMover(
             val link = link()
             val slots = fm1.use(link.reads) { link.projects.list(this) }
             if (at == links) lookedAt = now()
-            _state.update { it.copy(onFm1 = slots, fm1Says = null, fm1Lacks = lacks(link, slots)) }
+            _state.update { it.copy(onFm1 = slots, fm1Says = null, fm1Lacks = lacks(link, slots), cannotMove = link.cannotMove) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -193,60 +196,111 @@ class ProjectMover(
         else -> null
     }
 
-    override fun saveHere(slot: Int) {
-        if (slot in toSave || _state.value.work?.let { !it.isToFm1 && it.slot == slot } == true) return
-        toSave += slot
+    override fun saveHere(slot: Int) = come(Coming(slot, isMove = false))
+    override fun moveHere(slot: Int) = come(Coming(slot, isMove = true))
+
+    private fun come(it: Coming) {
+        if (coming.any { c -> c.slot == it.slot } || _state.value.work?.let { w -> !w.isToFm1 && w.slot == it.slot } == true) return
+        coming += it
         dismiss()
-        scope.launch { jobs.withLock { saveNext() } }
+        scope.launch { jobs.withLock { comeNext() } }
     }
 
-    private suspend fun saveNext() {
-        val slot = toSave.removeFirstOrNull() ?: return // (one before it went wrong)
-        val number = saved + 1
-        fun show(progress: Float) = _state.update {
-            it.copy(work = CopyWork(isToFm1 = false, slot, progress, number = number, of = number + toSave.size))
+    private suspend fun comeNext() {
+        val it = coming.removeFirstOrNull() ?: return // (one before it went wrong)
+        val slot = it.slot
+        val number = done.size + 1
+        var read = it.file
+        var isRemoving = false
+        fun show(progress: Float) = _state.update { s ->
+            val work = CopyWork(isToFm1 = false, slot, progress, isMove = it.isMove, isRemoving = isRemoving, number = number, of = number + coming.size)
+            s.copy(work = work)
         }
         show(0f)
         try {
             val link = link()
-            val runs = fm1.now.value.firmware
-            val file = fm1.use(link.reads) { link.projects.read(this, slot, ::show) }
-            val kept = keepProject(file, "Project ${slot + 1}", runs)
-            learn(slot, kept.project)
-            saved = number
-            if (toSave.isEmpty()) {
-                tell(
-                    when {
-                        number > 1 -> "$number projects are saved here."
-                        kept.isNew -> "Project ${slot + 1} is saved here."
-                        else -> "Project ${slot + 1} is here already: \"${kept.entry.what.name}\"."
-                    },
-                )
+            val (name, runs) = "Project ${slot + 1}" to fm1.now.value.firmware
+            val kept = if (it.isMove) {
+                _state.value.whyNotMoved(setOf(slot))?.let { why -> throw ProjectException(why, ProjectProblem.NOT_ALLOWED) }
+                fm1.use(link.writes) {
+                    val file = read ?: link.projects.read(this, slot) { progress -> show(progress * READ) }.also { file -> read = file }
+                    val kept = keepToMove(file, name, runs)
+                    isRemoving = true
+                    show(READ)
+                    link.projects.clear(this, slot, kept.project.checksum)
+                    kept
+                }
+            } else {
+                keepProject(fm1.use(link.reads) { link.projects.read(this, slot, ::show) }, name, runs)
+            }
+            learn(slot, kept.project.takeUnless { _ -> it.isMove })
+            done += slot
+            if (coming.isEmpty()) {
+                tell(if (it.isMove) moved(kept) else saved(kept))
+                if (it.isMove && !link.isSlow && isShown) look()
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            val after = toSave.toList()
-            toSave.clear()
-            val which = if (saved + after.size > 0) unsaved(slot, saved, after.size) else ""
-            say(error = e.inWords() + which, again = { (listOf(slot) + after).forEach(::saveHere) }.takeIf { e.mayPass })
+            val after = coming.toList()
+            coming.clear()
+            val hasChanged = (e as? ProjectException)?.problem == ProjectProblem.CHANGED
+            val rest = listOf(Coming(slot, it.isMove, read.takeUnless { hasChanged })) + after
+            val slots = after.map { a -> a.slot }
+            say(
+                error = e.inWords() + if (it.isMove) unmoved(slot, slots, e, isRemoving) else unsaved(slot, slots),
+                again = { rest.forEach(::come) }.takeIf { e.mayPass || hasChanged },
+            )
+            if (hasChanged && isShown) look()
         }
-        if (toSave.isEmpty()) {
-            saved = 0
-            _state.update { it.copy(work = null) }
+        if (coming.isEmpty()) {
+            done.clear()
+            _state.update { s -> s.copy(work = null) }
         }
+    }
+
+    private fun saved(last: KeptProject): String = when {
+        done.size > 1 -> "${done.size} projects are saved here."
+        last.isNew -> "Project ${done.single() + 1} is saved here."
+        else -> "Project ${done.single() + 1} is here already: \"${last.entry.what.name}\"."
+    }
+
+    private fun moved(last: KeptProject): String = when {
+        done.size > 1 -> "${done.size} projects are here now. Their places on the FM-1 are empty."
+        last.isNew -> "Project ${done.single() + 1} is here now. Its place on the FM-1 is empty."
+        else -> "Project ${done.single() + 1} is here: it's \"${last.entry.what.name}\". Its place on the FM-1 is empty now."
     }
 
     /** Of several: which ones are here, and which aren't. */
-    private fun unsaved(slot: Int, before: Int, after: Int): String {
-        val which = if (after == 0) " isn't" else " and what comes after it aren't"
-        val others = if (before == 0) "" else if (before == 1) " The one before it is." else " The $before before it are."
+    private fun unsaved(slot: Int, after: List<Int>): String {
+        if (done.isEmpty() && after.isEmpty()) return ""
+        val which = if (after.isEmpty()) " isn't" else " and what comes after it aren't"
+        val others = if (done.isEmpty()) "" else if (done.size == 1) " The one before it is." else " The ${done.size} before it are."
         return " Project ${slot + 1}$which saved here.$others"
     }
 
+    /** Where each project is now that one of them couldn't be moved. */
+    private fun unmoved(slot: Int, after: List<Int>, why: Throwable, isHere: Boolean): String = listOfNotNull(
+        when {
+            (why as? ProjectException)?.problem == ProjectProblem.CHANGED -> "It stays there, and the copy here is from before."
+            // (the FM-1 may have done it, and its answer got lost)
+            isHere && why.isLinkGone -> "Project ${slot + 1} is saved here, and may still be on the FM-1 too."
+            isHere -> "Project ${slot + 1} is saved here, and still on the FM-1 too."
+            else -> "Project ${slot + 1} stays on the FM-1."
+        },
+        after.inWords()?.let { (who, isOne) -> "$who ${if (isOne) "wasn't" else "weren't"} touched." },
+        done.inWords()?.let { (who, isOne) -> "$who ${if (isOne) "is" else "are"} moved." },
+    ).joinToString("") { " $it" }
+
+    private fun List<Int>.inWords(): Pair<String, Boolean>? = when (size) {
+        0 -> null
+        1 -> "Project ${single() + 1}" to true
+        else -> "Projects ${listed(map { "${it + 1}" }, most = ProjectsLink.ON_SD)}" to false
+    }
+
     /** What [slot] has turned out to hold, for a list that is older. */
-    private fun learn(slot: Int, project: ProjectSummary) = _state.update { s ->
-        s.copy(onFm1 = s.onFm1?.map { if (it.slot == slot) it.copy(project = project.copy(slot = slot)) else it })
+    private fun learn(slot: Int, project: ProjectSummary?) = _state.update { s ->
+        s.copy(onFm1 = s.onFm1?.map { if (it.slot == slot) it.copy(project = project?.copy(slot = slot)) else it })
     }
 
     override fun putOnFm1(id: String, slot: Int) {
@@ -345,13 +399,16 @@ class ProjectMover(
                     _state.update { s -> s.copy(onFm1 = slots) }
                     prepare(it.question.entry, slot, hasChanged = true, mayLose = it.question.losesChanges)
                 }
+                // (the app empties no place by itself: whoever plays it knows which one can go)
+                e.problem == ProjectProblem.ROOM -> throw ProjectException(if (link.cannotMove == null) NO_ROOM else NO_ROOM_OLDER, e.problem, e)
                 else -> throw e
             }
             return
         }
         // (it says what is there now: a list would take seconds to say the same)
         learn(slot, files.contentsOf(it.file).projects.single().copy(checksum = written.checksum))
-        tell("\"$name\" is on the FM-1 as project ${slot + 1} now." + written.note?.let { " $it" }.orEmpty())
+        val what = if (it.question.replaces != null) "replaced project ${slot + 1} on the FM-1." else "is on the FM-1 as project ${slot + 1} now."
+        tell("\"$name\" $what" + written.note?.let { " $it" }.orEmpty())
         if (!link.isSlow && isShown) look()
     }
 
@@ -391,8 +448,17 @@ class ProjectMover(
 
         const val OLDER = "${LinkProjects.OLDER_OVER_BLUETOOTH} Or connect it with the USB cable."
 
+        const val NO_ROOM = "The FM-1 has no room for this project. Move one here first: pick it on the left and press Move."
+        const val NO_ROOM_OLDER = "The FM-1 has no room for this project. Delete one on the FM-1 first."
+
+        /** How much of a move is the reading. */
+        const val READ = 0.9f
+
         /** It is over after a while, or once the person has done what it says. */
         val PASSING = setOf(ProjectProblem.PLAYING, ProjectProblem.BUSY, ProjectProblem.CARD, ProjectProblem.LINK)
+
+        val Throwable.isLinkGone: Boolean
+            get() = this is LineLostException || (this is ProjectException && problem == ProjectProblem.LINK)
 
         val Throwable.mayPass: Boolean
             get() = this is LineLostException || this is LineBusyException || (this is ProjectException && problem in PASSING)

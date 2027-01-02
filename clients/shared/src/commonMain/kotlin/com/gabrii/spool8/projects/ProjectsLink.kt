@@ -16,6 +16,8 @@ class ProjectsLink(
     val asksOnFm1: Boolean,
     /** It says which project is open, and whether that has changes: else a write may always lose some. */
     val tellsChanges: Boolean,
+    /** Why no project can be removed from the FM-1 this way ([Fm1Projects.clear]): null when one can. */
+    val cannotMove: String?,
     /** A list takes so long that it isn't asked for again each time the page opens. */
     val isSlow: Boolean,
 ) {
@@ -25,12 +27,14 @@ class ProjectsLink(
 
         /** By the FM-1's own messages for projects, over USB and Bluetooth. */
         fun of(projects: LinkProjects) = ProjectsLink(
-            projects, ON_SD, reads = LineUse.BESIDE, writes = LineUse.ALONE, asksOnFm1 = false, tellsChanges = true, isSlow = false,
+            projects, ON_SD, reads = LineUse.BESIDE, writes = LineUse.ALONE, asksOnFm1 = false, tellsChanges = true,
+            cannotMove = null, isSlow = false,
         )
 
         /** Over the backup protocol, for a firmware that has nothing better. It needs the USB cable. */
         fun of(projects: UsbProjects) = ProjectsLink(
-            projects, Loom8File.PROJECTS, reads = LineUse.ALONE, writes = LineUse.ALONE, asksOnFm1 = true, tellsChanges = false, isSlow = true,
+            projects, Loom8File.PROJECTS, reads = LineUse.ALONE, writes = LineUse.ALONE, asksOnFm1 = true, tellsChanges = false,
+            cannotMove = UsbProjects.NOTHING_REMOVED, isSlow = true,
         )
 
         /**

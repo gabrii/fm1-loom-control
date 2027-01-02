@@ -17,6 +17,12 @@ interface ProjectsModel {
     /** One after the other, when it's called for several. */
     fun saveHere(slot: Int)
 
+    /**
+     * The same, and then it goes from the FM-1: only once its copy here was read again and is the same. Not the open one, nor by
+     * every firmware ([whyNotMoved]).
+     */
+    fun moveHere(slot: Int)
+
     /** Asks first ([ProjectsState.question]). */
     fun putOnFm1(id: String, slot: Int)
     fun answer(yes: Boolean)
@@ -45,6 +51,8 @@ data class ProjectsState(
     val fm1Says: String? = null,
     /** Why there aren't more of them, when the FM-1 has more. */
     val fm1Lacks: String? = null,
+    /** Why no project can go from this FM-1, when that is so. */
+    val cannotMove: String? = null,
     /** The FM-1 is asked for them now. */
     val isLooking: Boolean = false,
     /** It can be asked for them again. */
@@ -59,6 +67,10 @@ data class ProjectsState(
     /** What was done, and what else there is to know of it. */
     val note: String? = null,
 )
+
+/** Why what is in [slots] can't go from the FM-1, and what to do about it: null when it can. */
+fun ProjectsState.whyNotMoved(slots: Set<Int>): String? =
+    cannotMove ?: onFm1?.firstOrNull { it.isOpen && it.slot in slots }?.let { LinkProjects.isOpen(it.slot) }
 
 /** Before a project goes into a place of the FM-1's. */
 data class ProjectQuestion(
@@ -87,6 +99,9 @@ data class CopyWork(
     val isPreparing: Boolean = false,
     /** The FM-1 waits for its SEL button. */
     val isAsking: Boolean = false,
+    /** It goes from the FM-1 once it is here: [isRemoving] says that it is, and goes now. */
+    val isMove: Boolean = false,
+    val isRemoving: Boolean = false,
     /** Which one it is of those that were asked for together. */
     val number: Int = 1,
     val of: Int = 1,

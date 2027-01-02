@@ -46,6 +46,7 @@ private object NoProjects : ProjectsModel {
     override fun setShown(shown: Boolean) = Unit
     override fun look() = Unit
     override fun saveHere(slot: Int) = Unit
+    override fun moveHere(slot: Int) = Unit
     override fun putOnFm1(id: String, slot: Int) = Unit
     override fun answer(yes: Boolean) = Unit
     override fun rename(id: String, name: String) = Unit

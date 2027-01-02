@@ -89,6 +89,9 @@ internal class FakeFiles : HubFiles {
     var savedNotes = emptyList<String>()
     var seesSamples = true
 
+    /** Copies that have this in them didn't come out right. */
+    var badCopy: String? = null
+
     override fun contentsOf(file: ByteArray): BackupContents {
         val lines = file.decodeToString().lines()
         val (kind, firmware) = lines.first().split("|").takeIf { it.size == 2 } ?: throw BackupException("This isn't a backup.")
@@ -106,6 +109,9 @@ internal class FakeFiles : HubFiles {
     override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray) =
         contentsOf(file).projects.single().samples.filterNot { it in samples }
             .map { MissingSample(ProjectSample(SoundKind.USER, 1, it), MissingSample.Why.GONE) }.takeIf { seesSamples }
+
+    override fun isSameProject(one: ByteArray, other: ByteArray): Boolean =
+        one.contentEquals(other) && badCopy?.let { it in one.decodeToString() } != true
 
     override fun fullBackup(name: String, file: ByteArray): NewEntry? = if (file.contentEquals(FULL)) fullEntry(name) else null
 }

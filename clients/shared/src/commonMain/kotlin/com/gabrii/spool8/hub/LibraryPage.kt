@@ -95,6 +95,39 @@ abstract class LibraryPage(
         val project = contents.projects.singleOrNull()
             ?: throw ProjectException("There is no project in this file.", ProjectProblem.NOT_A_PROJECT)
         library.entries.value.copyOf(project)?.let { return KeptProject(it, project, isNew = false) }
+        return add(file, contents, project, name, from, savedBefore)
+    }
+
+    /**
+     * As [keepProject], for a project that is to go [from] the FM-1 then: its copy is read from the library again, and has the very
+     * same project as [file]. One that was here already counts only if it has.
+     */
+    protected suspend fun keepToMove(file: ByteArray, name: String, from: Fm1Firmware?): KeptProject {
+        var kept = keepProject(file, name, from)
+        while (!hasProjectOf(file, kept.entry)) {
+            if (kept.isNew) {
+                runCatching { library.remove(kept.entry.id) }.onFailure { if (it is CancellationException) throw it }
+                throw ProjectException("The copy here didn't come out right. Try again.")
+            }
+            kept = add(file, files.contentsOf(file), kept.project, name, from, savedBefore = null)
+        }
+        return kept
+    }
+
+    private suspend fun hasProjectOf(file: ByteArray, entry: LibraryEntry): Boolean = try {
+        files.isSameProject(library.read(entry.id), file)
+    } catch (_: LibraryException) { // (damaged, or gone)
+        false
+    }
+
+    private suspend fun add(
+        file: ByteArray,
+        contents: BackupContents,
+        project: ProjectSummary,
+        name: String,
+        from: Fm1Firmware?,
+        savedBefore: String?,
+    ): KeptProject {
         val what = NewEntry(
             kind = EntryKind.PROJECT,
             name = name.ifEmpty { "Project ${project.slot + 1}" },
