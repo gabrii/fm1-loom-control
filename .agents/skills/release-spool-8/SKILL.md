@@ -198,11 +198,11 @@ Between releases the first and the last command, with the last release's `VER` a
 `app/build/` have to be that release's own: compare their sums with its `SHA256SUMS` first (their names differ).
 
 **The privacy page goes with the app.** `tools/installer_page/privacy.html` and the texts in `clients/android/play/README.md` say what this tree's app
-does: that it gets releases from gabrii.com, and that backups and projects stay on the device, out of Google's and Apple's backup. Only
-`tools/publish_installer.sh` puts the page on the site, whatever it's run for, a changed page between releases too. So as long as no APK and no
-TestFlight build with all of that is out, don't run it from a tree with that text, and once it is, publish the site on the same day, with that day in
-the page's "In force since", and only then change the Play listing. When an app keeps, sends or asks for something new, its text changes in the same pull
-request.
+does: that it gets releases from gabrii.com, that backups and projects stay on the device, and that Android leaves them out of its backup and iOS is
+asked to. Only `tools/publish_installer.sh` puts the page on the site, whatever it's run for, a changed page between releases too. So as long as no
+APK and no TestFlight build with all of that is out, don't run it from a tree with that text, and once it is, publish the site on the same day, with
+that day in the page's "In force since", and only then change the Play listing. When an app keeps, sends or asks for something new, its text changes
+in the same pull request.
 
 Its Features page (`tools/installer_page/features.html`) lists what this fork adds to LOOM-8: bring it up to date with the README's
 "Differences From Upstream" and with this release's changes, and take out of "Fixes" what upstream has fixed since. When the look of

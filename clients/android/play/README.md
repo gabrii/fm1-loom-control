@@ -108,10 +108,10 @@ gambling, nobody meets or writes to anybody in it, no location is shared, nothin
 wouldn't attract children without meaning to.
 
 **Data safety**: does the app collect or share any of the required user data types? No. With that there are no more questions. (Google counts as
-collected what leaves the device. The settings, the FM-1's Bluetooth address, and the backups and projects saved in the app stay on it, and what
-goes to the FM-1 is notes and knobs. From gabrii.com the app only gets files, SPOOL-8's releases, and it sends nothing about the person. GitHub,
-which hosts them, sees the address of the connection, as of any web page; Google asks about an address by what it's used for, such as finding out
-where somebody is, and the app and its developer use it for nothing.)
+collected what leaves the device. The settings, the FM-1's Bluetooth address, and the backups and projects saved in the app stay on it, unless the
+person shares one as a file. What goes to the FM-1 is notes, knobs and what they put back on it. From gabrii.com the app only gets files, SPOOL-8's
+releases, and it sends nothing about the person. GitHub, which hosts them, sees the address of the connection, as of any web page; Google asks about
+an address by what it's used for, such as finding out where somebody is, and the app and its developer use it for nothing.)
 
 **Advertising ID**: not used. **News**, **health**, **financial features**, **government app**: no to each.
 
@@ -145,7 +145,8 @@ where somebody is, and the app and its developer use it for nothing.)
 - It asks for Bluetooth (`BLUETOOTH_SCAN`, never for location, and `BLUETOOTH_CONNECT`) and notifications. Location is asked for only on
   Android 11, which wants it for any Bluetooth search.
 - It keeps its settings, the name and Bluetooth address of the last FM-1, and the backups and projects saved in it on the device. Backups and
-  projects are not in Google's backup of the phone, they are gone when the app is removed, and the person can download them.
+  projects are not in Google's backup of the phone, nor moved to a new one. They are gone when the app is removed, and the person can save or
+  share each as a file.
 - For Android 11 and later, phones and tablets, 64-bit and 32-bit ARM. It is made for Android 17 (API 37), and its native code is ready
   for 16 KB memory pages.
 
