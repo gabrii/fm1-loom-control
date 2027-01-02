@@ -285,7 +285,7 @@ class ProjectMoverTest {
         assertTrue(wasPreparing)
         val question = assertNotNull(state.question)
         assertEquals(11L, question.replaces?.checksum)
-        assertEquals(listOf("vox"), question.missingSamples)
+        assertEquals(listOf("vox"), question.missingSamples.map { it.sample.name })
         assertFalse(question.losesChanges)
         assertNull(state.work)
         assertEquals("\"Kept\" went in its place", here.single { it.what.checksum == 11L }.what.savedBefore)

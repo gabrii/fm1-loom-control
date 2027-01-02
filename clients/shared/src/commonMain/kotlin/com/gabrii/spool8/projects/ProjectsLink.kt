@@ -1,5 +1,6 @@
 package com.gabrii.spool8.projects
 
+import com.gabrii.spool8.backup.Loom8File
 import com.gabrii.spool8.link.LineUse
 
 /** A way for projects to and from an FM-1: which one there is, its firmware says. */
@@ -17,4 +18,12 @@ class ProjectsLink(
     val tellsChanges: Boolean,
     /** A list takes so long that it isn't asked for again each time the page opens. */
     val isSlow: Boolean,
-)
+) {
+    companion object {
+        /** Over the backup protocol, for a firmware that has nothing better. */
+        fun of(projects: UsbProjects) = ProjectsLink(
+            projects, Loom8File.PROJECTS, reads = LineUse.ALONE, writes = LineUse.ALONE,
+            needsCable = true, asksOnFm1 = true, tellsChanges = false, isSlow = true,
+        )
+    }
+}

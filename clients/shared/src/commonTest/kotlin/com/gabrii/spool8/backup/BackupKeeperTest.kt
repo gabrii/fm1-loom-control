@@ -118,7 +118,7 @@ class BackupKeeperTest {
 
     @Test
     fun aBackupIsMadeAndListed() = run {
-        files.notes = listOf("The card was out.")
+        files.savedNotes = listOf("The card was out.")
         val seen = ArrayList<Float>()
         backup.onStep = { state.work?.let { seen += it.progress } }
         assertNull(state.cannotSave)
@@ -163,9 +163,11 @@ class BackupKeeperTest {
     @Test
     fun aRestoreAsksHereAndOnTheFm1() = run {
         val entry = take("Gig.loom8", whole)
+        files.notes = listOf("It was made while it played.")
         model.restore(entry.id)
         settle()
         assertEquals(entry.id, state.question?.id)
+        assertEquals(files.notes, state.questionNotes)
         model.answer(false)
         settle()
         assertEquals(emptyList(), backup.restored)
@@ -238,11 +240,11 @@ class BackupKeeperTest {
         model.restore(entry.id)
         settle()
         assertEquals(entry.id, state.question?.id)
-        assertTrue(state.isFromAnother)
+        assertEquals(listOf(FROM_ANOTHER), state.questionNotes)
         model.answer(true)
         settle()
         assertEquals(1, full.done)
-        assertFalse(state.isFromAnother)
+        assertEquals(emptyList(), state.questionNotes)
         assertNull(state.unfinished)
         assertFalse("unfinished-restore" in store.files)
         assertEquals("\"All\" is back on the FM-1.", state.note)

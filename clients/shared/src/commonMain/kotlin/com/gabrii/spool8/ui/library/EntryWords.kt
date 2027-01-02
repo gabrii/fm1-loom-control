@@ -21,10 +21,3 @@ internal val NewEntry.madeWith: String?
         .joinToString(" ").ifEmpty { null }
 
 internal const val DOT = "  ·  "
-
-/** "vox, kick 2 and 3 more". */
-internal fun listed(names: List<String>, most: Int = 6): String = when {
-    names.size > most -> names.take(most - 1).joinToString() + " and ${names.size - most + 1} more"
-    names.size < 2 -> names.joinToString()
-    else -> names.dropLast(1).joinToString() + " and " + names.last()
-}

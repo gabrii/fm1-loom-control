@@ -14,6 +14,9 @@ import com.gabrii.spool8.link.LineLostException
 import com.gabrii.spool8.link.LineUse
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.projects.ProjectSummary
+import com.gabrii.spool8.samples.MissingSample
+import com.gabrii.spool8.samples.ProjectSample
+import com.gabrii.spool8.samples.SoundKind
 import com.gabrii.spool8.update.FirmwareMaker
 import com.gabrii.spool8.update.Fm1Firmware
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,8 +26,8 @@ internal val SPOOL8 = Fm1Firmware(FirmwareMaker.SPOOL8, "SPOOL-8", "0.48", editi
 internal val SPOOL8_SD = SPOOL8.copy(edition = MirrorEdition.SD_CARD)
 internal val FELUCCA = Fm1Firmware(FirmwareMaker.MVAVE, "Felucca", "1.0.3")
 
-/** An FM-1 that nothing is really sent to: what it was used for, and whether its cable is in. */
-internal class FakeAccess : Fm1Access {
+/** The way to an FM-1, and whether its cable is in. [line]: a new one for each use, or none that anything is sent on. */
+internal class FakeAccess(private val line: (() -> Fm1Line)? = null) : Fm1Access {
     override val transport = MutableStateFlow(ActiveFm1Transport.USB)
     override val isTaken = MutableStateFlow(false)
     val firmware = MutableStateFlow<Fm1Firmware?>(SPOOL8)
@@ -37,7 +40,7 @@ internal class FakeAccess : Fm1Access {
         uses += use
         if (use == LineUse.ALONE) isTaken.value = true
         try {
-            return NoLine(transport.value).work()
+            return (line?.invoke() ?: NoLine(transport.value)).work()
         } finally {
             if (use == LineUse.ALONE) isTaken.value = false
         }
@@ -83,6 +86,7 @@ internal class FakeFiles : HubFiles {
     /** What the FM-1 has. */
     val samples = mutableSetOf("kick")
     var notes = emptyList<String>()
+    var savedNotes = emptyList<String>()
 
     override fun contentsOf(file: ByteArray): BackupContents {
         val lines = file.decodeToString().lines()
@@ -96,7 +100,11 @@ internal class FakeFiles : HubFiles {
 
     override fun oneProject(file: ByteArray, slot: Int) = fileOf(contentsOf(file).projects.single { it.slot == slot })
 
-    override suspend fun missingSamples(line: Fm1Line, file: ByteArray) = contentsOf(file).projects.single().samples.filterNot { it in samples }
+    override fun notesOnSaved(file: ByteArray) = savedNotes
+
+    override suspend fun missingSamples(line: Fm1Line, edition: MirrorEdition, file: ByteArray) =
+        contentsOf(file).projects.single().samples.filterNot { it in samples }
+            .map { MissingSample(ProjectSample(SoundKind.USER, 1, it), MissingSample.Why.GONE) }
 
     override fun fullBackup(name: String, file: ByteArray): NewEntry? = if (file.contentEquals(FULL)) fullEntry(name) else null
 }

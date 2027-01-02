@@ -6,6 +6,7 @@ import com.gabrii.spool8.library.NewEntry
 import com.gabrii.spool8.library.WallClock
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.projects.ProjectSlot
+import com.gabrii.spool8.projects.listed
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

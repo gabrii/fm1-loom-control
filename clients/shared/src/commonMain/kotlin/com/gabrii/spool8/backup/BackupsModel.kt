@@ -41,8 +41,8 @@ data class BackupsState(
     /** Null when a backup can be made now, or why it can't. */
     val cannotSave: String? = null,
     val question: LibraryEntry? = null,
-    /** The full backup in [question] is from another FM-1, or that can't be told. */
-    val isFromAnother: Boolean = false,
+    /** What else the person should know of it before they answer: that it's another FM-1's, say. */
+    val questionNotes: List<String> = emptyList(),
     val work: BackupWork? = null,
     val error: String? = null,
     /** What was done, and what else there is to know of it: what wasn't put back, say. */
@@ -98,4 +98,5 @@ private fun NewEntry.whyNotOn(fm1: Fm1Now): String? {
 internal const val BACKUPS = "Backups"
 internal const val NEEDS_BOOTLOADER =
     "Putting back a full backup needs m-bootloader on the FM-1, so that it can always be finished. M-Flasher installs it."
+internal const val FROM_ANOTHER = "This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again."
 private val LOOMS = setOf("SPOOL-8", "LOOM-8")

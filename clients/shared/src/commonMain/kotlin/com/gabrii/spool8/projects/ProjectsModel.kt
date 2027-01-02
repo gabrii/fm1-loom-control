@@ -1,6 +1,7 @@
 package com.gabrii.spool8.projects
 
 import com.gabrii.spool8.library.LibraryEntry
+import com.gabrii.spool8.samples.MissingSample
 import kotlinx.coroutines.flow.StateFlow
 
 /** The FM-1's projects beside this device's, and what goes from one to the other. */
@@ -62,8 +63,8 @@ data class ProjectQuestion(
     val replaces: ProjectSummary?,
     /** Changes of the open project that aren't saved, and would be lost. */
     val losesChanges: Boolean = false,
-    /** What the project plays and this FM-1 doesn't have. */
-    val missingSamples: List<String> = emptyList(),
+    /** What the project plays and this FM-1 doesn't have, or not as the project knows it. */
+    val missingSamples: List<MissingSample> = emptyList(),
     /** The FM-1 asks too, on its screen. */
     val asksOnFm1: Boolean = false,
     /** It was asked before, and what was there has changed since. */

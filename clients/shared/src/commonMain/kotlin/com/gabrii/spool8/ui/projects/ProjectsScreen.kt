@@ -50,6 +50,7 @@ import com.gabrii.spool8.projects.ProjectSlot
 import com.gabrii.spool8.projects.ProjectsModel
 import com.gabrii.spool8.projects.ProjectsState
 import com.gabrii.spool8.projects.inWords
+import com.gabrii.spool8.projects.listed
 import com.gabrii.spool8.ui.MenuGlyph
 import com.gabrii.spool8.ui.MenuGlyphIcon
 import com.gabrii.spool8.ui.SpoolUiPalette
@@ -71,7 +72,6 @@ import com.gabrii.spool8.ui.library.Saying
 import com.gabrii.spool8.ui.library.Working
 import com.gabrii.spool8.ui.library.behindQuestion
 import com.gabrii.spool8.ui.library.focusRing
-import com.gabrii.spool8.ui.library.listed
 import com.gabrii.spool8.ui.library.madeWith
 import com.gabrii.spool8.ui.library.pageRow
 import com.gabrii.spool8.ui.library.savedOn
@@ -422,9 +422,7 @@ private fun PutQuestion(question: ProjectQuestion, palette: SpoolUiPalette, onAn
         if (question.losesChanges) {
             Explained("Changes that weren't saved on the FM-1 are lost. To keep them, cancel and save the open project there first.", palette)
         }
-        if (question.missingSamples.isNotEmpty()) {
-            Explained("This FM-1 doesn't have what it plays: ${listed(question.missingSamples)}. Those sounds stay silent until you add them.", palette)
-        }
+        question.missingSamples.inWords().forEach { Explained(it, palette) }
         if (question.asksOnFm1) Explained("The FM-1 asks too: press SEL on it then.", palette)
     }
 }

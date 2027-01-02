@@ -102,7 +102,7 @@ class BackupKeeper(
             val contents = files.contentsOf(file)
             val name = "Backup ${wallClock(now()).date}"
             library.add(contents.entry(name, runs?.name, runs?.version), file)
-            (listOf("\"$name\" is saved here.") + contents.notes).joinToString(" ")
+            (listOf("\"$name\" is saved here.") + files.notesOnSaved(file)).joinToString(" ")
         }
     }
 
@@ -123,8 +123,7 @@ class BackupKeeper(
         val isFull = entry.what.kind == EntryKind.FULL_BACKUP
         start(BackupWork(isRestore = true, progress = 0f, isLooking = true, entry = entry)) {
             val file = library.read(id)
-            var isFromAnother = false
-            if (isFull) {
+            val notes = if (isFull) {
                 val look = fm1.use(LineUse.ALONE) { full.look(this, entry, file) }
                 if (!look.hasBootloader) {
                     _state.update { it.copy(needsBootloader = true) }
@@ -132,12 +131,12 @@ class BackupKeeper(
                 }
                 // (only for the FM-1 that waits for it: one that works is asked about, as ever)
                 if (goesOn && look.isWaiting) return@start putBackFully(entry, file)
-                isFromAnother = !look.isItsOwn
+                listOfNotNull(FROM_ANOTHER.takeIf { !look.isItsOwn })
             } else {
-                files.contentsOf(file) // (a damaged one is told of before anybody is asked)
+                files.contentsOf(file).notes // (and a damaged one is told of before anybody is asked)
             }
             asked = Asked(entry, file)
-            _state.update { it.copy(question = entry, isFromAnother = isFromAnother) }
+            _state.update { it.copy(question = entry, questionNotes = notes) }
             null
         }
     }
@@ -145,7 +144,7 @@ class BackupKeeper(
     override fun answer(yes: Boolean) {
         val it = asked ?: return
         asked = null
-        _state.update { s -> s.copy(question = null, isFromAnother = false) }
+        _state.update { s -> s.copy(question = null, questionNotes = emptyList()) }
         if (!yes) return
         start(BackupWork(isRestore = true, progress = 0f, entry = it.entry)) {
             if (it.entry.what.kind == EntryKind.FULL_BACKUP) return@start putBackFully(it.entry, it.file)

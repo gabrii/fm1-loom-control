@@ -39,10 +39,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -68,9 +69,14 @@ internal fun Question(
     isYesEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    OverPage(title, palette, onNo) {
+    OverPage(palette, onNo) {
         Text(
-            title, Modifier.semantics { heading() }, color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
+            title,
+            Modifier.semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite // (the focus goes to a button: this says what it answers)
+            },
+            color = palette.text, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
         )
         val scroll = rememberScrollState()
         Column(
@@ -94,7 +100,7 @@ internal fun Explained(text: String, palette: SpoolUiPalette, isQuiet: Boolean =
 }
 
 @Composable
-private fun OverPage(title: String, palette: SpoolUiPalette, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun OverPage(palette: SpoolUiPalette, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -113,10 +119,7 @@ private fun OverPage(title: String, palette: SpoolUiPalette, onBack: () -> Unit,
                 .clip(shape)
                 .background(palette.panel)
                 .border(1.dp, palette.line, shape)
-                .semantics {
-                    paneTitle = title
-                    isTraversalGroup = true
-                }
+                .semantics { isTraversalGroup = true }
                 .focusRequester(focus)
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
@@ -164,7 +167,7 @@ private fun NewName(name: String, palette: SpoolUiPalette, onName: (String) -> U
     fun save() {
         if (isName) onName(value.text.toString())
     }
-    OverPage("New name", palette, onNo) {
+    OverPage(palette, onNo) {
         LaunchedEffect(Unit) { focus.requestFocus() }
         // (beside a phone's keyboard there is room for one line)
         BoxWithConstraints {

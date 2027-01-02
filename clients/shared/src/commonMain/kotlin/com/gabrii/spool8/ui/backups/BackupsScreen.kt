@@ -258,16 +258,19 @@ private fun RestoreQuestion(entry: LibraryEntry, state: BackupsState, palette: S
             Explained("Everything on it now is gone then, its firmware too. What you want to keep, back up first.", palette)
             Explained("It takes a minute or more. Keep the app open and the cable in.", palette)
             Explained("If it's cut off, the FM-1 doesn't start until it has the rest: the app can go on with it at any time.", palette)
-            if (state.isFromAnother) {
-                Explained("This backup is from another FM-1. Yours keeps its own Bluetooth address, so pair your devices again.", palette, isQuiet = true)
-            }
+            state.questionNotes.forEach { Explained(it, palette, isQuiet = true) }
         }
     } else {
         Question("Put \"$name\" back on the FM-1?", yes = "Restore", palette, onYes = { onAnswer(true) }, onNo = { onAnswer(false) }) {
             Explained("It replaces your projects, presets, kits and samples on the FM-1. What you want to keep, back up first.", palette)
             if (entry.what.edition == MirrorEdition.SD_CARD && state.fm1.firmware?.edition == MirrorEdition.STANDARD) {
-                Explained("It was made with the SD edition, and this FM-1 has the standard one: what doesn't fit is left out.", palette)
+                Explained(
+                    "It was made with the SD edition, whose samples are files on the card, so they aren't in it. Tracks that play " +
+                        "them will play what this FM-1 has.",
+                    palette,
+                )
             }
+            state.questionNotes.forEach { Explained(it, palette, isQuiet = true) }
             Explained("The FM-1 asks too: press SEL on it then.", palette)
         }
     }

@@ -233,7 +233,7 @@ class ProjectMover(
                     _state.update { it.copy(work = it.work?.copy(progress = progress)) }
                 }
             }
-            files.missingSamples(this, file)
+            runs?.edition?.let { files.missingSamples(this, it, file) }.orEmpty()
         }
         val kept = copy?.let {
             keepProject(it, "Project ${slot + 1}", runs, savedBefore = "\"${entry.what.name}\" went in its place")
