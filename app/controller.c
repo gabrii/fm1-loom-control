@@ -148,7 +148,7 @@ static void ctl_clear_ext_notes(int release_brain)
 }
 
 /* ---- The screen mirror (mirror.h): the chunks watched, each with the hash of what was sent of it ---- */
-#define MIR_SLOTS 96u                                /* (a page reads 85 at most, and the steps of a long pattern: they
+#define MIR_SLOTS 96u                                /* (a page reads 87 at most, and the steps of a long pattern: they
                                                       * take turns, clients/mirror core/api.c HELD) */
 #define MIR_OFF 0x1FFFu                              /* (no chunk) */
 #define MIR_NEW 0x7FFFFu                             /* (not sent yet; the prime that the hashes are of: ctl_mirror) */
@@ -187,6 +187,7 @@ static void ctl_drop_port(uint32_t port)
     mir_on &= (uint8_t)~port;
     ctl.hello_pend &= (uint8_t)~port;
     ctl.snap_to &= (uint8_t)~port;
+    theme_drop(port);
     if (port & TO_BLE_HOST)
         ctl_ble_r = ctl_ble_w;
     if (!ctl.ports) {
@@ -376,13 +377,14 @@ static void ctl_emit(uint32_t to, uint8_t msg, const uint8_t *body, uint32_t n, 
     }
 }
 
-/* hi: the HELLO's caps_hi. Only an app that asks for it there is told that LCP_CMD_VERSION is answered: to one from before it,
- * the reply is what it always was */
+/* hi: the HELLO's caps_hi. Only an app that asks for them there is told that LCP_CMD_VERSION is answered and LCP_CMD_THEME is
+ * there: to one from before them, the reply is what it always was */
 static void ctl_emit_hello_reply(uint32_t to, uint8_t req, uint8_t hi)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 48u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7 | (hi & LCP_CAP_VERSION >> 7),
+    uint8_t rep[12] = {req, LCP_VER, 0u, 48u, CTL_CAPS_SUP & 0x7Fu,
+                       CTL_CAPS_SUP >> 7 | (hi & (LCP_CAP_VERSION | LCP_CAP_THEME) >> 7),
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
@@ -643,7 +645,7 @@ static void ctl_opt_name(const ctl_opts_t *o, int i, char *t)   /* the i-th's na
             return;
         }
     switch (o->id) {
-    case A_THEME:    s_cat(t, THEMES[i].name); break;
+    case A_THEME:    { char nm[11]; theme_name(theme_at(i), nm); s_cat(t, nm); break; }
     case A_ENGINE:   s_cat(t, nm_at(EG_NAME, ctl_eg_nth(i))); break;
     case A_METER:    s_cat(t, METER_NAME[i]); break;
     case A_SCENE_AT: bpe_cat(t, i == 3 ? S_T1_END : scene_at_name(SCENE_AT[i])); break;
@@ -1900,9 +1902,52 @@ static void ctl_mirror(uint32_t to)
         ctl_emit(to, LCP_MSG_CHUNK, b, n, 0);
 }
 
+/* THEME: words of the theme on screen, a slot kept, the changes dropped, a slot read */
+__attribute__((noinline)) static uint8_t ctl_theme(const uint8_t *a, uint32_t na, uint32_t src)
+{
+    const uint32_t op = a[0], k = op & 15u;
+    theme_t t;
+    if (op < TH_WORDS) {
+        uint8_t *const b = (uint8_t *)&t;
+        if (!(ctl.ports & src))                      /* (nobody would say when to drop them) */
+            return LCP_ERR_STATE;
+        if (na < 4u || na % 3u != 1u)
+            return LCP_ERR_FORMAT;
+        t = *theme_now();
+        for (uint32_t i = op, j = 1; j < na; i++, j += 3u) {
+            const uint32_t v = ctl_u14(a + j) | (uint32_t)a[j + 2u] << 14;
+            if (i >= TH_WORDS || v > 0xFFFFu)
+                return LCP_ERR_RANGE;
+            b[2u * i] = (uint8_t)v, b[2u * i + 1u] = (uint8_t)(v >> 8);
+        }
+        for (uint32_t i = 0; i < sizeof t.name; i++)
+            if (t.name[i] && (uint8_t)(t.name[i] - ' ') > '~' - ' ')
+                return LCP_ERR_RANGE;
+        if (t.tint > 16u || t.mid > 16u)
+            return LCP_ERR_RANGE;
+        theme_edit(&t, src);
+    } else if (op == 0x50u)
+        theme_drop(15u);
+    else if (k >= NTHEMES || (op & 0x50u) != 0x40u)
+        return LCP_ERR_RANGE;
+    else if (op < 0x50u) {
+        if (!theme_now()->name[0])
+            return LCP_ERR_EMPTY;
+        if (store_held || theme_keep((int)k))
+            return LCP_ERR_STATE;
+    } else {
+        uint8_t m[1u + TH_WORDS * 3u] = {(uint8_t)k}, *q = m + 1;
+        t = *theme_at((int)k);
+        for (uint32_t i = 0; i < sizeof t; i += 2u)
+            q = ctl_p16(q, (uint16_t)(((uint8_t *)&t)[i] | ((uint8_t *)&t)[i + 1u] << 8));
+        ctl_emit(src, LCP_MSG_THEME, m, sizeof m, 0);
+    }
+    return LCP_ERR_OK;
+}
+
 /* Minimum argument count per command (0xFF = unsupported) */
-static const uint8_t CTL_MIN_NA[0x22] = {
-    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2, 7, 3, 3, 1, 0
+static const uint8_t CTL_MIN_NA[0x23] = {
+    0xFF, 0, 0, 1, 2, 0xFF, 0xFF, 3, 4, 1, 1, 1, 1, 1, 0, 2, 4, 2, 0xFF, 0, 3, 4, 1, 2, 1, 3, 2, 4, 2, 7, 3, 3, 1, 0, 1
 };
 
 __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint32_t src)
@@ -1956,6 +2001,9 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
     }
     case LCP_CMD_BYE:
         ctl_drop_port(src);
+        break;
+    case LCP_CMD_THEME:
+        rc = ctl_theme(a, na, src);
         break;
     case LCP_CMD_WATCH: {
         uint32_t s = a[0];
