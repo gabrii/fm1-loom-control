@@ -75,6 +75,8 @@ class LinkBackup private constructor(
                 repeat(READS) {
                     val stats = (SLOTS + Proj.SHARED).map { stat(it) }
                     val all = stats.sumOf { stat -> Proj.STORED.sumOf { stat.sums[it].length } }
+                    val wanted = stats.flatMap { stat -> Proj.STORED.map { PartAt(stat.slot, it, stat.sums[it]) } }
+                    fetchAhead(wanted, have) { onProgress(it.toFloat() / all) }
                     var before = 0
                     for (stat in stats) {
                         for (part in Proj.STORED) {

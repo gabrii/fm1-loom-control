@@ -164,14 +164,14 @@ class BackupKeeperTest {
         settle()
         assertNull(state.cannotSave)
         assertEquals(
-            "Over Bluetooth, a backup with your samples takes about two minutes. To put a backup back, connect the USB cable.",
+            "Over Bluetooth, a backup with your samples takes one to two minutes. To put a backup back, connect the USB cable.",
             state.overBluetooth(),
         )
         val meanwhile = ArrayList<String>()
         backup.onStep = { meanwhile += state.meanwhile(state.work!!) }
         model.save()
         settle()
-        assertEquals("Over Bluetooth, a backup with your samples takes about two minutes. Keep the FM-1 near and switched on.", meanwhile.first())
+        assertEquals("Over Bluetooth, a backup with your samples takes one to two minutes. Keep the FM-1 near and switched on.", meanwhile.first())
         val entry = state.entries.single()
         assertEquals("\"${entry.what.name}\" is saved here. It came without a cable.", state.note)
         model.restore(entry.id)

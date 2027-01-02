@@ -145,7 +145,7 @@ internal const val NO_FULL_RESTORE =
     "This app can't put a full backup back yet. Download it: M-Flasher can, in a browser on a computer."
 internal const val FULL_NEEDS_CABLE = "Putting back a full backup needs the USB cable. Connect the FM-1 with it."
 private const val RESTORES_NEED_CABLE = "To put a backup back, connect the USB cable."
-private const val FAR_TAKES = "Over Bluetooth, a backup with your samples takes about two minutes."
+private const val FAR_TAKES = "Over Bluetooth, a backup with your samples takes one to two minutes."
 private const val STAY_NEAR = "Keep the FM-1 near and switched on."
 private const val FAR_AWAY = "Bluetooth lost the FM-1. The backup goes on when it's back: keep it near and switched on."
 internal const val NEEDS_BOOTLOADER =

@@ -2,8 +2,10 @@ package com.gabrii.spool8.samples
 
 import com.gabrii.spool8.link.Fm1Line
 import com.gabrii.spool8.link.LineLostException
+import com.gabrii.spool8.link.REFUSED
 import com.gabrii.spool8.link.crc32
 import com.gabrii.spool8.link.le32
+import com.gabrii.spool8.link.readAhead
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.NonCancellable
@@ -11,7 +13,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * The bank over LOOM-8's own messages, F0 7D 46 4C and a command (app/samples.c), as the site's backup and samples pages talk
- * them (app/web/backup/extras.js, app/web/samples/loom_samples.js). Every message is answered, one at a time.
+ * them (app/web/backup/extras.js, app/web/samples/loom_samples.js). Every message is answered, one at a time; over Bluetooth reads go
+ * ahead.
  */
 class Fm1SampleBank : SampleBank {
     override fun namesIn(image: ByteArray): List<BankSample> = BankHeader.checked(image).samples(image)
@@ -161,7 +164,21 @@ class Fm1SampleBank : SampleBank {
 
     private suspend fun Fm1Line.readBank(from: Int, count: Int, onProgress: (Float) -> Unit = {}): ByteArray {
         val out = ByteArray(count)
-        var at = 0
+        fun size(i: Int) = min(MOST_READ, count - i * MOST_READ)
+        val came = readAhead(
+            (count + MOST_READ - 1) / MOST_READ,
+            request = { request(READ, place(from + it * MOST_READ, size(it))) },
+            answer = { m, i ->
+                valuesOf(m, READ)?.takeIf { it.size >= 5 && isAt(it, from + i * MOST_READ) }?.let { values ->
+                    if (values[4] == 0) unpacked(values, 5).takeIf { it.size == size(i) } else REFUSED
+                }
+            },
+        ) { i, bytes ->
+            bytes.copyInto(out, i * MOST_READ)
+            onProgress((i * MOST_READ + bytes.size).toFloat() / count)
+            true
+        }
+        var at = min(came * MOST_READ, count)
         while (at < count) {
             val want = min(MOST_READ, count - at)
             val answer = askFor(from + at, want)
@@ -181,7 +198,7 @@ class Fm1SampleBank : SampleBank {
     }
 
     private suspend fun Fm1Line.askFor(at: Int, count: Int): IntArray =
-        ask(READ, byteArrayOf(0) + number(at, 3) + number(count, 2), 3_000, TRIES) { it.size >= 5 && isAt(it, at) }
+        ask(READ, place(at, count), 3_000, TRIES) { it.size >= 5 && isAt(it, at) }
 
     private suspend fun Fm1Line.ask(
         command: Int,
@@ -205,7 +222,7 @@ class Fm1SampleBank : SampleBank {
         isAnswer: (IntArray) -> Boolean = { true },
     ): IntArray? {
         forget()
-        val request = HEAD + command.toByte() + args + 0xF7.toByte()
+        val request = request(command, args)
         send(request)
         val end = nowMs() + waitMs
         while (true) {
@@ -213,8 +230,7 @@ class Fm1SampleBank : SampleBank {
             if (left <= 0) return null
             val m = next(left) ?: return null
             if (m.contentEquals(request)) continue // (a port that gives back what is sent to it)
-            if (m.size < HEAD.size + 3 || HEAD.indices.any { m[it] != HEAD[it] } || m[HEAD.size].toInt() != command) continue
-            val answer = IntArray(m.size - HEAD.size - 2) { m[HEAD.size + 1 + it].toInt() and 0x7F }
+            val answer = valuesOf(m, command) ?: continue
             if (isAnswer(answer)) return answer
         }
     }
@@ -261,6 +277,17 @@ class Fm1SampleBank : SampleBank {
 
         /** [value] in groups of seven bits, the lowest first. */
         fun number(value: Int, groups: Int): ByteArray = ByteArray(groups) { ((value shr (7 * it)) and 0x7F).toByte() }
+
+        fun request(command: Int, args: ByteArray): ByteArray = HEAD + command.toByte() + args + 0xF7.toByte()
+
+        /** What [message] says after [command], or null if it's about something else. */
+        fun valuesOf(message: ByteArray, command: Int): IntArray? = when {
+            message.size < HEAD.size + 3 || HEAD.indices.any { message[it] != HEAD[it] } || message[HEAD.size].toInt() != command -> null
+            else -> IntArray(message.size - HEAD.size - 2) { message[HEAD.size + 1 + it].toInt() and 0x7F }
+        }
+
+        /** What a read asks for. */
+        fun place(at: Int, count: Int): ByteArray = byteArrayOf(0) + number(at, 3) + number(count, 2)
 
         fun isAt(answer: IntArray, at: Int): Boolean =
             answer.size >= 5 && (answer[1] or (answer[2] shl 7) or (answer[3] shl 14)) == at

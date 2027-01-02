@@ -199,6 +199,8 @@ internal class FakeBle(private val listener: BleMidiLink.Listener, private val w
 
     /** What takes each message that is sent. */
     var onSent: (ByteArray) -> Unit = {}
+    var hasSent: () -> Boolean = { true }
+    override val isSent: Boolean get() = hasSent()
 
     override fun sendMidi(message: ByteArray) {
         if (!ready) return
