@@ -113,6 +113,15 @@ run chordline sh tests/host/chordline.sh
 run bank-too-big sh -c "mkdir -p $OUT/big && head -c 221185 /dev/zero > $OUT/big.bin && \
     printf 'samples $OUT/big.bin\n' > $OUT/big.xy && ! $B/host/loom_host $OUT/big.xy $OUT/big > $OUT/big.out 2>&1 && \
     grep -q 'larger than' $OUT/big.out"
+# a bank from before 0.19 (made for 216 KB) as loom_samples.py and the backup page restore it: their messages (bank-tool,
+# backup-web) through samples.c, over a bank that is there
+for by in tool page; do
+    [ -f build/gen/old_bank_$by.syx ] || continue    # (the page's: made by node)
+    mkdir -p $OUT/old_$by
+    printf 'samples build/gen/user_bank.bin\nexpect user 2\nupload build/gen/old_bank_%s.syx\nexpect user %d\n' \
+        $by "$([ $by = tool ] && echo 2 || echo 3)" > $OUT/old_$by.xy
+    run old-bank-$by $B/host/loom_host $OUT/old_$by.xy $OUT/old_$by
+done
 run changelog "$PY" tests/host/changelog_test.py
 # the browser build's compiler: zig cc (base/tools/setup_toolchain.sh --only zig)
 have_web() { { [ -x "${ZIG:-}" ] || [ -x base/.toolchain/zig/zig ] || command -v zig >/dev/null 2>&1; } && command -v node >/dev/null 2>&1; }

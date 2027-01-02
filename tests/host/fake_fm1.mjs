@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // A simulated FM-1 running LOOM-8, for the web pages' tests: the sample bank's commands as app/samples.c answers them
 // (INFO 15, READ 17, BEGIN 11, WRITE 12, HDR 16, END 13, ERASE 14), on the backup page's link (send, read(ms), drain,
-// lost); answers can be lost (drop) or late (late), and a command can be refused (rc). L: app/web/samples/loom_samples.js's
-// functions (BANK_HDR, BANK_SIZE, parseHeader, pack7, unpack7, crc32). tests/host/backup_web.mjs and export_web.mjs.
+// lost); answers can be lost (drop) or late (late), and a command can be refused (rc); size: its bank's (216 KB before
+// 0.19). L: app/web/samples/loom_samples.js's functions (BANK_HDR, BANK_SIZE, parseHeader, pack7, unpack7, crc32).
+// tests/host/backup_web.mjs and export_web.mjs.
 export class FakeFM1 {
-  constructor(L, img, { drop = [], late = [], rc = {} } = {}) {
-    this.L = L;
+  constructor(L, img, { drop = [], late = [], rc = {}, size = L.BANK_SIZE } = {}) {
+    this.L = L; this.size = size;
     this.bank = new Uint8Array(this.L.BANK_SIZE).fill(0xFF);
     if (img) this.bank.set(img);
     this.q = []; this.n = 0; this.drop = drop; this.late = late; this.rc = rc; this.open = false; this.hdr = null;
@@ -25,7 +26,7 @@ export class FakeFM1 {
   }
   answer(cmd, a) {
     const off = (i) => a[i] | a[i + 1] << 7 | a[i + 2] << 14;
-    if (cmd === 15) return [2, 0, 0, 0, 0, this.count(), 0, 0];
+    if (cmd === 15) return [2, this.size >> 10 & 0x7F, this.size >> 17, 0, 0, this.count(), 0, 0];
     if (cmd === 17) {
       const o = off(1), n = a[4] | a[5] << 7;
       if (this.open) return [0, ...a.slice(1, 4), 4];
@@ -41,6 +42,7 @@ export class FakeFM1 {
     if (cmd === 16) { this.hdr.set(this.L.unpack7(a.slice(2)).subarray(0, 320), a[1] * 320); return [0, a[1], 0]; }
     if (cmd === 13) {
       const h = this.L.parseHeader(this.hdr);
+      if (new DataView(this.hdr.buffer).getUint32(16, true) !== this.size) return [0, 5];   // (a bank of another size)
       const ok = h && this.L.crc32(this.bank.subarray(this.L.BANK_HDR, this.L.BANK_HDR + h.dataLen)) === h.crc;
       if (ok) this.bank.set(this.hdr.subarray(0, 1344));
       this.open = false;

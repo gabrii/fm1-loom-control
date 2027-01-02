@@ -99,8 +99,12 @@ const LOOM_SAMPLES = {
       onProgress(1);
       return;
     }
-    const total = b.img.length - BANK_HDR;
-    for (const [cmd, args, ms, what] of frames(b.img)) {
+    // the bank's size in the header: this FM-1's own (a backup from before 0.19 says 216 KB). END refuses any other, and
+    // the samples that were there are gone since BEGIN
+    const own = await sbReq(link, 15, [0]), img = Uint8Array.from(b.img);
+    new DataView(img.buffer).setUint32(16, (own[1] | own[2] << 7) * 1024, true);
+    const total = img.length - BANK_HDR;
+    for (const [cmd, args, ms, what] of frames(img)) {
       let r = null;
       for (let k = 1; !r; k++) {                     // a write again when its answer is lost (the same bytes)
         try { r = await sbReq(link, cmd, args, ms, (a) => cmd !== 12 || sameOff(a, what)); }
@@ -108,7 +112,7 @@ const LOOM_SAMPLES = {
       }
       const rc = r.length ? r[r.length - 1] : 99;
       if (rc) throw new Error(`LOOM-8 didn't take the samples (${SB_RC[rc] || rc}).`);
-      if (cmd === 12) onProgress((Math.min(what + 256, b.img.length) - BANK_HDR) / total);
+      if (cmd === 12) onProgress((Math.min(what + 256, img.length) - BANK_HDR) / total);
     }
     const info = await sbReq(link, 15, [0]);
     if (info[5] !== b.count) throw new Error(`LOOM-8 shows ${info[5]} samples, not ${b.count}.`);

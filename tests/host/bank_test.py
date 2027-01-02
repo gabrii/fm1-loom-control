@@ -3,13 +3,17 @@
 """The user bank's builder (tools/sampleio.py user_bank, tools/loom_samples.py build): the layout over the three
 windows (each sample's checkpoints in one window, its ADPCM read back across a seam exactly as encoded), the rates
 (each sample's own, auto choosing the highest that fits), the bounds (a bank larger than the windows refused, 33
-samples refused), and an update record's mark kept out of the extra windows.
+samples refused), and an update record's mark kept out of the extra windows; a bank from before 0.19 restored (its
+messages left in build/gen/old_bank_tool.syx: tests/run_tests.sh plays them through app/samples.c).
   tests/host/bank_test.py           (tests/run_tests.sh runs it)"""
+import contextlib
+import io
 import math
 import struct
 import sys
 import tempfile
 import wave
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,16 +169,59 @@ with tempfile.TemporaryDirectory() as d:
     check(f"an upload: begin, {len(pages)} pages from 2048, {ls.NPART} header parts, end",
           fr[0][0] == 11 and fr[-1][0] == 13 and [f[0] for f in fr].count(16) == ls.NPART == 6 and
           pages[0][3] == sio.BANK_HDR and pages[-1][3] + 256 >= len(img))
+
+    def header_of(fr):
+        out = bytearray()
+        for f in fr:
+            if f[0] == 16:
+                body, i = f[1][2:], 0
+                while i < len(body):
+                    m, g = body[i], body[i + 1:i + 8]
+                    out += bytes(x | ((m >> j) & 1) << 7 for j, x in enumerate(g))
+                    i += 1 + len(g)
+        return bytes(out[:sio.ENT0 + 2 * sio.ENT])
+
     # the header's parts, unpacked, are the header
-    out = bytearray()
-    for f in fr:
-        if f[0] == 16:
-            body, i = f[1][2:], 0
-            while i < len(body):
-                m, g = body[i], body[i + 1:i + 8]
-                out += bytes(x | ((m >> j) & 1) << 7 for j, x in enumerate(g))
-                i += 1 + len(g)
-    check("the header's parts carry the header", bytes(out[:sio.ENT0 + 2 * sio.ENT]) == img[:sio.ENT0 + 2 * sio.ENT])
+    check("the header's parts carry the header", header_of(fr) == img[:sio.ENT0 + 2 * sio.ENT])
+
+    # a bank from before 0.19 restored: its header says the 216 KB it was made for, and END takes the FM-1's own size alone
+    class Fm1:
+        size, asked = 0, []
+
+        def req(self, cmd, args, timeout=3):
+            self.asked.append((cmd, args))
+            kb = self.size >> 10
+            return [2, kb & 0x7F, kb >> 7, 0, 0, 2, 0, 0] if cmd == 15 else [0]
+
+    def resized(image, size):
+        return image[:16] + struct.pack("<I", size) + image[20:]
+
+    def restore(image, size):
+        """the command's exit code, what it asked of an FM-1 whose bank is that size"""
+        old = d / "old.bin"
+        old.write_bytes(image)
+        real, argv, Fm1.size, Fm1.asked = ls.Link, sys.argv, size, []
+        ls.Link, sys.argv = Fm1, ["loom_samples.py", "restore", str(old)]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ls.main()
+        except SystemExit as e:
+            return e.code, Fm1.asked
+        finally:
+            ls.Link, sys.argv = real, argv
+
+    for size in (sio.BANK_SIZE + 0x4000, sio.BANK_SIZE):
+        rc, asked = restore(resized(img, sio.BANK_SIZE + 0x4000), size)
+        check(f"a bank from before 0.19 restored to an FM-1 whose bank is {size >> 10} KB: sent with that size",
+              rc == 0 and header_of(asked) == resized(img, size)[:sio.ENT0 + 2 * sio.ENT] and
+              [f for f in asked if f[0] == 12] == [(f[0], f[1]) for f in pages])
+    data = bytes(sio.BANK_MAX_DATA + 1)
+    rc, none = restore(img[:8] + struct.pack("<III", len(data), zlib.crc32(data), sio.BANK_SIZE + 0x4000) +
+                       img[20:sio.BANK_HDR] + data, sio.BANK_SIZE)
+    check("... one that holds more than the bank does now: refused, nothing asked", rc and not none)
+    gen = ROOT / "build" / "gen"
+    gen.mkdir(parents=True, exist_ok=True)
+    (gen / "old_bank_tool.syx").write_bytes(b"".join(bytes([0xF0] + ls.HDR + [c] + a + [0xF7]) for c, a in asked))
 
 # a version 2 bank (a checkpoint every 64 samples, before 0.8) read back: kept as version 3 (every 128), its checkpoints
 # every other one of the old (the same decoder states: none lost), the ADPCM as it was

@@ -547,6 +547,9 @@ def main():
                 print("an empty bank: erase", "ok" if r[1] == 0 else f"FAILED ({RC.get(r[1], r[1])})")
                 sys.exit(1 if r[1] else 0)
             print(f"{rest[0]}: {img[6]} samples, {sio.bank_used(img) / 1024:.1f} KB")
+            # the bank's size in the header: this FM-1's own (a backup from before 0.19 says 216 KB). END refuses any
+            # other, and the samples that were there are gone since BEGIN
+            img = img[:16] + struct.pack("<I", info(link)[1] * 1024) + img[20:]
             sys.exit(0 if upload(link, img) else 1)
         if cmd == "load":
             if not rest:

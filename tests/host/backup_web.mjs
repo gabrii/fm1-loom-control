@@ -6,12 +6,13 @@
 //   2. a restore writes it back: the FM-1's bank equals it; an empty bank's restore erases
 //   3. answers lost on the way (a read, a write): asked again, the same result; a late answer is not taken
 //   4. a damaged section: refused before anything is sent; a bank larger than this one holds (before 0.19): left
-//      out with a note, never sent; an FM-1 that refuses (rc): said
+//      out with a note, never sent; an FM-1 that refuses (rc): said; one from before 0.19 that fits: restored (its
+//      messages left in build/gen/old_bank_page.syx: tests/run_tests.sh plays them through app/samples.c)
 //   5. the .loom8 file the page writes (fm1-base's join) is one fm1_backup.py splits and loom_samples.py restores from
 //   6. LOOM-8 SD's mark; 7. one page for both builds: each FM-1 its build's sections (tools/make_pages.py both_extras)
 //   node tests/host/backup_web.mjs [PYTHON]
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeFM1 as Fake } from "./fake_fm1.mjs";
@@ -87,6 +88,20 @@ console.log("backup page: the samples section");
   const dev5 = new FakeFM1(img);
   e = await err(EX.restore(dev5, big));
   check("   ... and never sent", e && dev5.n === 0);
+  // ... one that fits. Its header says the 216 KB it was made for, and END takes the FM-1's own size alone
+  const old = Uint8Array.from(got), sent = [];
+  new DataView(old.buffer).setUint32(16, L.BANK_SIZE + 0x4000, true);
+  check("   an older LOOM-8's bank that fits: no note", /^3 samples \(\d+ KB\)$/.test(EX.check(old)));
+  for (const size of [L.BANK_SIZE, L.BANK_SIZE + 0x4000]) {
+    const dev = new FakeFM1(img, { size }), send = dev.send.bind(dev);
+    if (size === L.BANK_SIZE) dev.send = (b) => { sent.push(...b); return send(b); };
+    e = await err(EX.restore(dev, old));
+    check(`   ... restored to an FM-1 whose bank is ${size / 1024} KB${e ? ` (${e.message})` : ""}`, !e && dev.count() === 3 &&
+          same(dev.bank.subarray(L.BANK_HDR, got.length), got.subarray(L.BANK_HDR)) &&
+          same(dev.bank.subarray(20, 1344), got.subarray(20, 1344)));
+  }
+  mkdirSync("build/gen", { recursive: true });
+  writeFileSync("build/gen/old_bank_page.syx", Uint8Array.from(sent));
   const refusing = new FakeFM1(null, { rc: { 12: 3 } });
   e = await err(EX.restore(refusing, got));
   check("   the FM-1 refuses a write: said", e && /write/.test(e.message));
