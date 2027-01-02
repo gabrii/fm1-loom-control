@@ -41,6 +41,7 @@ import com.gabrii.spool8.update.install.LoomIdentity
 import com.gabrii.spool8.update.install.SECTOR
 import com.gabrii.spool8.update.install.TestPackage
 import com.gabrii.spool8.update.install.WaitingInstall
+import com.gabrii.spool8.update.install.editionEndingAt
 import com.gabrii.spool8.update.install.firmwareOf
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
@@ -299,6 +300,11 @@ internal class FakeTools(private val fm1: FakeAccess, var runs: String?) : Insta
         onProgress: (InstallProgress) -> Unit,
     ): Installed {
         this.isChosen = isChosen
+        if (runs!!.startsWith("ota-")) {
+            val waits = waitsFor?.let(::editionEndingAt) ?: begun.read()?.edition
+            if (waits == null && !isChosen) throw InstallException(InstallProblem.WHICH_CUT_OFF, isInUpdateMode = true)
+            check(waits == null || waits == firmware.edition) { "the wrong one: the FM-1 may not start again" }
+        }
         check(line.transport == ActiveFm1Transport.USB && fm1.isTaken.value)
         job = currentCoroutineContext()[Job]
         installs += firmware.identity

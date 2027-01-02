@@ -417,14 +417,16 @@ class UpdaterTest {
     }
 
     @Test
-    fun aListWithTheWrongEditionsPackageIsNeverInstalled() {
-        val rig = UpdaterRig()
-        val release = rig.site.offer("0.49" to 49).single()
-        val mixed = ReleaseList(ReleaseList.FORMAT, 99, listOf(release.copy(standard = release.card)))
-        rig.site.files["releases.json"] = Json.encodeToString(mixed).encodeToByteArray()
-        rig.start(spool8 = true).install()
-        assertEquals(InstallProblem.WRONG_PACKAGE.text, rig.work?.error)
-        rig.assertNothingWasSent()
+    fun aListWithAnotherEditionsOrBuildsPackageIsNeverInstalled() {
+        for (mix in listOf<(Release) -> Release>({ it.copy(standard = it.card) }, { it.copy(build = 50) })) {
+            val rig = UpdaterRig()
+            val release = rig.site.offer("0.49" to 49).single()
+            val mixed = ReleaseList(ReleaseList.FORMAT, 99, listOf(mix(release)))
+            rig.site.files["releases.json"] = Json.encodeToString(mixed).encodeToByteArray()
+            rig.start(spool8 = true).install()
+            assertEquals(InstallProblem.WRONG_PACKAGE.text, rig.work?.error)
+            rig.assertNothingWasSent()
+        }
     }
 
     @Test
@@ -566,6 +568,11 @@ class UpdaterTest {
             rig.tools.at = { if (it == InstallStep.WRITING) rig.unplug() }
             rig.install(edition)
         }
+        val chosen = UpdaterRig("ota-FM-1_900", MemoryStore(LinkedHashMap(store.files))).start()
+        assertTrue(chosen.state.mustSayEdition)
+        chosen.install(STANDARD)
+        assertEquals("the person's word, and not the last one's", UpdateStep.DONE, chosen.work?.step)
+
         val rig = UpdaterRig("ota-FM-1_900", store).start()
         assertTrue(rig.state.mustSayEdition)
         rig.tools.waitsFor = STANDARD_ENDS

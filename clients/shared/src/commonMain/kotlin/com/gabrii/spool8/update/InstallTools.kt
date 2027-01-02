@@ -15,7 +15,10 @@ import com.gabrii.spool8.update.install.identify as identifyFm1
 internal open class InstallTools {
     open suspend fun identify(line: Fm1Line, says: SessionSays): Fm1Firmware? = identifyFm1(line, says.firmware, says.usbName)
 
-    /** What an FM-1 in its update mode says itself of the install it waits for the rest of. [line] is for this work alone. */
+    /**
+     * What an FM-1 in its update mode says itself of the install it waits for the rest of, without what this app remembers: that
+     * may be of another FM-1. [line] is for this work alone.
+     */
     open suspend fun waiting(line: Fm1Line): WaitingInstall? = findWaitingInstall(line)
 
     open suspend fun install(

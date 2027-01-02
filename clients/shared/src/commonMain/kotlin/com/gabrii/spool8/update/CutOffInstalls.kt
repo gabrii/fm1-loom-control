@@ -3,6 +3,7 @@ package com.gabrii.spool8.update
 import com.gabrii.spool8.library.FileStore
 import com.gabrii.spool8.mirror.MirrorEdition
 import com.gabrii.spool8.update.install.BegunInstall
+import com.gabrii.spool8.update.install.BegunInstallFile
 import com.gabrii.spool8.update.install.BegunInstalls
 import com.gabrii.spool8.update.install.LoomIdentity
 import kotlin.concurrent.Volatile
@@ -22,6 +23,8 @@ internal data class CutOffInstall(val edition: MirrorEdition, val release: Relea
  * not say which, and the other edition's could leave it unable to start.
  */
 internal class CutOffInstalls(private val files: FileStore) {
+    private val last = BegunInstallFile(files)
+
     @Volatile
     private var installs: List<CutOffInstall>? = null
 
@@ -36,11 +39,21 @@ internal class CutOffInstalls(private val files: FileStore) {
         if (all().any { it.edition == edition }) keep(all().filter { it.edition != edition })
     }
 
-    /** For the installer, which knows when the FM-1 begins to wait for [install], and when it doesn't any more. */
+    /**
+     * For the installer, which knows when the FM-1 begins to wait for [install], and when it doesn't any more. It checks that by
+     * itself too, with a file of its own.
+     */
     fun of(install: CutOffInstall): BegunInstalls = object : BegunInstalls {
-        /** (which one the FM-1 waits for is settled before the installer runs) */
-        override suspend fun read(): BegunInstall? = null
-        override suspend fun write(begun: BegunInstall?) = if (begun != null) add(install) else remove(install.edition)
+        override suspend fun read(): BegunInstall? = last.read()
+        override suspend fun write(begun: BegunInstall?) {
+            if (begun != null) add(install) else remove(install.edition)
+            last.write(begun)
+        }
+    }
+
+    /** The person said which one it is: the last that was begun may be another FM-1's. */
+    suspend fun forgetLast() {
+        quietly { last.write(null) }
     }
 
     private suspend fun keep(new: List<CutOffInstall>) {

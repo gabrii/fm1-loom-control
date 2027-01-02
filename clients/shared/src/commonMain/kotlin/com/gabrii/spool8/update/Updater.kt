@@ -396,6 +396,7 @@ class Updater internal constructor(
             val plan = was?.sounds ?: sounds.plan(this, now, edition)
             // (it's the one that the FM-1 waits for, by what this app remembers or the person says)
             val isChosen = now.isUpdating && waiting?.appEnd == null
+            if (isChosen && begun.known.size != 1) begun.forgetLast()
             val installed = installed(files, begun.of(CutOffInstall(edition, release, plan)), isChosen)
             requireToRun(release, files.firmware.identity, installed)
             putBack(edition, plan, files, installed)
@@ -451,7 +452,7 @@ class Updater internal constructor(
             val files = feed.fetch(release, edition) { came(it * main) }
             val firmware = FirmwarePackage.of(files.firmware)
             val resources = FirmwareResources.of(files.resources)
-            firmware.requireToBe(edition, release.version, resources)
+            firmware.requireToBe(edition, release.version, resources, build = release.build)
             var before = main
             val sounds = extra.associate { sound ->
                 sound.name to feed.fetch(sound.file) { came((before + it).toFloat()) }.also { before += sound.file.size }
