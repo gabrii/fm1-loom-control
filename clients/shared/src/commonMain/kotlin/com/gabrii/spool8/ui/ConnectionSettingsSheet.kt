@@ -50,7 +50,10 @@ import com.gabrii.spool8.engine.SpoolConfig
 import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.ThemeOverride
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
+import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.ui.backups.BackupsScreen
+import com.gabrii.spool8.ui.projects.ProjectsScreen
 import com.gabrii.spool8.ui.theme.Spool8Theme
 
 /** The app's privacy policy (tools/installer_page/privacy.html), which the stores want in the app too. */
@@ -58,11 +61,13 @@ private const val PRIVACY_POLICY = "https://gabrii.com/spool/privacy/"
 
 enum class ControlCenterTab(val label: String) {
     DEVICES("Devices"),
+    PROJECTS("Projects"),
+    BACKUPS("Backups"),
     SETTINGS("Settings"),
 }
 
 /**
- * Focused FM-1-themed landscape Control Center with separate Devices & Settings tabs:
+ * Focused FM-1-themed landscape Control Center with separate Devices, Projects, Backups & Settings tabs:
  * - Devices: FM-1 over USB Cable or Bluetooth LE, APC Key 25 MK2 + interactive "Not showing?"
  *   troubleshooting guide, and unmistakable Start/Stop Background Bridge control.
  * - Settings: Controller behavior, meters, theme override, and typography attribution.
@@ -94,6 +99,9 @@ fun ConnectionSettingsOverlay(
     onOpenGuide: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Null where the app only plays: then there are no projects, backups or firmware here. */
+    hub: SpoolHub? = null,
+    onOpenUpdate: () -> Unit = {},
 ) {
     val palette = remember(dashboard.themeIx) { spoolPaletteFor(dashboard.themeIx) }
     val accent = remember(dashboard.themeIx) { LcpConstants.themeAt(dashboard.themeIx).ink[1].toComposeColor() }
@@ -186,7 +194,7 @@ fun ConnectionSettingsOverlay(
                     }
                 }
 
-                // Segmented tab bar: Devices | Settings
+                // Segmented tab bar: Devices | Projects | Backups | Settings
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
@@ -195,7 +203,8 @@ fun ConnectionSettingsOverlay(
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    ControlCenterTab.entries.forEach { tab ->
+                    val tabs = if (hub != null) ControlCenterTab.entries else listOf(ControlCenterTab.DEVICES, ControlCenterTab.SETTINGS)
+                    tabs.forEach { tab ->
                         val selected = tab == activeTab
                         Box(
                             modifier = Modifier
@@ -216,6 +225,15 @@ fun ConnectionSettingsOverlay(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hub != null) {
+                        ActionChip(
+                            label = "FIRMWARE",
+                            bg = palette.panel,
+                            fg = palette.text,
+                            border = palette.line,
+                            onClick = onOpenUpdate,
+                        )
+                    }
                     ActionChip(
                         label = "? GUIDE",
                         bg = palette.panel,
@@ -262,6 +280,10 @@ fun ConnectionSettingsOverlay(
                     onStopBackgroundService = onStopBackgroundService,
                     modifier = Modifier.weight(1f),
                 )
+
+                ControlCenterTab.PROJECTS -> if (hub != null) ProjectsScreen(hub.projects, palette, Modifier.weight(1f))
+
+                ControlCenterTab.BACKUPS -> if (hub != null) BackupsScreen(hub.backups, palette, Modifier.weight(1f))
 
                 ControlCenterTab.SETTINGS -> SettingsTabContent(
                     config = config,

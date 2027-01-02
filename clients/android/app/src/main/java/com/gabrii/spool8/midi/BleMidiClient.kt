@@ -45,7 +45,7 @@ class BleMidiClient(
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val adapter: BluetoothAdapter? get() = bluetoothManager?.adapter
 
-    private val decoder = BleMidiDecoder(maxSysExBytes = 256)
+    private val decoder = BleMidiDecoder()
     private val writeQueue = ArrayDeque<ByteArray>(128)
     private var writeInFlight = false
     private var gatt: BluetoothGatt? = null

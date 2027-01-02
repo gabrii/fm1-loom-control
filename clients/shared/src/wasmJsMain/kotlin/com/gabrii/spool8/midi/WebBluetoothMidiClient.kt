@@ -27,7 +27,7 @@ internal class WebBluetoothMidiClient(
     private val service = LcpConstants.BLE_MIDI_SERVICE_UUID.lowercase()
     private val characteristic = LcpConstants.BLE_MIDI_CHARACTERISTIC_UUID.lowercase()
 
-    private val decoder = BleMidiDecoder(maxSysExBytes = 256)
+    private val decoder = BleMidiDecoder()
     private val writeQueue = ArrayDeque<ByteArray>()
     private var isWriting = false
     private var midiChar: JsAny? = null

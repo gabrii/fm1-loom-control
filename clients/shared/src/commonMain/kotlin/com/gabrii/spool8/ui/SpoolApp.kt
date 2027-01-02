@@ -17,10 +17,12 @@ import com.gabrii.spool8.engine.ApcUi
 import com.gabrii.spool8.engine.ConnectionState
 import com.gabrii.spool8.engine.SpoolConfig
 import com.gabrii.spool8.engine.SpoolDashboardState
+import com.gabrii.spool8.hub.SpoolHub
 import com.gabrii.spool8.mirror.MirrorPicture
 import com.gabrii.spool8.mirror.MirrorStatus
 import com.gabrii.spool8.session.SpoolSession
 import com.gabrii.spool8.ui.theme.Spool8Theme
+import com.gabrii.spool8.ui.update.UpdateScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -29,6 +31,9 @@ import kotlinx.coroutines.flow.map
 class SpoolAppState {
     var activeOverlayTab by mutableStateOf<ControlCenterTab?>(null)
     var showGuide by mutableStateOf(false)
+
+    /** What the FM-1 runs, and a newer one for it. */
+    var showUpdate by mutableStateOf(false)
     var showSplash by mutableStateOf(true)
 
     /** The FM-1's screen in the knobs' place. */
@@ -54,11 +59,12 @@ fun SpoolApp(
     onStartBridge: () -> Unit,
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    hub: SpoolHub? = null,
 ) {
     Spool8Theme {
         InWindow {
             CompositionLocalProvider(LocalScreenEdges provides screenEdges()) {
-                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn)
+                SpoolScreens(svc, app, hasBtPermissions, onRequestPermissions, onStartBridge, onStopBridge, onKeepScreenOn, hub)
             }
         }
     }
@@ -73,6 +79,7 @@ private fun SpoolScreens(
     onStartBridge: () -> Unit,
     onStopBridge: () -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    hub: SpoolHub?,
 ) {
     val dashboard by (svc?.dashboardState ?: noDashboard).collectAsState()
     val connection by (svc?.connectionState ?: noConnection).collectAsState()
@@ -85,9 +92,11 @@ private fun SpoolScreens(
         onDispose { if (isApcShown) svc?.setApcShown(false) }
     }
 
-    BackHandler(enabled = app.showGuide || app.activeOverlayTab != null) {
+    BackHandler(enabled = app.showGuide || app.showUpdate || app.activeOverlayTab != null) {
         if (app.showGuide) {
             app.showGuide = false
+        } else if (app.showUpdate) {
+            app.showUpdate = false
         } else if (app.activeOverlayTab != null) {
             app.activeOverlayTab = null
         }
@@ -111,7 +120,7 @@ private fun SpoolScreens(
     }
     val mirrorMessage = messages.collectAsState(null).value
 
-    val isOverlaid = app.showGuide || app.activeOverlayTab != null
+    val isOverlaid = app.showGuide || app.showUpdate || app.activeOverlayTab != null
     val keyboard = if (!isLarge && LocalBrowserLinks.current == null) Modifier else Modifier.shortcuts(
         isOverlaid = isOverlaid,
         actions = ShortcutActions(
@@ -120,6 +129,7 @@ private fun SpoolScreens(
             onClose = {
                 if (isOverlaid) {
                     app.showGuide = false
+                    app.showUpdate = false
                     app.activeOverlayTab = null
                 } else if (dashboard.menu != null) {
                     svc?.withEngine { menuBack() }
@@ -184,7 +194,7 @@ private fun SpoolScreens(
         )
 
         dashboard.menu?.let { menu ->
-            BackHandler(enabled = !app.showGuide && app.activeOverlayTab == null) { svc?.withEngine { menuBack() } }
+            BackHandler(enabled = !isOverlaid) { svc?.withEngine { menuBack() } }
             MenuPanel(palette, onDismiss = { svc?.withEngine { menuClose() } }) {
                 MenuScreen(
                     menu = menu,
@@ -232,7 +242,18 @@ private fun SpoolScreens(
                         app.showGuide = true
                     },
                     onDismiss = { app.activeOverlayTab = null },
+                    hub = hub,
+                    onOpenUpdate = {
+                        app.activeOverlayTab = null
+                        app.showUpdate = true
+                    },
                 )
+            }
+        }
+
+        if (app.showUpdate && hub != null) {
+            MenuPanel(palette, onDismiss = { app.showUpdate = false }) {
+                UpdateScreen(hub.update, palette, onDismiss = { app.showUpdate = false })
             }
         }
 

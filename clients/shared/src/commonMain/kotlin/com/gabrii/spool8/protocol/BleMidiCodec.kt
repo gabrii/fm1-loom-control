@@ -88,7 +88,7 @@ object BleMidiEncoder {
  * multi-packet SysEx frames, matching FM-1's ble_midi_dec semantics.
  */
 class BleMidiDecoder(
-    private val maxSysExBytes: Int = 256,
+    private val maxSysExBytes: Int = LONGEST_SYSEX,
 ) {
     private var runningStatus: Int = 0
     private var currentStatus: Int = 0

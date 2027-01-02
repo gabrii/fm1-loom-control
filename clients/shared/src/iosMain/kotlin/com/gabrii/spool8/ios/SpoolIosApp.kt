@@ -80,7 +80,6 @@ class SpoolIosApp {
     fun didEnterBackground() {
         session.setUiVisible(false)
         if (session.isBridgeStopped()) return
-        isPaused = true
         val application = UIApplication.sharedApplication
         var task = UIBackgroundTaskInvalid
         val end = {
@@ -88,6 +87,9 @@ class SpoolIosApp {
             task = UIBackgroundTaskInvalid
         }
         task = application.beginBackgroundTaskWithExpirationHandler(end)
+        // (an install goes on for as long as iOS lets it, and nobody plays meanwhile)
+        if (session.fm1.isTaken.value) return
+        isPaused = true
         session.stopBridge()
         // (after the goodbye, which is on the loop already, and with time for it to go out)
         loop.postDelayed(LoopTask { dispatch_async(dispatch_get_main_queue(), end) }, 500L)

@@ -14,6 +14,13 @@ import com.gabrii.spool8.engine.SpoolDashboardState
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.engine.MidiTransportSink
 import com.gabrii.spool8.engine.UsbMidiDeviceSummary
+import com.gabrii.spool8.link.Fm1Access
+import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.link.LineBusyException
+import com.gabrii.spool8.link.LineLostException
+import com.gabrii.spool8.link.LineUse
+import com.gabrii.spool8.link.LoopDispatcher
+import com.gabrii.spool8.link.SessionLine
 import com.gabrii.spool8.midi.BleMidiLink
 import com.gabrii.spool8.midi.MidiSystem
 import com.gabrii.spool8.midi.UsbMidiBridge
@@ -26,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 /**
  * The bridge between the APC Key 25 MK2 (USB MIDI) and the FM-1 (USB MIDI or BLE MIDI): the engine, both links, which of them
@@ -89,6 +97,79 @@ class SpoolSession(
     /** Nothing goes to the devices of a stopped bridge but its goodbye. */
     private val isSilent: Boolean get() = bridgeStopped && !sayingGoodbye
 
+    /** The FM-1 for installs, backups and projects, beside this session or instead of it. */
+    val fm1: Fm1Access = object : Fm1Access {
+        override val transport: StateFlow<ActiveFm1Transport> get() = _fm1Transport.asStateFlow()
+        override val isTaken: StateFlow<Boolean> get() = _isFm1Taken.asStateFlow()
+
+        override suspend fun <T> use(use: LineUse, work: suspend Fm1Line.() -> T): T = withContext(loopDispatcher) {
+            val opened = openLine(use)
+            try {
+                opened.work()
+            } finally {
+                closeLine(opened)
+            }
+        }
+    }
+    private val loopDispatcher = LoopDispatcher(loop)
+    private val _fm1Transport = MutableStateFlow(ActiveFm1Transport.NONE)
+    private val _isFm1Taken = MutableStateFlow(false)
+
+    /** The work that talks with the FM-1 now ([fm1]). Of the loop only. */
+    private var line: SessionLine? = null
+
+    /** The session has no part in what goes to the FM-1 and comes from it. */
+    private val isAway: Boolean get() = line?.use == LineUse.ALONE
+
+    private fun openLine(use: LineUse): SessionLine {
+        if (line != null) throw LineBusyException()
+        if (bridgeStopped || fm1Now() == ActiveFm1Transport.NONE) throw LineLostException()
+        host.keepRunning()
+        if (use == LineUse.ALONE) {
+            engine.sendByeIfReady()
+            engine.onFm1TransportDisconnected(FM1_TAKEN)
+            // (it restarts, and is opened again however the cable's use is set)
+            if (usbBridge.isUsbFm1Connected()) usbBridge.setAutoConnectFm1(true)
+        }
+        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1)
+        line = opened
+        if (isAway) {
+            _isFm1Taken.value = true
+            publishDashboardImmediately()
+        }
+        return opened
+    }
+
+    private fun closeLine(opened: SessionLine) {
+        opened.close()
+        val wasAway = isAway
+        line = null
+        if (!wasAway) return
+        _isFm1Taken.value = false
+        if (bridgeStopped) return
+        usbBridge.setAutoConnectFm1(shouldAutoConnectUsbFm1(_config.value))
+        if (fm1Now() != ActiveFm1Transport.NONE) {
+            engine.onFm1TransportConnected(loop.nowMs())
+        } else {
+            engine.onFm1TransportDisconnected("FM-1 disconnected")
+            reconnectRememberedBle()
+        }
+        updateSearch()
+        publishDashboardImmediately()
+        host.onDashboardChanged(_dashboardState.value)
+    }
+
+    private fun fm1Now(): ActiveFm1Transport =
+        computeActiveFm1Transport(usbBridge.isUsbFm1Connected(), bleClient.isConnectedAndReady())
+
+    private fun writeToFm1(message: ByteArray) {
+        if (usbBridge.isUsbFm1Connected()) {
+            usbBridge.sendToUsbFm1(message)
+        } else if (bleClient.isConnectedAndReady()) {
+            bleClient.sendMidi(message)
+        }
+    }
+
     private val transportSink: MidiTransportSink = object : MidiTransportSink {
         override fun sendToApcControl(message: ByteArray) {
             if (isSilent) return
@@ -101,16 +182,12 @@ class SpoolSession(
         }
 
         override fun sendToFm1(message: ByteArray) {
-            if (isSilent) return
-            if (usbBridge.isUsbFm1Connected()) {
-                usbBridge.sendToUsbFm1(message)
-            } else if (bleClient.isConnectedAndReady()) {
-                bleClient.sendMidi(message)
-            }
+            if (isSilent || isAway) return
+            writeToFm1(message)
         }
 
         override fun isFm1TransportReady(): Boolean =
-            !isSilent && (usbBridge.isUsbFm1Connected() || bleClient.isConnectedAndReady())
+            !isSilent && !isAway && (usbBridge.isUsbFm1Connected() || bleClient.isConnectedAndReady())
     }
 
     private val engine: SpoolEngine = SpoolEngine(
@@ -156,6 +233,7 @@ class SpoolSession(
                 )
             }
             if (state != BleConnectionState.CONNECTING) isLinkingPicked = false
+            fm1LinkChanged()
             updateSearch()
             if (bridgeStopped) return
 
@@ -165,14 +243,14 @@ class SpoolSession(
                     persistLastBleDevice(deviceAddress, deviceName)
                 }
                 // If USB FM-1 is not active, bind the LCP session to BLE
-                if (!usbBridge.isUsbFm1Connected()) {
+                if (!usbBridge.isUsbFm1Connected() && !isAway) {
                     engine.onFm1TransportConnected(nowMs)
                     publishDashboardImmediately()
                 }
                 linksChanged()
             } else if (wasReady && !usbBridge.isUsbFm1Connected()) {
                 val reason = error ?: "FM-1 Bluetooth disconnected"
-                engine.onFm1TransportDisconnected(reason)
+                if (!isAway) engine.onFm1TransportDisconnected(reason)
                 publishDashboardImmediately()
                 linksChanged()
             }
@@ -193,6 +271,8 @@ class SpoolSession(
 
         override fun onBleMidiMessageReceived(message: ByteArray) {
             if (bridgeStopped || usbBridge.isUsbFm1Connected()) return
+            line?.hear(message)
+            if (isAway) return
             engine.onFm1MidiMessage(message, loop.nowMs())
             publishIfDirty()
         }
@@ -242,6 +322,8 @@ class SpoolSession(
 
         override fun onUsbFm1Received(message: ByteArray) {
             if (bridgeStopped) return
+            line?.hear(message)
+            if (isAway) return
             engine.onFm1MidiMessage(message, loop.nowMs())
             publishIfDirty()
         }
@@ -270,27 +352,17 @@ class SpoolSession(
                     lastTransportError = error ?: if (connected) null else it.lastTransportError,
                 )
             }
+            fm1LinkChanged()
             updateSearch()
             if (bridgeStopped) return
 
             val nowMs = loop.nowMs()
             if (connected) {
                 host.keepRunning()
-                engine.onFm1TransportConnected(nowMs)
-            } else if (!bleClient.isConnectedAndReady()) {
+                if (!isAway) engine.onFm1TransportConnected(nowMs)
+            } else if (!bleClient.isConnectedAndReady() && !isAway) {
                 engine.onFm1TransportDisconnected("FM-1 USB disconnected")
-                // In Auto mode, gracefully fall back to remembered BLE FM-1 if configured
-                val cfg = _config.value
-                if (cfg.fm1TransportPreference == Fm1TransportPreference.AUTO &&
-                    cfg.autoReconnectBle &&
-                    !cfg.lastBleAddress.isNullOrBlank()
-                ) {
-                    bleClient.connect(
-                        address = cfg.lastBleAddress,
-                        displayName = cfg.lastBleName ?: "FM-1",
-                        isAutoReconnect = true,
-                    )
-                }
+                reconnectRememberedBle()
             }
             publishDashboardImmediately()
             linksChanged()
@@ -300,6 +372,23 @@ class SpoolSession(
         override fun onUsbDevicesListChanged(devices: List<UsbMidiDeviceSummary>) {
             _connectionState.update { it.copy(usbMidiDevices = devices) }
         }
+    }
+
+    private fun fm1LinkChanged() {
+        val on = fm1Now()
+        _fm1Transport.value = on
+        line?.onLinkChanged()
+    }
+
+    /** In Auto mode, gracefully fall back to remembered BLE FM-1 if configured */
+    private fun reconnectRememberedBle() {
+        val cfg = _config.value
+        if (cfg.fm1TransportPreference != Fm1TransportPreference.AUTO || !cfg.autoReconnectBle || cfg.lastBleAddress.isNullOrBlank()) return
+        bleClient.connect(
+            address = cfg.lastBleAddress,
+            displayName = cfg.lastBleName ?: "FM-1",
+            isAutoReconnect = true,
+        )
     }
 
     private val bleClient: BleMidiLink = ble(bleListener)
@@ -376,7 +465,7 @@ class SpoolSession(
      */
     private fun updateSearch() {
         val connection = _connectionState.value
-        val should = bleClient.findsByItself && isDevicesOpen && uiVisible && !bridgeStopped && !isSearchDeclined && !isLinkingPicked &&
+        val should = bleClient.findsByItself && isDevicesOpen && uiVisible && !bridgeStopped && !isAway && !isSearchDeclined && !isLinkingPicked &&
             _config.value.fm1TransportPreference != Fm1TransportPreference.USB &&
             !usbBridge.isUsbFm1Connected() && connection.bleState != BleConnectionState.CONNECTED
         if (should == isSearching) return
@@ -624,6 +713,7 @@ class SpoolSession(
         bridgeStopped = true
         loop.cancel(tick)
         loop.post {
+            line?.close()
             updateSearch()
             stopScan()
             sayGoodbye()
@@ -657,6 +747,7 @@ class SpoolSession(
         loop.cancel(tick)
         loop.post {
             try {
+                line?.close()
                 updateSearch()
                 sayGoodbye()
                 bleClient.destroy()
@@ -770,6 +861,7 @@ class SpoolSession(
     }
 
     private companion object {
+        const val FM1_TAKEN = "FM-1 busy: installing or copying"
         const val SCAN_MS = 12_000L
         const val SEARCH_WAIT_MS = 2_000L
 

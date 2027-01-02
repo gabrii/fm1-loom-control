@@ -1,12 +1,15 @@
 package com.gabrii.spool8.protocol
 
+/** More than any message of an FM-1's: a piece of a sample is 256 bytes and its heading. */
+const val LONGEST_SYSEX = 2048
+
 /**
  * Stateful raw MIDI byte-stream parser for Android MidiManager callbacks (USB MIDI, etc.).
  * Handles multiple messages packed in a single callback buffer, running status, interleaved
  * System Realtime bytes (0xF8..0xFF), and multi-chunk SysEx frames (0xF0..0xF7).
  */
 class MidiStreamParser(
-    private val maxSysExBytes: Int = 256,
+    private val maxSysExBytes: Int = LONGEST_SYSEX,
 ) {
     private var runningStatus: Int = 0
     private var currentStatus: Int = 0

@@ -1,0 +1,79 @@
+package com.gabrii.spool8.library
+
+import com.gabrii.spool8.mirror.MirrorEdition
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+
+/** What the app keeps on this device: backups and projects, each a file with what the lists say of it. */
+interface Library {
+    /** The newest first. */
+    val entries: StateFlow<List<LibraryEntry>>
+
+    /** Writes [file] and then its entry: one that is listed is whole. */
+    suspend fun add(what: NewEntry, file: ByteArray): LibraryEntry
+
+    /** Throws [LibraryException] when the file is gone or isn't what was written. */
+    suspend fun read(id: String): ByteArray
+
+    suspend fun rename(id: String, name: String)
+
+    suspend fun remove(id: String)
+}
+
+@Serializable
+data class LibraryEntry(
+    val id: String,
+    val what: NewEntry,
+    /** Milliseconds since 1970. */
+    val savedAt: Long,
+    val size: Long,
+    val sha256: String,
+)
+
+@Serializable
+data class NewEntry(
+    val kind: EntryKind,
+    val name: String,
+    /** The firmware it was saved from, "SPOOL-8", and its version. */
+    val firmware: String,
+    val version: String? = null,
+    val edition: MirrorEdition? = null,
+    /** What is in it, as the lists show it: "3 projects", "12 presets", "124 BPM". */
+    val contents: List<String> = emptyList(),
+    /** Saved by the app itself before it replaced something, and what that was. */
+    val savedBefore: String? = null,
+)
+
+enum class EntryKind {
+    /** What the firmware keeps: a `.loom8` file. */
+    BACKUP,
+
+    /** The FM-1's whole flash, whatever it runs. */
+    FULL_BACKUP,
+
+    /** One project: a `.loom8` file. */
+    PROJECT,
+}
+
+class LibraryException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** Files of the app's own, by the platform. Names are plain: no folders. */
+interface FileStore {
+    suspend fun names(): List<String>
+    suspend fun read(name: String): ByteArray?
+
+    /** All of it or nothing: a file that was there stays whole until the new one is. */
+    suspend fun write(name: String, bytes: ByteArray)
+    suspend fun remove(name: String)
+}
+
+/** Files that leave the app and come into it: a share sheet, a file chooser, a browser's download. */
+interface FileExchange {
+    /** False when the person closed it. */
+    suspend fun give(name: String, bytes: ByteArray): Boolean
+
+    /** Null when the person closed it. */
+    suspend fun take(): TakenFile?
+}
+
+class TakenFile(val name: String, val bytes: ByteArray)

@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // The FM-1's own pages, built from the firmware's sources for the screen mirror: ../mirror/build.py, which says what it needs.
@@ -81,6 +82,7 @@ kotlin {
             implementation(libs.navigationevent.compose)
             implementation(libs.compose.resources)
             api(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
         }
         wasmJsMain {
             resources.srcDir(mirrorWeb)

@@ -41,7 +41,7 @@ internal class CoreBluetoothMidiClient(
     private val delegate = Delegate()
     private var central: CBCentralManager? = null
 
-    private val decoder = BleMidiDecoder(maxSysExBytes = 256)
+    private val decoder = BleMidiDecoder()
     private val writeQueue = ArrayDeque<ByteArray>()
     private var peripheral: CBPeripheral? = null
     private var midiChar: CBCharacteristic? = null

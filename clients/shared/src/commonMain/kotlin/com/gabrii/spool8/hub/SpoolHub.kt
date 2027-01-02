@@ -1,0 +1,67 @@
+package com.gabrii.spool8.hub
+
+import com.gabrii.spool8.backup.BackupsModel
+import com.gabrii.spool8.backup.BackupsState
+import com.gabrii.spool8.library.FileExchange
+import com.gabrii.spool8.library.FileStore
+import com.gabrii.spool8.mirror.MirrorEdition
+import com.gabrii.spool8.net.Fetcher
+import com.gabrii.spool8.projects.ProjectsModel
+import com.gabrii.spool8.projects.ProjectsState
+import com.gabrii.spool8.update.UpdateModel
+import com.gabrii.spool8.update.UpdateState
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** What the app does with an FM-1 besides playing on it. Its screens are there when the platform gives the app one. */
+class SpoolHub(
+    val update: UpdateModel,
+    val projects: ProjectsModel,
+    val backups: BackupsModel,
+) {
+    companion object {
+        /** The screens with nothing behind them. */
+        fun empty() = SpoolHub(NoUpdate, NoProjects, NoBackups)
+    }
+}
+
+/** What the platform has for a [SpoolHub]. */
+class HubPlatform(
+    val fetcher: Fetcher,
+    val files: FileStore,
+    val exchange: FileExchange,
+    /** Milliseconds since 1970. */
+    val now: () -> Long,
+)
+
+private object NoUpdate : UpdateModel {
+    override val state = MutableStateFlow(UpdateState())
+    override fun check() = Unit
+    override fun install(edition: MirrorEdition) = Unit
+    override fun later() = Unit
+    override fun dismiss() = Unit
+}
+
+private object NoProjects : ProjectsModel {
+    override val state = MutableStateFlow(ProjectsState())
+    override fun setShown(shown: Boolean) = Unit
+    override fun saveHere(slot: Int) = Unit
+    override fun putOnFm1(id: String, slot: Int) = Unit
+    override fun answer(yes: Boolean) = Unit
+    override fun rename(id: String, name: String) = Unit
+    override fun remove(id: String) = Unit
+    override fun give(id: String) = Unit
+    override fun take() = Unit
+    override fun dismiss() = Unit
+}
+
+private object NoBackups : BackupsModel {
+    override val state = MutableStateFlow(BackupsState())
+    override fun save() = Unit
+    override fun restore(id: String) = Unit
+    override fun answer(yes: Boolean) = Unit
+    override fun rename(id: String, name: String) = Unit
+    override fun remove(id: String) = Unit
+    override fun give(id: String) = Unit
+    override fun take() = Unit
+    override fun dismiss() = Unit
+}

@@ -1,0 +1,115 @@
+package com.gabrii.spool8.link
+
+import com.gabrii.spool8.engine.ActiveFm1Transport
+import com.gabrii.spool8.engine.EngineLoop
+import com.gabrii.spool8.engine.LoopTask
+import com.gabrii.spool8.protocol.LcpConstants
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+/** The line one piece of work has, over the session's own links. The session tells it what comes and how the link is. */
+internal class SessionLine(
+    private val loop: EngineLoop,
+    val use: LineUse,
+    private val now: () -> ActiveFm1Transport,
+    private val write: (ByteArray) -> Unit,
+) : Fm1Line {
+    private val heard = ArrayDeque<ByteArray>()
+    private var waiting: CancellableContinuation<Unit>? = null
+
+    /** A restart comes back on the link the work began on, or not at all. */
+    private val openedOn = now()
+
+    /** That link went since the line was opened: what was asked on it gets no answer. */
+    private var isLost = false
+    private var isClosed = false
+
+    override val transport: ActiveFm1Transport get() = now()
+    override fun nowMs(): Long = loop.nowMs()
+
+    override fun send(message: ByteArray) {
+        check()
+        write(message)
+    }
+
+    override suspend fun next(timeoutMs: Long): ByteArray? {
+        val end = loop.nowMs() + timeoutMs
+        while (true) {
+            check()
+            heard.removeFirstOrNull()?.let { return it }
+            if (!sleepUntil(end)) return null
+        }
+    }
+
+    override fun forget() = heard.clear()
+
+    override suspend fun pause(ms: Long) {
+        val end = loop.nowMs() + ms
+        while (sleepUntil(end)) { }
+    }
+
+    override suspend fun awaitRestart(timeoutMs: Long): Boolean {
+        check(use == LineUse.ALONE) { "The session has the FM-1 too" }
+        val end = loop.nowMs() + timeoutMs
+        while (!isLost || transport != openedOn) {
+            if (isClosed) throw LineLostException()
+            if (!sleepUntil(end)) return false
+        }
+        isLost = false
+        heard.clear()
+        return true
+    }
+
+    fun hear(message: ByteArray) {
+        if (message.firstOrNull() != SYSEX || isSessions(message)) return
+        if (heard.size == MOST_HEARD) heard.removeFirst() // (nobody is listening)
+        heard.addLast(message)
+        wake()
+    }
+
+    fun onLinkChanged() {
+        if (transport != openedOn) isLost = true
+        wake()
+    }
+
+    /** The bridge stops: nothing more goes over it. */
+    fun close() {
+        isClosed = true
+        wake()
+    }
+
+    private fun check() {
+        if (isClosed || isLost) throw LineLostException()
+    }
+
+    private fun wake() {
+        val w = waiting ?: return
+        waiting = null
+        w.resume(Unit)
+    }
+
+    /** False when it's [end] already. Something that came or changed ends it before. */
+    private suspend fun sleepUntil(end: Long): Boolean {
+        val left = end - loop.nowMs()
+        if (left <= 0) return false
+        val alarm = LoopTask { wake() }
+        loop.postDelayed(alarm, left)
+        try {
+            suspendCancellableCoroutine { waiting = it }
+        } finally {
+            waiting = null
+            loop.cancel(alarm)
+        }
+        return true
+    }
+
+    private companion object {
+        const val SYSEX = 0xF0.toByte()
+        const val MOST_HEARD = 512
+
+        /** An LCP message: what the session talks with the FM-1 about, and none of this work's. */
+        fun isSessions(m: ByteArray): Boolean = m.size > 3 &&
+            m[1].toInt() == LcpConstants.H0 && m[2].toInt() == LcpConstants.H1 && m[3].toInt() == LcpConstants.H2
+    }
+}
