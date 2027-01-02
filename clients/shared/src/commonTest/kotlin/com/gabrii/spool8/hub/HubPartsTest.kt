@@ -7,6 +7,7 @@ import com.gabrii.spool8.assertTrue
 import com.gabrii.spool8.backup.Fm1Backup
 import com.gabrii.spool8.backup.NO_FULL_RESTORE
 import com.gabrii.spool8.backup.vector
+import com.gabrii.spool8.backup.whyNotRemoved
 import com.gabrii.spool8.backup.whyNotRestored
 import com.gabrii.spool8.engine.LoopTask
 import com.gabrii.spool8.library.EntryKind
@@ -145,6 +146,42 @@ class HubPartsTest {
         assertNull(backups.cannotSave)
         tap(20_000) { projects.saveHere(1) }
         assertEquals("${projects.error}", "Project 2 is saved here.", projects.note)
+    }
+
+    /** The updater knows which ones they are, and the page's model asks it. */
+    @Test
+    fun whatAnInstallSavedCannotBeDeletedBeforeItIsDone() {
+        tap { backups.save() }
+        runUntil("a backup is there") { backups.work == null && backups.entries.size == 1 }
+        val other = backups.entries.single()
+        tap { update.install(STANDARD) }
+        runUntil("the install saved its own") { backups.entries.size == 2 }
+        val its = backups.entries.single { it.id != other.id }
+        fun assertRefused(why: String) {
+            tap(100) { backups.remove(its.id) }
+            assertEquals(why, backups.error)
+            assertEquals(why, backups.whyNotRemoved(its.id))
+            assertTrue(its in backups.entries)
+        }
+        while (fm1.loader == null) {
+            assertRefused("An install needs this backup now. Delete it when that is done.")
+            rig.loop.run(1_000)
+        }
+        fm1.unplug()
+        runUntil("the install is cut off") { update.work?.error != null }
+        assertRefused("The FM-1 still needs this backup. Finish the install first.")
+        assertNull(backups.whyNotRemoved(other.id))
+        tap(100) { backups.remove(other.id) }
+        assertEquals("another one can go", listOf(its), backups.entries)
+
+        fm1.plug()
+        rig.loop.run(20_000)
+        assertRefused("The FM-1 still needs this backup. Finish the install first.")
+        tap { update.install(STANDARD) }
+        runUntil("the install ends") { update.work?.isRunning == false }
+        assertEquals("${update.work?.error}", UpdateStep.DONE, update.work?.step)
+        tap(100) { backups.remove(its.id) }
+        assertEquals(0, backups.entries.size)
     }
 
     private fun library() = projects.here + backups.entries

@@ -12,7 +12,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class CutOffInstall(val edition: MirrorEdition, val release: Release, val sounds: SoundsPlan) {
+internal data class CutOffInstall(
+    val edition: MirrorEdition,
+    val release: Release,
+    val sounds: SoundsPlan,
+    /** What was saved first, by its ids in the library. */
+    val backups: List<String> = emptyList(),
+) {
     /** [fm1] says that it has it, finished. */
     fun runsOn(fm1: Fm1Firmware?): Boolean = fm1?.identity != null && fm1.identity == LoomIdentity.of(edition, release.version) &&
         (fm1.build == null || fm1.build == release.build)
