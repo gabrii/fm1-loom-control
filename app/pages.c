@@ -181,7 +181,7 @@ static void large_type_set(int on)
 {
     proj.rsv[1] = (uint8_t)(THEME_SET | (on ? LARGE_TYPE : 0u) | (uint32_t)theme_ix());
 }
-typedef struct { int16_t hdr_h, main_y, main_h, tag_y, tag_h, knb_y, knb_h, enc_y, foot_y; uint8_t compact; } bands_t;
+typedef struct { uint8_t hdr_h, main_y, main_h, tag_y, tag_h, knb_y, knb_h, enc_y, foot_y; } bands_t;
 /* the input's and the screen's state (hottest scalars first for short pi32v2 [r+N] offsets; arrays last) */
 static struct {
     /* 0..15: 16 hottest byte fields (2-byte b[r+N] loads/stores) */
@@ -878,25 +878,23 @@ static uint16_t ui_col(uint32_t c)
     c &= 15u;
     if (c < 9u)
         return (&theme->bg)[c];
-    return c == CK_NOW ? k_now : c == CK_TINT ? k_tint : c == CK_AUX ? theme->aux : k_mid;
+    return c == CK_AUX ? theme->aux : (&k_now)[c - CK_NOW];
 }
-static const felucca_font_t COMPACT_FONT = {.h = 11, .last = 126, .px = 10, .base = 9};
-enum { FT_XS, FT_S, FT_B, FT_M, FT_L, FT_LXS, FT_LS, FT_LB, FT_LM, FT_S_CAP, FT_B_LS, FT_XS_LS, FT_COMPACT };
+enum { FT_XS, FT_S, FT_B, FT_M, FT_L, FT_LXS, FT_LS, FT_LB, FT_LM, FT_XXS, FT_S_CAP, FT_B_LS, FT_XS_LS };
 static const felucca_font_t *ui_font(uint32_t f)
 {
-    static const felucca_font_t *const FX[5] = {&LFONT_L, &LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M};
+    static const felucca_font_t LFONT_XXS = {.h = 11, .last = 126, .px = 10, .base = 9};   /* (Grid's: the smallest) */
+    static const felucca_font_t *const FX[6] = {&LFONT_L, &LFONT_XS, &LFONT_S, &LFONT_B, &LFONT_M, &LFONT_XXS};
     f &= 15u;
     if (f < 4u)
         return lt_f[f];
-    if (f == FT_COMPACT)
-        return &COMPACT_FONT;
     if (f == FT_S_CAP)
         return lt_on ? &LFONT_XS : lt_f[1];
     if (f == FT_B_LS)
         return lt_on ? &LFONT_S : lt_f[2];
     if (f == FT_XS_LS)                               /* (the setting, not lt_on: Steps draws with that off) */
         return ui.lg ? &LFONT_S : &LFONT_XS;
-    return FX[f < 9u ? f - 4u : 1u];
+    return FX[f < 10u ? f - 4u : 1u];
 }
 #define S16(x) (__builtin_constant_p(x) ? (int32_t)(int16_t)(x) : (int32_t)(x))
 #define AL_L 0u
@@ -1014,13 +1012,14 @@ static int32_t segs(int32_t x, int32_t y, const felucca_font_t *f, const char *s
  * encoders' line, the footer). Large type (Setup > SEL > LARGE TYPE, gfx_loom.c loom_type) gives the header, the
  * tag and the knobs more room and the picture less; the hints stay where and as they are. No band keeps a margin at
  * the screen's edges: the glass has its own frame */
-static const bands_t BANDS[] = {{20, 20, 124, 144, 14, 158, 50, 208, 224, 0},
-                                {27, 27, 89, 116, 24, 140, 68, 208, 224, 0},
-                                {27, 27, 105, 132, 24, 156, 68, 224, 224, 0}};    /* (large, Steps: one hint row) */
-static const bands_t COMPACT_BANDS[] = {{20, 20, 166, 186, 13, 199, 26, 225, 225, 1}, /* (regular melody) */
-                                        {27, 27, 143, 170, 20, 190, 35, 225, 225, 1}, /* (large melody) */
-                                        {24, 24, 153, 177, 13, 190, 35, 225, 225, 1}, /* (large drums: 11 rows of 12 px) */
-                                        {20, 20, 157, 177, 13, 190, 35, 225, 225, 1}}; /* (regular drums) */
+static const bands_t BANDS[] = {{20, 20, 124, 144, 14, 158, 50, 208, 224},
+                                {27, 27, 89, 116, 24, 140, 68, 208, 224},
+                                {27, 27, 105, 132, 24, 156, 68, 224, 224},   /* (large, Steps: one hint row) */
+                                /* (Grid, the picture as tall as it can be: a melodic track, large, a kit, large) */
+                                {20, 20, 166, 186, 13, 199, 26, 225, 225},
+                                {27, 27, 143, 170, 20, 190, 35, 225, 225},
+                                {20, 20, 157, 177, 13, 190, 35, 225, 225},
+                                {24, 24, 153, 177, 13, 190, 35, 225, 225}};
 #define band (ui.bd)
 #define large_on (ui.lg)
 #define HDR_H (band->hdr_h)
@@ -1032,6 +1031,7 @@ static const bands_t COMPACT_BANDS[] = {{20, 20, 166, 186, 13, 199, 26, 225, 225
 #define KNB_H (band->knb_h)
 #define ENC_Y (band->enc_y)
 #define FOOT_Y (band->foot_y)
+#define COMPACT (FOOT_Y > 224)                       /* (Grid) */
 #define LARGE large_on                               /* large type on (gfx_loom.c lt_on) */
 #define PILL_O_H (LARGE ? 24 : 20)
 static int32_t pill_o(int32_t x, int32_t y, int32_t w, const char *s, uint16_t c, uint16_t fg)
@@ -3440,7 +3440,7 @@ static void knobs_paint(const knob_t *k, int now_touch)   /* the knob band (draw
     uint32_t i;
     if (!(k[0].name || k[1].name || k[2].name || k[3].name))
         return;
-    ui_r(0, 0, 240, HRC(KNB_H - (band->compact ? 1 : 2), 6, CK_PANEL));
+    ui_r(0, 0, 240, HRC(KNB_H - (COMPACT ? 1 : 2), 6, CK_PANEL));
     for (i = 0; i < 4; i++) {
         int32_t x = (int32_t)i * 60, cx = x + 30;
         int hot = now_touch && ui.touched == (int)i, lock = ui.lockpg && !s_eq(k[i].val, "-");
@@ -3449,23 +3449,18 @@ static void knobs_paint(const knob_t *k, int now_touch)   /* the knob band (draw
             ui_r(x, 10, 1, HRC(KNB_H - 22, 0, CK_LINE));
         if (!k[i].name)
             continue;
-        if (band->compact) {
-            const int roomy = KNB_H > 28;
-            const int label_font = roomy ? FT_LXS : FT_COMPACT;
-            /* Use the smaller value font for knob 4 so long direction names fit. */
-            const int value_font = roomy && i != 3 ? FT_LS : label_font;
-            char nm[LABEL_MAX];
-            ui_tf(cx, 1 + roomy, label(k[i].name, nm), FWCAP_C(label_font, 56, hot ? CK_TEXT : CK_DIM, 0));
-            ui_tf(cx, KNB_H / 2, k[i].val, FWCAP_C(value_font, 56, vc, 0));
-            continue;
-        }
-        if (LARGE) {
+        if (LARGE && !COMPACT) {
             knob_large(cx, &k[i], hot, vc);
             continue;
         }
         char nm[LABEL_MAX];
-        ui_tf(cx, -1, label(k[i].name, nm), FWCAP_C(FT_XS, 60, hot ? CK_TEXT : CK_DIM, 0));   /* (1 px up: "Target" clear of
-                                                  * a two-line value's first) */
+        const int tall = !COMPACT ? -2 : KNB_H > 28, f = tall < 0 ? FT_XS : tall ? FT_LXS : FT_XXS;
+        ui_tf(cx, 1 + tall, label(k[i].name, nm), FWCAP_C(f, tall < 0 ? 60 : 56, hot ? CK_TEXT : CK_DIM, 0));
+                                                 /* (-2: 1 px up, "Target" clear of a two-line value's first) */
+        if (tall >= 0) {                               /* (KNOB 4 smaller: the longest directions) */
+            ui_tf(cx, KNB_H / 2, k[i].val, FWCAP_C(tall && i != 3 ? FT_LS : f, 56, vc, 0));
+            continue;
+        }
         if (upper_only(k[i].val) && ui_tw(FT_M, k[i].val) <= 48)   /* (48 px: clear of the lines between) */
             ui_t(cx, 12, k[i].val, FCAP(FT_M, AL_C, vc, 28));
         else if (ui_tw(FT_B, k[i].val) <= 48)
@@ -3702,8 +3697,7 @@ static __attribute__((noinline)) void draw_tag(void)
     if (rec_strip())
         return;
     pages_now(&n, &d);
-    int big = LARGE, st = big && steps_page(ui.page) && ui.page != P_GRID && is_seqt(sel_trk()) && sel_trk() != AUX_WEAVE;
-    const int tall_tag = big && TAG_H >= 15;
+    int big = LARGE, st = band == &BANDS[2], tall = TAG_H > 14;   /* (st: Steps or Feel in large type) */
     char nm[NAME_LEN + 2], hd[48];
     int nb = 0, pb = -1;
     page_tag(t);
@@ -3730,7 +3724,7 @@ static __attribute__((noinline)) void draw_tag(void)
     if (n > 1) {
         r -= n * 9 - 3;
         for (int i = 0; i < n; i++)
-            ui_r(r + i * 9, tall_tag ? 9 : 3, 6, HRC(6, 3, i == d ? CK_TEXT : CK_LINE));
+            ui_r(r + i * 9, tall ? 9 : 3, 6, HRC(6, 3, i == d ? CK_TEXT : CK_LINE));
         r -= 8;
     }
     if (big && ui.page == P_ARRANGE) {
@@ -3796,10 +3790,10 @@ static __attribute__((noinline)) void draw_tag(void)
         const char *c = v;                           /* ("LFO (More)": a bracket stands a row above the letters) */
         while (*c && *c != '(')
             c++;
-        segs(x, tall_tag ? 1 : *c ? -1 : -2, &FONT_XS, v, K_TEXT);
+        segs(x, tall ? 1 : *c ? -1 : -2, &FONT_XS, v, K_TEXT);
     }
     if (x >= 32)
-        ui_hline(0, tall_tag ? 12 : 6, x - 8);
+        ui_hline(0, tall ? 12 : 6, x - 8);
     cv_blit(0, TAG_Y);
 }
 
@@ -4236,7 +4230,8 @@ static __attribute__((noinline)) void draw_footer_as(void)
     if (h == ui.sig[4])
         return;
     ui.sig[4] = h;
-    if (ENC_Y == FOOT_Y && (!list || band->compact)) {     /* one row for page hints, with encoder and help hints in the cards */
+    if (ENC_Y == FOOT_Y && (!list || COMPACT)) {     /* one row (large type, Steps; Grid): the page's own hints, the
+                                                      * encoders' and "hold a button" in the cards */
         char *c, *o;
         for (c = o = t; *c; ) {                      /* (the footer's parts without "hold a button for help") */
             char *e2 = c;
@@ -4252,7 +4247,7 @@ static __attribute__((noinline)) void draw_footer_as(void)
         }
         *o = 0;
         for (int f = 0; f < 8; f++) {
-            job = f > 3 || band->compact ? &FONT_XS : &FONT_S;
+            job = f > 3 || COMPACT ? &FONT_XS : &FONT_S;
             bot_short = (uint8_t)(f & 3);
             memset(&p, 0, sizeof p);
             bot_split(&p, t, job);
@@ -4261,7 +4256,7 @@ static __attribute__((noinline)) void draw_footer_as(void)
         }
         while (p.cnt > 1 && bot_w(&p, 0, p.cnt) > BOT_W)
             p.cnt--;                                 /* (the rest: hold a button) */
-        cv_begin(240, FOOT_Y + BOT_LH > 240 ? 240 - FOOT_Y : BOT_LH, K_BG);
+        cv_begin(240, 240 - FOOT_Y, K_BG);
         bot_line(&p, 0, p.cnt, 0, job);
         cv_blit(0, FOOT_Y);
         return;
@@ -4295,7 +4290,7 @@ static __attribute__((noinline)) void draw_footer_as(void)
     if (split < 0)
         split = p.cnt > 1 ? ne > 0 && ne < p.cnt ? ne : 1 : 0;
     if (list) {
-        cv_begin(240, FOOT_Y + BOT_LH > 240 ? 240 - FOOT_Y : BOT_LH, K_BG);
+        cv_begin(240, 240 - FOOT_Y, K_BG);
         bot_line(&p, 0, p.cnt, 0, job);
         cv_blit(0, FOOT_Y);
         return;
@@ -6301,7 +6296,7 @@ static void seq_caption(const char *name, const char *summary, int compact)
 static __attribute__((noinline)) void seq_bars(int len, int play, int loop, int trk)
 {
     const int first = ui.bar / NBAR * NBAR;
-    const int compact = band->compact;
+    const int compact = COMPACT;
     const int height = compact ? 12 : 15, radius = compact ? 3 : 4;
     for (int i = 0; i < NBAR; i++) {
         const int b = first + i, x = 181 + i * 15;
@@ -6313,7 +6308,7 @@ static __attribute__((noinline)) void seq_bars(int len, int play, int loop, int 
             ui_fr(x, 0, 14, HFR(height, radius, CK_SEL, c));
         num_s((uint32_t)b + 1u, text);
         if (compact)
-            text_c(x + 7, 1, &COMPACT_FONT, text, ui_col(ink));
+            text_c(x + 7, 1, ui_font(FT_XXS), text, ui_col(ink));
         else
             ui_t(x + 7, 0, text, FCAP(FT_XS, AL_C, ink, 15));
         if (b == loop)
@@ -9611,8 +9606,8 @@ static void ink_follow(void)                         /* another track: its ink, 
 {
     int trk = sel_trk();
     const int big = loom_type(large_type());                  /* (gfx_loom.c) */
-    const bands_t *b = ui.page == P_GRID ? &COMPACT_BANDS[is_drum(trk) ? (big ? 2 : 3) : big] :
-                       &BANDS[!big ? 0 : steps_page(ui.page) && is_seqt(trk) && trk != AUX_WEAVE ? 2 : 1];
+    const bands_t *b = &BANDS[ui.page == P_GRID ? 3 + big + 2 * is_drum(trk)
+                              : !big ? 0 : steps_page(ui.page) && is_seqt(trk) && trk != AUX_WEAVE ? 2 : 1];
     theme = THEME_OF_PROJ();
     if (k_th == theme && k_now == page_ink() && band == b)
         return;
@@ -10320,7 +10315,7 @@ static __attribute__((noinline)) void grid_paint(const grid_frame_t *f, int trk,
                 const char symbol = f->symbol[pitch][i];
                 if (symbol) {
                     const char text[2] = {symbol, 0};
-                    text_c(x + (locked ? 4 : cw / 2), y + (locked ? 2 : 0), &COMPACT_FONT, text, K_BG);
+                    text_c(x + (locked ? 4 : cw / 2), y + (locked ? 2 : 0), ui_font(FT_XXS), text, K_BG);
                 }
                 if (locked)
                     cv_rect(x + cw - 5, y + 1, 3, 3, K_REC);
