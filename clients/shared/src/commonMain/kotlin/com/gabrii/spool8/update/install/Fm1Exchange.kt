@@ -221,12 +221,16 @@ private const val ASKS_FOR = 75_000L
 /**
  * Asks the loader for the fast install: it compares a table of the firmware's sectors first and asks for those that differ, a
  * whole one at a time. It holds for its next session. An older loader says nothing within half a second, and neither does one
- * in a fast session it kept, which asks for whole sectors all the same.
+ * in a fast session it kept, which asks for whole sectors all the same. But it takes one message at a time, and doesn't hear this
+ * one while it's still at the one before: so silence counts the second time.
  */
 internal suspend fun Fm1Line.agreeOnFast(): Boolean {
-    forget()
-    sendFastWord()
-    return answer(500) { message -> true.takeIf { isFastWord(message) } } ?: false
+    repeat(2) {
+        forget()
+        sendFastWord()
+        if (answer(500) { message -> true.takeIf { isFastWord(message) } } == true) return true
+    }
+    return false
 }
 
 internal fun Fm1Line.sendFastWord() = send(Fm1Frame(CMD_FAST, byteArrayOf(1) + le16(SECTOR)).toSysEx())
