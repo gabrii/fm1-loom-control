@@ -29,6 +29,8 @@ Follow this runbook to publish a complete **SPOOL-8** release (firmware + Androi
 
 - **Build number** (`SPOOL_BUILD`): goes up by at least one with every release whose firmware is new, and is how the app knows which of two is
   newer. `tools/release_list.py` refuses one that didn't.
+- **Interface number** (`SPOOL_INTERFACE` in `app/app.h`, with `AppInterface.NEWEST` in the app): a new engine raises it, as
+  does any change that an app from before can't play with or draw.
 
 ## The Releases the App Finds
 
