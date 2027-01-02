@@ -26,6 +26,7 @@ import com.gabrii.spool8.ui.SpoolGuideOverlay
 import com.gabrii.spool8.ui.MenuScreenPreview
 import com.gabrii.spool8.ui.PickerSliderPreview
 import com.gabrii.spool8.ui.SettingsTabPreview
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import java.io.File
 import org.junit.Rule
@@ -61,9 +62,9 @@ class ScreenShotsTest {
     @Test fun menu() = shot("menu") { MenuScreenPreview() }
     @Test fun picker() = shot("picker") { PickerSliderPreview() }
 
-    @Test fun guideFirst() = shot("guide-0") { Spool8Theme { SpoolGuideOverlay(themeIx = 2, onDismiss = {}) } }
+    @Test fun guideFirst() = shot("guide-0") { Spool8Theme { SpoolGuideOverlay(Themes.BW.theme, onDismiss = {}) } }
 
     @Test fun guideThird() = shot("guide-2") {
-        Spool8Theme { SpoolGuideOverlay(themeIx = 0, initialTabIndex = 2, initialActionIndex = 1, onDismiss = {}) }
+        Spool8Theme { SpoolGuideOverlay(Themes.TAPE_DECK.theme, initialTabIndex = 2, initialActionIndex = 1, onDismiss = {}) }
     }
 }

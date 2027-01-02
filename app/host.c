@@ -68,6 +68,7 @@
  *   cutsweep                     points on every track, then each action of the lists but PASTE SOUND, Slices' own and those that
  *                                save, load, pair or change the FM-1's settings, on the track picked, with an undo and a
  *                                redo of each: no track's points may change (then they are gone)
+ *   panelput N, expect panel N   the buttons' and knobs' 32 bytes as fm1-base keeps them (OBJ_PANEL), each N; -1: not so
  *   undo, redo                   as HOME + REC, HOME + PLAY; undosize N fails unless the undo's stage is N bytes
  * The demos' stems and taps (tools/demos/render.sh --stems), from the environment:
  *   LOOM_SOLO=1,3,fx1,fx2        only these tracks (dry and their sends) and FX returns sound
@@ -473,6 +474,12 @@ int plat_cpu2_barred(void) { return 0; }
 int plat_vdc14_mv(void) { return 1600; }
 int plat_sysvdd_mv(void) { return 1380; }
 int plat_last_crash(uint32_t v[5]) { (void)v; return 0; }
+/* an object where it lies: here a copy of it, till the next one is asked for */
+const void *loom_store_at(uint32_t obj, uint32_t from, uint32_t n)
+{
+    static _Alignas(4) uint8_t b[PLAT_STORE_MAX];
+    return plat_store_load(obj, b, sizeof b) >= (int)(from + n) ? b + from : 0;
+}
 
 /* ---- the script */
 static void run_ms(uint32_t ms);                        /* (plat_host.c's, after this) */
@@ -726,7 +733,10 @@ int app_expect(const char *what, int *got)
         *got = pats.song.len;
     else if (!strncmp(what, "slotsc", 6))          /* slotscN: song slot N's scene, both from 1 */
         *got = pats.song.slot[(atoi(what + 6) - 1) & (NSONG - 1)].scene + 1;
-    else if (!strcmp(what, "theme"))              /* the theme (THEME_*) */
+    else if (!strcmp(what, "panel")) {            /* (panelput) */
+        uint8_t b[32];
+        *got = plat_store_load(OBJ_PANEL, b, sizeof b) == (int)sizeof b && !memcmp(b, b + 1, sizeof b - 1u) ? b[0] : -1;
+    } else if (!strcmp(what, "theme"))              /* the theme (THEME_*) */
         *got = theme_ix();
     else if (!strcmp(what, "listopen"))             /* a SEL list up */
         *got = lst.open;
@@ -3205,6 +3215,11 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         run_ms(1);
     } else if (!strcmp(cmd, "bpm"))
         set_tempo_x10((int)(atof(a) * 10.0 + 0.5));     /* the project's tempo (saved with it), as SELECT turns it */
+    else if (!strcmp(cmd, "panelput")) {
+        uint8_t b[32];
+        memset(b, atoi(a), sizeof b);
+        plat_store_save(OBJ_PANEL, b, sizeof b);
+    }
     else if (!strcmp(cmd, "projnew"))              /* as Setup's NEW PROJECT */
         do_new_proj();
     else if (!strcmp(cmd, "projpick")) {           /* projpick SLOT: GLO's list, project SLOT's row picked */
