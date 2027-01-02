@@ -53,7 +53,16 @@ data class EditionFiles(
     val resources: HostedFile,
     /** Its pages, for the app to draw (the mirror's core as WebAssembly). */
     val core: HostedFile,
+    /**
+     * LOOM-8's own sounds, which a first install has to bring too: the standard edition's bank as one image, the SD's a file each
+     * for the card. None in a list from before they were in it.
+     */
+    val sounds: List<SoundFile> = emptyList(),
 )
+
+/** [name] is what the card calls it, "orch hit.wav". */
+@Serializable
+data class SoundFile(val name: String, val file: HostedFile)
 
 /** [path] is from the list's own address, and stays under it: names of letters, digits, dots, dashes and underscores. */
 @Serializable
