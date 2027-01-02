@@ -337,7 +337,7 @@ class BleMidiClient(
                     @SuppressLint("MissingPermission")
                     if (hasConnectPermission()) {
                         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                        val mtuRequested = g.requestMtu(128)
+                        val mtuRequested = g.requestMtu(FM1_MTU)
                         if (mtuRequested) {
                             handler.removeCallbacks(mtuFallbackRunnable)
                             handler.postDelayed(mtuFallbackRunnable, 1500L)
@@ -561,6 +561,13 @@ class BleMidiClient(
     companion object {
         private const val TAG = "BleMidiClient"
         private const val MAX_WRITE_QUEUE = 256
+
+        /**
+         * The most the FM-1 takes (base/bt/ble/ble_cfg.h): the longest message of a project goes in one packet then, and in two with
+         * half of it. Since version 14, Android asks for 517 whatever is said here, and gets this.
+         */
+        private const val FM1_MTU = 247
+
         private val SERVICE_UUID: UUID = UUID.fromString(LcpConstants.BLE_MIDI_SERVICE_UUID)
         private val CHARACTERISTIC_UUID: UUID = UUID.fromString(LcpConstants.BLE_MIDI_CHARACTERISTIC_UUID)
         private val CCCD_UUID: UUID = UUID.fromString(LcpConstants.CCCD_UUID)

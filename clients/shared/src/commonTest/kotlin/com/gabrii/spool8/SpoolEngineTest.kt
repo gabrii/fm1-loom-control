@@ -7,6 +7,7 @@ import com.gabrii.spool8.engine.HeaderPillUi
 import com.gabrii.spool8.engine.SpoolEngine
 import com.gabrii.spool8.engine.TrackStatusKind
 import com.gabrii.spool8.protocol.LcpConstants
+import com.gabrii.spool8.theme.Themes
 import kotlin.test.Test
 
 class SpoolEngineTest {
@@ -1530,7 +1531,7 @@ class SpoolEngineTest {
         val transport = FakeTransport()
         val engine = SpoolEngine(transport)
         bootLinkedSession(engine, transport, t0 = 1000L)
-        val th = LcpConstants.themeAt(2)
+        val th = Themes.BW.theme
         val t2Ink = th.ink[1]
 
         // 1. Project-wide Row 2 pages use theme.aux even when T2 is selected; Row 1's track stays T2's
@@ -1638,7 +1639,7 @@ class SpoolEngineTest {
         // Hold SHIFT (98) -> Row 1 stays the top four; a bar where the firmware tells a range
         engine.onApcControlMessage(byteArrayOf(0x90.toByte(), 98, 127), 1150L)
         val ui = engine.buildUiState()
-        val th = LcpConstants.themeAt(2)
+        val th = Themes.BW.theme
         assertEquals("HOME Arrange", "${ui.headerSectionText} ${ui.headerPageText}")
         assertEquals(listOf(true, false, false, false), ui.row1Knobs.map { it.showBar })
         assertEquals(listOf("master", "select", "presets", "algorithm"), ui.row1Knobs.map { it.name })

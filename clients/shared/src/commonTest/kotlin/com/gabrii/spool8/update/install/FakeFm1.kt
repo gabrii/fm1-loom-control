@@ -58,6 +58,9 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
     var loadersName = "ota-FM-1_900"
     var isLoaderFast = true
     var readerName: String? = null
+
+    /** What it says to the page for samples, also over Bluetooth. */
+    var loomName: String? = null
     var takesAnUpdate = true
     var comesBack = true
     var awayMs = 1_500L
@@ -156,6 +159,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
 
     fun hear(message: ByteArray) {
         toFm1.add(message)
+        if (message.contentEquals(ASK_LOOM)) loomName?.let { app?.hear(bytes("F07D464C01") + it.encodeToByteArray() + ByteArray(7) + 0xF7.toByte()) }
         if (transport != ActiveFm1Transport.USB) return
         val it = cable(messages, message) ?: return
         repeat(if (isDoubled(messages)) 2 else 1) { _ -> if (transport == ActiveFm1Transport.USB) own.hear(it) }
@@ -521,6 +525,7 @@ internal class FakeFm1(private val loop: FakeLoop, runs: String, private val mod
             TestPackage.noise(0x100000, 11).also { firmware.copyInto(it, APP, APP, APP + SECTOR) }
         }
 
+        private val ASK_LOOM = bytes("F07D464C01F7")
         private val WHICH_VERSION = bytes("F07D4C500121")
 
         /** SPOOL-8's own words for what it runs, and what one from before them says to the question. */

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabrii.spool8.engine.AmountUi
 import com.gabrii.spool8.engine.OptionsUi
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.ui.theme.Spool8Theme
 import kotlin.math.abs
 import kotlin.math.max
@@ -289,7 +290,7 @@ private fun AmountSlider(
                 at = if (at < 0) null else (cap + at / most.toFloat() * (size.width - h)) / size.width,
                 isBipolar = isBipolar || amount.isAroundZero,
                 track = palette.panel2,
-                fill = if (held) Color.White else accent,
+                fill = if (held) palette.bright else accent,
                 height = h,
                 roundTo = true,
             )
@@ -349,7 +350,7 @@ internal fun DrawScope.amountBar(
 @Preview(widthDp = 915, heightDp = 412)
 @Composable
 fun PickerSliderPreview() {
-    val palette = spoolPaletteFor(2)
+    val palette = spoolPaletteFor(Themes.BW.theme)
     Spool8Theme {
         Picker(
             OptionsUi(0x44, 64, emptyList(), AmountUi(127, "0%", "100%")), "cutoff", "50%",

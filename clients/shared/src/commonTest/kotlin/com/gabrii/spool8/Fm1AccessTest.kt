@@ -161,6 +161,58 @@ class Fm1AccessTest {
         assertTrue(ended!!.exceptionOrNull() is LineLostException)
     }
 
+    /** Bluetooth goes by itself: what has the FM-1 to itself waits for it, also where the person wants no reconnecting. */
+    @Test
+    fun bluetoothThatGoesIsOpenedAgainForTheWorkAlone() {
+        rig.session.updateConfig { it.copy(autoReconnectBle = false) }
+        rig.linkBle()
+        assertEquals(false, rig.ble.reconnects)
+        work(LineUse.ALONE) {
+            val isBack = awaitRestart(30_000)
+            send(question)
+            isBack
+        }
+        rig.session.updateConfig { it.copy(keepScreenOn = false) }
+        rig.loop.run()
+        rig.loop.post { rig.ble.lose() }
+        rig.loop.run(2_500)
+        assertNull(ended)
+        assertEquals(true, rig.ble.reconnects)
+        rig.linkBle()
+        assertEquals(Result.success(true), ended)
+        assertTrue(question.toList() in rig.wire.log.filter { it.first == "ble" }.map { it.second.toList() })
+        assertEquals("as it was set", false, rig.ble.reconnects)
+    }
+
+    @Test
+    fun aCablePutInWaitsForTheWorkAloneOverBluetooth() {
+        rig.linkBle()
+        work(LineUse.ALONE) {
+            pause(5_000)
+            transport
+        }
+        rig.usb.plug(FakeUsb.FM1)
+        rig.loop.run(4_999)
+        assertNull(ended)
+        assertEquals(ActiveFm1Transport.BLUETOOTH, rig.session.fm1.transport.value)
+        rig.loop.run(1)
+        assertEquals(Result.success(ActiveFm1Transport.BLUETOOTH), ended)
+        assertEquals("then it is the FM-1's link", ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+    }
+
+    /** Whoever reaches for the cable because Bluetooth is poor doesn't wait for a minute. */
+    @Test
+    fun aCableInThePlaceOfBluetoothThatWentEndsTheWorkAtOnce() {
+        rig.linkBle()
+        work(LineUse.ALONE) { awaitRestart(60_000) }
+        rig.loop.post { rig.ble.lose() }
+        rig.loop.run(1_000)
+        assertNull(ended)
+        rig.usb.plug(FakeUsb.FM1)
+        assertEquals(Result.success(false), ended)
+        assertEquals(ActiveFm1Transport.USB, rig.session.fm1.transport.value)
+    }
+
     @Test
     fun oneWorkAtATime() {
         rig.usb.plug(FakeUsb.FM1)

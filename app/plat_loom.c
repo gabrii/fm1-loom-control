@@ -41,6 +41,12 @@ int plat_last_crash(uint32_t v[5])                   /* fm1_crash (.noinit): a w
 int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? st_load_prev(obj, dst, max) : -1; }
 int plat_store_revert(uint32_t obj) { return flash_ok ? st_revert(obj) : -9; }
 int loom_store_save(uint32_t obj, const void *src, uint32_t len) { return plat_store_save(obj, src, len); }
+const void *loom_store_at(uint32_t obj, uint32_t from, uint32_t n)   /* (read in place: an object in the plain window) */
+{
+    st_hdr_t h;
+    const int cur = flash_ok ? st_current(obj, &h) : -1;
+    return cur >= 0 && h.len >= from + n ? plat_data(st_sector(obj, (uint32_t)cur) + ST_PAYLOAD_OFF + from) : 0;
+}
 
 /* boot (app_init): the profiler's clock, the supplies */
 static void plat_loom_init(void)

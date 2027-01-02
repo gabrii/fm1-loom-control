@@ -3,6 +3,9 @@ package com.gabrii.spool8.engine
 import com.gabrii.spool8.mirror.ScreenMirror
 import com.gabrii.spool8.protocol.LcpConstants
 import com.gabrii.spool8.protocol.LcpConstants.Rgb8
+import com.gabrii.spool8.theme.FmTheme
+import com.gabrii.spool8.theme.ThemeSlots
+import com.gabrii.spool8.theme.Themes
 import com.gabrii.spool8.update.Fm1Firmware
 import com.gabrii.spool8.update.LinkedFirmware
 import kotlin.math.max
@@ -43,6 +46,10 @@ class SpoolEngine(
     val mirror: ScreenMirror = ScreenMirror(send = { cmd, args -> if (sink.isFm1TransportReady()) sendLcp(cmd, *args) })
 
     private val linkedFirmware = LinkedFirmware(send = { cmd -> if (sink.isFm1TransportReady()) sendLcp(cmd) })
+
+    private val themeSlots = ThemeSlots(
+        ask = { slot -> if (sink.isFm1TransportReady()) sendLcp(LcpConstants.CMD_THEME, LcpConstants.THEME_READ + slot) },
+    )
 
     /** What the linked FM-1 runs, null while none is or it hasn't told yet. */
     val firmware: StateFlow<Fm1Firmware?> get() = linkedFirmware.firmware
@@ -116,7 +123,7 @@ class SpoolEngine(
         var txt: String = "—",
     )
 
-    private val tracks = Array(8) { idx -> defaultTrack(idx, themeIx) }
+    private val tracks = Array(8) { idx -> defaultTrack(idx, shownTheme()) }
     private val pats = IntArray(8)
     private val patCued = arrayOfNulls<Int>(8)
     private val patUsed = IntArray(8)
@@ -261,7 +268,7 @@ class SpoolEngine(
 
     fun updateConfig(newConfig: SpoolConfig, nowMs: Long) {
         val kitChanged = cfg.kitTrack != newConfig.kitTrack
-        val themeChanged = cfg.themeOverride != newConfig.themeOverride
+        val themeChanged = cfg.displayTheme != newConfig.displayTheme
         val stoppedMetersChanged = cfg.showStoppedMeters != newConfig.showStoppedMeters
         cfg = newConfig
         if (kitChanged || themeChanged || stoppedMetersChanged) {
@@ -827,6 +834,7 @@ class SpoolEngine(
         mirror.onFirmware(firmware.value)
         mirror.tick(nowMs)
         linkedFirmware.tick(nowMs)
+        if (link == LinkStatus.LINKED) themeSlots.tick(themeIx, nowMs)
 
         // 0. Flush any coalesced continuous knob deltas (<= 1 frame / 18 ms per param)
         flushPendingParamDeltas(nowMs)
@@ -1548,8 +1556,8 @@ class SpoolEngine(
             pendingHelloReqId = 0
             prevHelloReqId = 0
         }
-        // (not these two: the FM-1 gives them to an app it has dropped too, and nothing else would follow)
-        if (mtype != LcpConstants.MSG_MIRROR_INFO && mtype != LcpConstants.MSG_VERSION) {
+        // (not these three: the FM-1 gives them to an app it has dropped too, and nothing else would follow)
+        if (mtype != LcpConstants.MSG_MIRROR_INFO && mtype != LcpConstants.MSG_VERSION && mtype != LcpConstants.MSG_THEME) {
             lastRxMs = nowMs
             pingSentMs = 0L
             pingCount = 0
@@ -1572,6 +1580,7 @@ class SpoolEngine(
                     if (link != LinkStatus.SYNCING) {
                         mirror.onLinked(caps)
                         linkedFirmware.onLinked(caps, fwMaj, fwMin)
+                        themeSlots.onLinked(caps)
                     }
                     projGen = gen
                     projSlot = slot
@@ -1662,6 +1671,15 @@ class SpoolEngine(
 
             LcpConstants.MSG_VERSION -> {
                 linkedFirmware.onVersion(msg.copyOfRange(6, len - 1))
+                return
+            }
+
+            LcpConstants.MSG_THEME -> {
+                if (themeSlots.onTheme(msg.copyOfRange(6, len - 1))) {
+                    recomputeTrackApcColors()
+                    padsDirty = true
+                    uiDirty = true
+                }
                 return
             }
 
@@ -1847,7 +1865,7 @@ class SpoolEngine(
                     eng = eng,
                     kslot = b(msg, 11),
                     rgb = LcpConstants.rgb7ToRgb8(r7, g7, b7),
-                    apc = LcpConstants.rgbToApc(r7, g7, b7, t - 1, activeThemeIx()),
+                    apc = shownTheme().padFor(r7, g7, b7, t - 1),
                     pkind = b(msg, 15),
                     pid = u14(b(msg, 16), b(msg, 17)),
                     name = nm.ifEmpty { LcpConstants.ENG_NAMES[eng] ?: "T$t" },
@@ -2150,8 +2168,7 @@ class SpoolEngine(
     private fun headerMeterOf(level: Float): Float = ((level * 54f - 3f) / 36f).coerceIn(0f, 1f)
 
     fun buildUiState(): SpoolDashboardState {
-        val effThemeIx = activeThemeIx()
-        val th = LcpConstants.themeAt(effThemeIx)
+        val th = shownTheme()
         val tr = tracks[instTrack - 1]
         val tRgb = tr.rgb
         val engName = LcpConstants.ENG_NAMES[tr.eng] ?: ""
@@ -2420,7 +2437,7 @@ class SpoolEngine(
         val fwStr = if (fwMaj > 0 || fwMin > 0) "v$fwMaj.$fwMin" else ""
 
         return SpoolDashboardState(
-            themeIx = effThemeIx,
+            theme = th,
             linkStatus = link,
             fwVersion = fwStr,
             rxCount = rxCount,
@@ -2517,7 +2534,7 @@ class SpoolEngine(
 
     /** The color as the screen has it everywhere else: the track's own, not the nearest the APC's lights come to it. */
     private fun padRgb(i: Int, color: Int): LcpConstants.Rgb8 {
-        val th = LcpConstants.themeAt(activeThemeIx())
+        val th = shownTheme()
         val seq0 = activeSeqTrack0()
         val drum = LcpConstants.DRUM_COLORS.indexOf(color)
         return when {
@@ -2789,7 +2806,7 @@ class SpoolEngine(
     private fun isAuxPad8Track(trk0: Int): Boolean = auxIndexFor(trk0) >= 0
 
     private fun auxApcColor(): Int {
-        val aux = LcpConstants.themeAt(activeThemeIx()).aux
+        val aux = shownTheme().aux
         return LcpConstants.nearestApcColor(aux.r.toDouble(), aux.g.toDouble(), aux.b.toDouble())
     }
 
@@ -3104,7 +3121,8 @@ class SpoolEngine(
             LcpConstants.CAP_DRUM_HITS or
             LcpConstants.CAP_PATSONG or
             LcpConstants.CAP_MENU or
-            LcpConstants.CAP_VERSION
+            LcpConstants.CAP_VERSION or
+            LcpConstants.CAP_THEME
         if (autoSnap) reqCaps = reqCaps or LcpConstants.CAP_AUTO_SNAP
         lastHelloMs = nowMs
         val sentReq = sendLcp(
@@ -3238,6 +3256,7 @@ class SpoolEngine(
         link = LinkStatus.OFFLINE
         mirror.onUnlinked()
         linkedFirmware.onUnlinked()
+        themeSlots.onUnlinked()
         inSnap = false
         pendingHelloReqId = 0
         prevHelloReqId = 0
@@ -3941,24 +3960,24 @@ class SpoolEngine(
         }
     }
 
-    private fun activeThemeIx(): Int =
-        if (cfg.themeOverride == ThemeOverride.FOLLOW_FM1) themeIx else cfg.themeOverride.id
+    /** The FM-1's, unless the settings name another (one that is there). */
+    private fun shownTheme(): FmTheme = Themes.find(cfg.displayTheme)?.theme ?: themeSlots.at(themeIx)
 
     private fun recomputeTrackApcColors() {
-        val ti = activeThemeIx()
+        val th = shownTheme()
         for (t in 0 until 8) {
             val c = tracks[t].rgb
             val r7 = ((c.r * 127) / 255.0).roundToInt().coerceIn(0, 127)
             val g7 = ((c.g * 127) / 255.0).roundToInt().coerceIn(0, 127)
             val b7 = ((c.b * 127) / 255.0).roundToInt().coerceIn(0, 127)
-            tracks[t].apc = LcpConstants.rgbToApc(r7, g7, b7, t, ti)
+            tracks[t].apc = th.padFor(r7, g7, b7, t)
         }
     }
 
     private fun resetStateTables() {
-        val ti = activeThemeIx()
+        val th = shownTheme()
         for (idx in 0 until 8) {
-            tracks[idx] = defaultTrack(idx, ti)
+            tracks[idx] = defaultTrack(idx, th)
             mixMute[idx] = 0
             meters[idx] = 0.0
             pats[idx] = 0
@@ -3979,8 +3998,7 @@ class SpoolEngine(
         for (d in 0 until 11) drumMasks[d] = 0
     }
 
-    private fun defaultTrack(idx0: Int, themeIndex: Int): TrackModel {
-        val th = LcpConstants.themeAt(themeIndex)
+    private fun defaultTrack(idx0: Int, th: FmTheme): TrackModel {
         val t = idx0 + 1
         return TrackModel(
             ch = t,
@@ -3988,7 +4006,7 @@ class SpoolEngine(
             eng = if (t == 1) LcpConstants.EG_KIT else 0,
             kslot = if (t == 1) 0 else 127,
             rgb = th.ink[idx0],
-            apc = th.apc[idx0],
+            apc = th.pads[idx0],
             pkind = 0,
             pid = LcpConstants.NONE14,
             name = if (t == 1) "kit" else "T$t",

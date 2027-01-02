@@ -229,6 +229,28 @@ class InstallerTest {
         }
     }
 
+    /** A loader that is still at the message before doesn't hear it. That's no reason for the slow way, which reads it all twice. */
+    @Test
+    fun aFastInstallThoughOneWordForItIsLost() {
+        var words = 0
+        var longest = 0
+        fun installWithout(lost: Int) {
+            words = 0
+            longest = 0
+            val fm1 = FakeFm1(loop, runs = "FM-1_10004700")
+            fm1.cable = { _, m ->
+                longest = maxOf(longest, m.size)
+                m.takeIf { Fm1Frame.of(m)?.cmd != 0x31 || ++words != lost }
+            }
+            checkInstalled(fm1, install(fm1))
+            assertTrue("word $lost lost", longest > SECTOR)
+        }
+        installWithout(0)
+        val all = words
+        assertTrue("$all", all >= 4)
+        for (lost in 1..all) installWithout(lost)
+    }
+
     @Test
     fun aRestartThatNeverEnds() {
         val fm1 = FakeFm1(loop, runs = "FM-1_10004700")

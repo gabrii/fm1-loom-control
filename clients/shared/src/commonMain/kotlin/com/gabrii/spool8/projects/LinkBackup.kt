@@ -1,8 +1,13 @@
 package com.gabrii.spool8.projects
 
+import com.gabrii.spool8.backup.BackupException
 import com.gabrii.spool8.backup.Loom8File
+import com.gabrii.spool8.backup.SavedBackup
 import com.gabrii.spool8.backup.UsbBackup
 import com.gabrii.spool8.link.Fm1Line
+import com.gabrii.spool8.link.LineLostException
+import com.gabrii.spool8.samples.SampleBank
+import com.gabrii.spool8.samples.SamplesException
 
 /**
  * What a whole backup holds, asked for piece by piece: the only way over Bluetooth, where the FM-1 doesn't send its backups. It may
@@ -35,7 +40,31 @@ class LinkBackup private constructor(
 
     companion object {
         /** For the person, before one is put back over Bluetooth. */
-        const val NEEDS_CABLE = "Restoring a whole backup needs a cable. Over Bluetooth you can put back its projects one by one."
+        const val NEEDS_CABLE = "Restoring a whole backup needs the USB cable. Over Bluetooth you can put back its projects one by one: " +
+            "download it, and add the file on the Projects page."
+
+        /** For an older firmware: it tells nothing of this over Bluetooth. */
+        const val OLDER = "Update SPOOL-8 on the FM-1 to back it up over Bluetooth. Or connect it with the USB cable."
+
+        /**
+         * All that a backup over the cable has, a standard edition's samples too. [line] is for this alone: a link that goes is waited
+         * for, and the rest is read then. Throws [BackupException].
+         */
+        suspend fun save(line: Fm1Line, bank: SampleBank, onProgress: (Float) -> Unit): SavedBackup = try {
+            if (!ProjTalk.isKnown(PatientLine(line))) throw BackupException(OLDER)
+            val isSd = ProjTalk.about(line) { fm1.isSd }
+            val share = if (isSd) 1f else UsbBackup.BEFORE_SAMPLES
+            val backup = read(line) { onProgress(it * share) }
+            val samples = if (isSd) null else bank.read(PatientLine(line)) { onProgress(share + it * (1 - share)) }
+            val file = backup.toFile(samples)
+            SavedBackup(file, backup.notesOn(Loom8File.of(file)))
+        } catch (e: ProjectException) {
+            throw BackupException(e.message.orEmpty(), e)
+        } catch (e: SamplesException) {
+            throw BackupException(e.message.orEmpty(), e)
+        } catch (e: LineLostException) {
+            throw BackupException("The FM-1 was disconnected. Connect it and try again.", e)
+        }
 
         private val SLOTS = 0 until Loom8File.PROJECTS
 
@@ -77,5 +106,27 @@ class LinkBackup private constructor(
             stat.sums[part].length == 0 -> EMPTY
             else -> have[stat.sums[part]]
         }
+    }
+}
+
+/** [line] for questions that may be asked twice: a link that went looks like an answer that got lost, once it is back. */
+private class PatientLine(private val line: Fm1Line) : Fm1Line by line {
+    override fun send(message: ByteArray) {
+        try {
+            line.send(message)
+        } catch (_: LineLostException) {
+            // ([next] finds out too, and waits)
+        }
+    }
+
+    override suspend fun next(timeoutMs: Long): ByteArray? = try {
+        line.next(timeoutMs)
+    } catch (e: LineLostException) {
+        if (!line.awaitRestart(PATIENCE_MS)) throw e
+        null
+    }
+
+    private companion object {
+        const val PATIENCE_MS = 60_000L
     }
 }
