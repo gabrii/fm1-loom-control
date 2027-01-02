@@ -59,10 +59,13 @@ private fun ask(url: String, stop: Stopper): Promise<Answer> = js(
 
 private fun readerOf(answer: Answer): Reader? = js("answer.body && answer.body.getReader()")
 
-/** -1 when it isn't said, or is the packed body's: the browser itself finds out when one of those is cut off. */
+/**
+ * -1 when it isn't said, or is the packed body's: the browser itself finds out when one of those is cut off. Another site's
+ * answer doesn't tell whether it was packed.
+ */
 private fun lengthOf(answer: Answer): Double = js(
     """{
         const n = answer.headers.get("content-length"), packed = answer.headers.get("content-encoding");
-        return n && (!packed || packed === "identity") ? Number(n) : -1;
+        return n && answer.type !== "cors" && (!packed || packed === "identity") ? Number(n) : -1;
     }""",
 )

@@ -47,6 +47,8 @@ class BrowserFetcherTest {
         assertEquals("The download broke off. Try again.", assertFailsWith<FetchException> { fetcher.get("$here/a") }.message)
         answerWith("new Response('abc', { headers: { 'content-length': '2', 'content-encoding': 'gzip' } })")
         assertEquals("(a packed one's length isn't its own)", 3, fetcher.get("$here/a").size)
+        answerWith("Object.defineProperty(new Response('abc', { headers: { 'content-length': '2' } }), 'type', { value: 'cors' })")
+        assertEquals("(nor, perhaps, is another site's)", 3, fetcher.get("$here/a").size)
         answerWith("new Response('abc', { headers: { 'content-length': '9000000000' } })")
         assertEquals("The site sent more than this file can be.", assertFailsWith<FetchException> { fetcher.get("$here/a") }.message)
     }
