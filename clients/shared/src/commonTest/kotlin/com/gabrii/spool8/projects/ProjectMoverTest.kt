@@ -596,13 +596,48 @@ class ProjectMoverTest {
         assertEquals(fileOf(project(0, 11)).toList(), library.read(saved.id).toList())
     }
 
+    /** Not the project that goes there, nor the only copy of one that goes from there. */
+    @Test
+    fun nothingHereIsDeletedWhileTheFm1IsWrittenOrAskedAbout() = run(project(0, 11), project(1, 22)) {
+        val entry = keep(project(0, 77))
+        open()
+        var tries = 0
+        val tryAll: () -> Unit = {
+            tries++
+            here.forEach { model.remove(it.id) }
+            assertEquals("The FM-1 is being written now. Delete it when that is done.", state.error)
+        }
+        fm1.onStep = tryAll
+        model.putOnFm1(entry.id, 1) // (reads the one there first)
+        settle()
+        assertNotNull(state.question)
+        tryAll()
+        settle()
+        assertEquals(setOf<Long?>(77L, 22L), here.map { it.what.checksum }.toSet())
+        model.answer(true)
+        settle()
+        assertEquals(listOf(1 to 77L), fm1.written)
+        fm1.beforeClear = { tryAll() }
+        model.moveHere(1)
+        settle()
+        assertEquals(listOf(1), fm1.cleared)
+        assertTrue(tries >= 12, "$tries")
+        assertEquals(setOf<Long?>(77L, 22L), here.map { it.what.checksum }.toSet())
+        here.forEach { model.remove(it.id) }
+        settle()
+        assertEquals(emptyList(), here)
+    }
+
     @Test
     fun onePutThereBetweenTheCopyAndTheRemovalStays() = run(null, project(1, 22)) {
         open()
         fm1.beforeClear = { fm1.slots[1] = project(1, 23) }
         model.moveHere(1)
         settle()
-        assertEquals("changed It stays there, and the copy here is from before.", state.error)
+        assertEquals(
+            "Project 2 was opened or saved again on the FM-1 in the meantime. It stays there, and the copy here was made before that.",
+            state.error,
+        )
         assertEquals(emptyList(), fm1.cleared)
         assertEquals(23L, state.onFm1?.last()?.project?.checksum)
         fm1.beforeClear = {}

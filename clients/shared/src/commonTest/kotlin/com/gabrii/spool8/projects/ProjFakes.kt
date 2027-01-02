@@ -35,6 +35,9 @@ internal class ProjFm1(val isSd: Boolean, private val nowMs: () -> Long = { 0 })
     /** Every request it got whole, in order. */
     val asked = mutableListOf<ProjOp>()
 
+    /** What happens on it between a BEGIN and its END. */
+    var beforeEnd: () -> Unit = {}
+
     private class Session(val id: Int, val slot: Int, val old: Long, val sums: List<PartSum>) {
         val image = ByteArray(sums.sumOf { it.length })
         var at = 0
@@ -191,6 +194,7 @@ internal class ProjFm1(val isSd: Boolean, private val nowMs: () -> Long = { 0 })
     }
 
     private fun end(id: Int, mayLose: Boolean): ByteArray {
+        beforeEnd()
         val s = session?.takeIf { it.id == id } ?: return last?.takeIf { it.id == id }?.answer ?: no(ProjCode.NONE)
         s.seen = nowMs()
         when {
@@ -200,7 +204,8 @@ internal class ProjFm1(val isSd: Boolean, private val nowMs: () -> Long = { 0 })
             s.slot == open && isUnsaved && !mayLose -> return no(ProjCode.UNSAVED)
         }
         session = null
-        val answer = if (projectMark(slots[s.slot]) != s.old) {
+        // (one that was opened meanwhile doesn't go either)
+        val answer = if (projectMark(slots[s.slot]) != s.old || (s.image.isEmpty() && s.slot == open)) {
             no(ProjCode.CHANGED)
         } else {
             commit(s)

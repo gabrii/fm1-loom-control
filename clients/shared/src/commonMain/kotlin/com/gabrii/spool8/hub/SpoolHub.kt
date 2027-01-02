@@ -66,6 +66,7 @@ private object NoBackups : BackupsModel {
     override fun save() = Unit
     override fun restore(id: String) = Unit
     override fun answer(yes: Boolean) = Unit
+    override fun forget(id: String) = Unit
     override fun rename(id: String, name: String) = Unit
     override fun remove(id: String) = Unit
     override fun give(id: String) = Unit

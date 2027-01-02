@@ -25,7 +25,7 @@ class UsbBackupTest {
     private val image = Loom8File.of(standard).image
     private val samples = Loom8File.of(standard).section(Loom8File.BANK)!!
     private val nothing = Loom8File.imageOf(List(24) { ByteArray(0) })
-    private val words = BackupExchange.Words("press Back up again", "press Restore again")
+    private val words = BackupExchange.Words("press Back up now again", "press Restore again")
 
     private val bank = PlainBank(samples)
     private val card = PlainCard()
@@ -38,6 +38,12 @@ class UsbBackupTest {
 
     private fun restore(fm1: FakeFm1, file: ByteArray = standard, line: FakeLine = FakeLine(fm1)): String? =
         atOnce { backups.restore(line, file, { asked++ }) { progress += it } }
+
+    /** What the website's page says, with the app's own buttons in it. */
+    private fun asThePageSays(what: String): String = BackupVectors.said.getValue(what)
+        .replace("Press Back up again", "Press Back up now again")
+        .replace("press Back up again", "press Back up now again")
+        .replace("update it on the Install page", "press FIRMWARE at the top to update it")
 
     private fun failure(work: () -> Unit): String = assertFailsWith<BackupException> { work() }.message!!
 
@@ -157,7 +163,7 @@ class UsbBackupTest {
     @Test
     fun aRestoreThatTheFm1DoesNotHearHasNoAnswer() {
         val fm1 = FakeFm1(nothing).apply { unheard = setOf(0) }
-        assertEquals(BackupVectors.said["restore, no answer"], failure { restore(fm1) })
+        assertEquals(asThePageSays("restore, no answer"), failure { restore(fm1) })
         assertArrayEquals(nothing, fm1.image)
     }
 
@@ -172,10 +178,10 @@ class UsbBackupTest {
                 last -> "save, stopped"
                 else -> "save, a piece lost"
             }
-            assertEquals("message $k", BackupVectors.said[expected], said)
+            assertEquals("message $k", asThePageSays(expected), said)
         }
         val all = FakeFm1(image).apply { lost = (0..last).toSet() }
-        assertEquals(BackupVectors.said["save, no answer"], failure { save(all) })
+        assertEquals(asThePageSays("save, no answer"), failure { save(all) })
     }
 
     @Test
@@ -196,10 +202,10 @@ class UsbBackupTest {
 
     @Test
     fun aDamagedOrUnreadableBackupIsSaid() {
-        assertEquals(BackupVectors.said["save, unreadable"], failure { save(FakeFm1(image).apply { status = 1 }) })
+        assertEquals(asThePageSays("save, unreadable"), failure { save(FakeFm1(image).apply { status = 1 }) })
         val changed = image.copyOf().also { it[300]++ }
         val said = failure { save(FakeFm1(changed)) }
-        assertEquals("The backup arrived damaged (This backup is damaged (part 1: a byte changed).). Press Back up again.", said)
+        assertEquals("The backup arrived damaged (This backup is damaged (part 1: a byte changed).). Press Back up now again.", said)
     }
 
     @Test
@@ -237,8 +243,8 @@ class UsbBackupTest {
             said({ isPlaying = true }),
         )
         assertEquals(
-            "Not restored. This SPOOL-8 can't take a backup that leaves parts out. Update it on the Install page, then restore " +
-                "again. Nothing changed.",
+            "Not restored. This SPOOL-8 can't take a backup that leaves parts out. Press FIRMWARE at the top to update " +
+                "it, then restore again. Nothing changed.",
             said({ isOld = true }, vector("noCard")),
         )
         for ((code, problem) in BackupVectors.problems) {
@@ -255,10 +261,10 @@ class UsbBackupTest {
         for (k in 0 until count) {
             val fm1 = FakeFm1(image)
             val line = FakeLine(fm1).apply { outAfter = k }
-            assertEquals("after $k", BackupVectors.said["save, unplugged"], failure { save(fm1, line) })
+            assertEquals("after $k", asThePageSays("save, unplugged"), failure { save(fm1, line) })
         }
         bank.breaksWith = LineLostException()
-        assertEquals(BackupVectors.said["save, unplugged"], failure { save(FakeFm1(image)) })
+        assertEquals(asThePageSays("save, unplugged"), failure { save(FakeFm1(image)) })
     }
 
     @Test
@@ -267,7 +273,7 @@ class UsbBackupTest {
         for (k in 2 until count) {
             val fm1 = FakeFm1(nothing)
             val line = FakeLine(fm1).apply { outAfter = k }
-            assertEquals("after $k", BackupVectors.said["restore, unplugged"], failure { restore(fm1, standard, line) })
+            assertEquals("after $k", asThePageSays("restore, unplugged"), failure { restore(fm1, standard, line) })
             // (it's asked before the last one, which says that it's done)
             if (k < count - 1) assertArrayEquals(nothing, fm1.image)
         }
@@ -286,7 +292,7 @@ class UsbBackupTest {
             assertEquals(
                 "after $k",
                 if (isWriting) "The FM-1 was disconnected. SPOOL-8 has only a part of it now. Restore it again to finish it."
-                else BackupVectors.said["restore, unplugged"],
+                else asThePageSays("restore, unplugged"),
                 said,
             )
         }
@@ -422,7 +428,7 @@ class UsbBackupTest {
         exchange { steps++ > 50 }
         rig.usb.unplug(FakeUsb.FM1)
         rig.loop.run(10)
-        assertEquals(BackupVectors.said["save, unplugged"], saved!!.exceptionOrNull()!!.message)
+        assertEquals(asThePageSays("save, unplugged"), saved!!.exceptionOrNull()!!.message)
     }
 
     @Test
@@ -432,6 +438,6 @@ class UsbBackupTest {
                 Fm1Frame(0x30, byteArrayOf(0) + le32(0x100000) + le32(16).copyOf(3)).toSysEx()
         }
         val said = failure { atOnce { BackupExchange(line, words).restore(Loom8File.of(image), {}, {}) } }
-        assertEquals(BackupVectors.said["restore, outside"], said)
+        assertEquals(asThePageSays("restore, outside"), said)
     }
 }

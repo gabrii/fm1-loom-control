@@ -113,7 +113,7 @@ internal class FakeFiles : HubFiles {
     override fun isSameProject(one: ByteArray, other: ByteArray): Boolean =
         one.contentEquals(other) && badCopy?.let { it in one.decodeToString() } != true
 
-    override fun fullBackup(name: String, file: ByteArray): NewEntry? = if (file.contentEquals(FULL)) fullEntry(name) else null
+    override fun fullBackup(name: String, file: ByteArray): NewEntry? = if (file.decodeToString().startsWith("full")) fullEntry(name) else null
 }
 
 internal fun fullEntry(name: String) = NewEntry(EntryKind.FULL_BACKUP, name, firmware = "", version = null, edition = null, contents = listOf("1 MB"))
