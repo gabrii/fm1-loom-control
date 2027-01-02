@@ -19,6 +19,7 @@ import com.gabrii.spool8.projects.ProjectsLink
 import com.gabrii.spool8.projects.UsbProjects
 import com.gabrii.spool8.samples.Fm1SampleBank
 import com.gabrii.spool8.session.SpoolSession
+import com.gabrii.spool8.theme.ThemeLibrary
 import com.gabrii.spool8.update.FactorySounds
 import com.gabrii.spool8.update.InstallTools
 import com.gabrii.spool8.update.ReleaseFeed
@@ -85,7 +86,10 @@ class HubParts internal constructor(
         fullRestore ?: NoFullRestore, platform.files, platform.now, updater.state, ProjTalk::newestFormat,
     )
 
-    val hub = SpoolHub(updater, projects, if (fullRestore != null) keeper else WithoutFullRestore(keeper, scope))
+    private val fm1Themes = HubThemes(scope)
+    private val themes = ThemeKeeper(scope, fm1Themes, ThemeLibrary(platform.files, platform.now), platform.exchange)
+
+    val hub = SpoolHub(updater, projects, if (fullRestore != null) keeper else WithoutFullRestore(keeper, scope), themes)
 
     /** Something goes on that an app that is closed would cut off. */
     val isWorking: StateFlow<Boolean> =
@@ -103,6 +107,7 @@ class HubParts internal constructor(
     fun onSession(session: SpoolSession?) {
         session?.setReleases(feed, platform.files)
         fm1.onSession(session)
+        fm1Themes.follow(session?.themes)
     }
 }
 

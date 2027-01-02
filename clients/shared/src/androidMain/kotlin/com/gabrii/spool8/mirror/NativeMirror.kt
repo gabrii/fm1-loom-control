@@ -12,6 +12,7 @@ internal object NativeMirror {
     @JvmStatic external fun feed(core: Long, msg: Int, body: ByteArray): Int
     @JvmStatic external fun frame(core: Long, ms: Int, list: ShortArray): Int
     @JvmStatic external fun ask(core: Long, out: ByteArray): Int
+    @JvmStatic external fun sample(core: Long, page: Int, theme: ByteArray): Int
     @JvmStatic external fun waits(core: Long): Int
 }
 
@@ -25,6 +26,7 @@ private class JniMirrorCore(private val core: Long) : MirrorCore {
     override fun feed(msg: Int, body: ByteArray): MirrorCore.Fed = fedOf(NativeMirror.feed(core, msg, body))
     override fun frame(nowMs: Long): Int = NativeMirror.frame(core, nowMs.toInt(), list)
     override fun ask(): ByteArray? = NativeMirror.ask(core, asked).let { if (it > 0) asked.copyOf(it) else null }
+    override fun sample(page: Int, theme: ByteArray): Boolean = fedOf(NativeMirror.sample(core, page, theme)) == MirrorCore.Fed.RUNNING
     override fun isWaiting(): Boolean = NativeMirror.waits(core) != 0
 }
 

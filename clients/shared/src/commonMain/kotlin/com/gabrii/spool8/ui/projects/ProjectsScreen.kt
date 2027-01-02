@@ -290,7 +290,7 @@ private fun Kept(entry: LibraryEntry, isPicked: Boolean, isNarrow: Boolean, pale
 
 /** One side: its name, and its list under it. */
 @Composable
-private fun Side(name: String, palette: SpoolUiPalette, modifier: Modifier, content: LazyListScope.() -> Unit) {
+internal fun Side(name: String, palette: SpoolUiPalette, modifier: Modifier, content: LazyListScope.() -> Unit) {
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PageHead(name, palette)
         val list = rememberLazyListState()
@@ -322,11 +322,11 @@ private fun Arrows(ways: Ways, isNarrow: Boolean, palette: SpoolUiPalette, onCop
     }
 }
 
-private val GLYPH = 17.dp
-private val LABEL = 17.sp
+internal val GLYPH = 17.dp
+internal val LABEL = 17.sp
 
 @Composable
-private fun Way(
+internal fun Way(
     label: String,
     glyph: WayGlyph,
     toLeft: Boolean,

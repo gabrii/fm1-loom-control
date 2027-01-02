@@ -36,4 +36,11 @@ FN(jint, ask)(JNIEnv *e, jclass c, jlong at, jbyteArray out)
     (*e)->SetByteArrayRegion(e, out, 0, n, (const jbyte *)b);
     return (void)c, n;
 }
+FN(jint, sample)(JNIEnv *e, jclass c, jlong at, jint page, jbyteArray theme)
+{
+    jbyte b[48] = {0};
+    const jsize n = (*e)->GetArrayLength(e, theme);
+    (*e)->GetByteArrayRegion(e, theme, 0, n < (jsize)sizeof b ? n : (jsize)sizeof b, b);
+    return (void)c, CORE(at)->sample(page, (const uint8_t *)b);
+}
 FN(jint, waits)(JNIEnv *e, jclass c, jlong at) { return (void)e, (void)c, CORE(at)->waits(); }

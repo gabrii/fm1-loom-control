@@ -33,7 +33,7 @@ class ThemeSlotsTest {
 
     /** The slots that were asked for since. */
     private fun asked(): List<Int> =
-        transport.drainLcpCommands().filter { it[5].toInt() == LcpConstants.CMD_THEME }.map { it[7] - LcpConstants.THEME_READ }
+        transport.drainLcpCommands().filter { it[5].toInt() == LcpConstants.CMD_THEME }.map { it[7] - LcpConstants.THEME_READ }.filter { it >= 0 }
 
     /** [ms] of ticks from [from] on, on a link that stays up, and what was asked for. */
     private fun run(from: Long, ms: Long): List<Int> {
@@ -206,13 +206,14 @@ class ThemeSlotsTest {
         link(CAPS, 1000L)
         engine.onFm1MidiMessage(said(2, Themes.TAPE_DECK.theme), 1100L)
         trackInfos(Themes.BLUEPRINT.theme, 1110L)
-        engine.updateConfig(SpoolConfig(displayTheme = Themes.BLUEPRINT.id), 1120L)
+        engine.updateConfig(SpoolConfig(displayTheme = Themes.BLUEPRINT), 1120L)
         assertEquals(Themes.BLUEPRINT.theme, shown)
         assertEquals(Themes.BLUEPRINT.theme.pads, trackPads())
-        engine.updateConfig(SpoolConfig(displayTheme = Themes.POUNAMU.id), 1130L)
+        // (its tracks too, which the FM-1 has in its own theme's inks)
+        engine.updateConfig(SpoolConfig(displayTheme = Themes.POUNAMU), 1130L)
         assertEquals(POUNAMU, shown)
-        engine.updateConfig(SpoolConfig(displayTheme = "one that was removed"), 1140L)
-        assertEquals(Themes.TAPE_DECK.theme, shown)
+        assertEquals(POUNAMU.pads, trackPads())
+        assertEquals(POUNAMU.ink, engine.buildUiState().tracks.map { it.inkRgb })
         engine.updateConfig(SpoolConfig(displayTheme = null), 1150L)
         assertEquals(Themes.TAPE_DECK.theme, shown)
     }
@@ -226,9 +227,9 @@ class DisplayThemeTest {
     @Test
     fun anEarlierAppsNumberIsRead() {
         assertNull(config.load().displayTheme)
-        for ((number, id) in listOf(-1 to null, 0 to "tape_deck", 1 to "blueprint", 2 to "bw", 3 to null, 99 to null)) {
+        for ((number, its) in listOf(-1 to null, 0 to Themes.TAPE_DECK, 1 to Themes.BLUEPRINT, 2 to Themes.BW, 3 to null, 99 to null)) {
             store.values["theme_override"] = number
-            assertEquals(id, config.load().displayTheme, "$number")
+            assertEquals(its, config.load().displayTheme, "$number")
         }
     }
 
@@ -236,9 +237,18 @@ class DisplayThemeTest {
     @Test
     fun aThemeOfAnyIdIsKept() {
         store.values["theme_override"] = 1
-        for (id in listOf("pounamu", "a theme of the library's", null, "bw", null)) {
-            config.save(config.load().copy(displayTheme = id))
-            assertEquals(id, config.load().displayTheme)
+        for (its in listOf(AppTheme("pounamu", POUNAMU), AppTheme("a theme of the library's", Themes.BW.theme), null, Themes.BW, null)) {
+            config.save(config.load().copy(displayTheme = its))
+            assertEquals(its, config.load().displayTheme)
         }
+    }
+
+    /** As of an app that kept no colors: then it follows the FM-1. */
+    @Test
+    fun aThemeWithoutItsColorsIsNone() {
+        store.values["display_theme"] = "a theme of the library's"
+        assertNull(config.load().displayTheme)
+        store.values["display_theme_colors"] = "no colors"
+        assertNull(config.load().displayTheme)
     }
 }

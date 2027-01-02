@@ -60,7 +60,7 @@ object Themes {
     /** What the app has from the start. Not all of it stays as it is ([originals]). */
     val shipped: List<AppTheme> = originals + POUNAMU
 
-    fun find(id: String?): AppTheme? = shipped.firstOrNull { it.id == id }
+    fun original(id: String?): AppTheme? = originals.firstOrNull { it.id == id }
 
     /** The APC's colors picked by hand for the originals' inks, or null for other inks. */
     internal fun pickedPads(theme: FmTheme): List<Int>? = PICKED_PADS[theme.ink]

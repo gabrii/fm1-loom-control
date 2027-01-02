@@ -25,6 +25,12 @@ int mir_left(void);                                  /* in a browser, where a fr
 int mir_waits(void);                                 /* a bit each band still waiting for its values */
 int mir_build(void);                                 /* the build number of the firmware these pages are of (app.h SPOOL_BUILD) */
 
+/* A made-up song on one of MIR_SAMPLES pages in a theme: th has its 24 words, low byte first (as LCP_MSG_THEME's). No FM-1
+ * is needed, and what one sent is forgotten, as with mir_reset, which ends it. The next mir_frame has it, whole; mir_ask has
+ * nothing to ask */
+enum { MIR_SAMPLES = 3 };
+int mir_sample(int pg, const uint8_t *th);           /* -> the state */
+
 /* the same as a table: an app has the firmware's two editions (mir_std, mir_card), whose functions are called the same */
 typedef struct {
     void (*reset)(void);
@@ -34,5 +40,6 @@ typedef struct {
     int (*ask)(uint8_t *out);
     int (*waits)(void);
     int build;
+    int (*sample)(int pg, const uint8_t *th);
 } mir_core_t;
 extern const mir_core_t mir_std, mir_card;
