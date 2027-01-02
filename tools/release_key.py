@@ -17,8 +17,9 @@ P-256 with SHA-256. Its private half is in this Mac's login keychain, its public
 Signing asks for no password and shows no window while the Mac is unlocked. That is also the risk: any program that runs as you on
 this Mac can read the key then. The copy is as good as the key. Nothing here ever shows the private half on the screen.
 
-Who has the key can make a list of releases that the apps take, but still has to get it onto the site, or between the site and a phone.
-So when it may have got out: make another, put its line in RELEASE_KEYS in the old one's place, publish the apps, and sign with both
+Who has the key can make a list of releases that the apps take, but still has to get it onto the site, or between the site and a phone. A
+program on this Mac may do that too, as gh is signed in here: the key guards against whoever gets hold of the site or the network, not of
+this Mac. When it may have got out: make another, put its line in RELEASE_KEYS in the old one's place, publish the apps, and sign with both
 (--also) until the old apps are gone. To replace one that is only lost or old, leave both lines in until then.
 
 Needs openssl (the Mac's own does) and, for the keychain, a Mac."""

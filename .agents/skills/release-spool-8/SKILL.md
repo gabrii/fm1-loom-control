@@ -46,8 +46,8 @@ tools/release_key.py make /Volumes/STICK/spool-8-key.pem   # into the login keyc
 
 It prints a line: put it in `RELEASE_KEYS` in `clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Signature.kt` and commit that (it is the
 public half). From then on signing asks nothing while the Mac is unlocked. In plain words, the risk: any program that runs as the user on this
-Mac, an agent's too, can read the key and sign with it. It can't put anything on the site with it alone. `tools/release_key.py --help` says what to do when the key is
-lost, or may have got out. Never print or read the private half, in a terminal or in a file.
+Mac, an agent's too, can read the key and sign with it, and push to the site as `gh` is signed in. So the key guards against whoever gets hold of
+the site or the network, not of this Mac. `tools/release_key.py --help` says what to do when the key is lost, or may have got out. Never print or read the private half, in a terminal or in a file.
 
 Until `RELEASE_KEYS` has a key the apps would take a list that isn't signed, so none may be published: `tools/release_key.py apps` says so, and
 `tools/publish_installer.sh`, which has the app for a browser in it, stops there.
