@@ -13,33 +13,41 @@ import com.gabrii.spool8.midi.MidiPortDesc
 import com.gabrii.spool8.midi.MidiSender
 import com.gabrii.spool8.midi.MidiSystem
 import com.gabrii.spool8.session.SpoolSession
+import kotlinx.coroutines.channels.Channel
 
 /** A loop whose time goes on only in [run]. */
 internal class FakeLoop : EngineLoop {
-    private class Due(val at: Long, val order: Int, val task: LoopTask?, val block: () -> Unit)
+    private class Due(val at: Long, val task: LoopTask?, val block: () -> Unit)
 
+    /** What was posted and not seen by the test's thread yet: on the iPhone the mirror's core is loaded on another one. */
+    private val posted = Channel<Due>(Channel.UNLIMITED)
     private val waiting = mutableListOf<Due>()
-    private var order = 0
     private var now = 1_000L
 
     override fun nowMs(): Long = now
     override fun post(block: () -> Unit) {
-        waiting.add(Due(now, order++, null, block))
+        posted.trySend(Due(now, null, block))
     }
 
     override fun postDelayed(task: LoopTask, delayMs: Long) {
-        waiting.add(Due(now + delayMs, order++, task, task.run))
+        posted.trySend(Due(now + delayMs, task, task.run))
     }
 
     override fun cancel(task: LoopTask) {
+        collect()
         waiting.removeAll { it.task === task }
     }
 
-    /** Everything due in the next [ms], in its order. */
+    private fun collect() {
+        while (true) waiting += posted.tryReceive().getOrNull() ?: return
+    }
+
+    /** Everything due in the next [ms], by its time, and in the order it was posted in. */
     fun run(ms: Long = 0L) {
         val end = now + ms
         while (true) {
-            val next = waiting.filter { it.at <= end }.minWithOrNull(compareBy({ it.at }, { it.order })) ?: break
+            collect()
+            val next = waiting.filter { it.at <= end }.minByOrNull { it.at } ?: break
             waiting.remove(next)
             now = maxOf(now, next.at)
             next.block()
