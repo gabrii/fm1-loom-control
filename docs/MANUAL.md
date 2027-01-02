@@ -412,7 +412,7 @@ Turn it all the way up to PAT to follow the pattern's length again. A sound can'
 
 ### Live
 
-Hold **REC** and press **PLAY**. The pattern starts from step 1, and what you play is written onto its steps. Press **PLAY** to stop.
+Hold **REC** and press **PLAY**, or tap **REC** and then press **PLAY**. The pattern starts from step 1, and what you play is written onto its steps. Press **PLAY** to stop.
 
 If the pattern is already playing, tap **REC** to start recording and tap it again to stop. To record only for a moment, hold **REC** while you play.
 
@@ -422,7 +422,7 @@ While you record, the knobs you turn on a sound page are recorded too, as locks 
 
 With the song stopped, tap **REC** on Steps. A red cursor shows where the next note goes. Play a note or chord, up to eight notes, to write it. On a melodic track, keep it held and tap **OCT+** to tie it through the next step without writing another attack. Tap again for each extra step. Release the last key to move to the next entry.
 
-With no key held, press **OCT+** to skip a step or **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish.
+With no key held, press **OCT+** to skip a step or **OCT−** to go back. Hold **REC** while you press them to clear a step as well. Tap **REC** to finish. If you press **PLAY** while the cursor is showing, live recording starts, so tap **REC** first when you only want to listen.
 
 ### The record settings
 
@@ -487,7 +487,7 @@ To use a mod envelope, press **SEL**, choose MOD ENV 1 under "knobs", and set TA
 
 ### The LFO
 
-Press **LFO** and turn **KNOB 1** to choose a type. Its last knobs are on the second page.
+Press **LFO** and turn **KNOB 1** to choose a type. Its last knobs are on the second page, LFO (More).
 
 | Type | What it's for |
 | --- | --- |
@@ -683,7 +683,7 @@ Every key can use any of these 30 models. Choose one with MODEL on the Sound pag
 | hat | pitch, length, metal, focus |
 | clap | tone, length, spread, tail |
 | shaker | color, length, swell, return |
-| tambourine | tone, length, jingle, hiss |
+| tamb (tambourine) | tone, length, jingle, hiss |
 | string | pitch, length, bright, pluck |
 | conga | pitch, length, slide, drive |
 | tom | pitch, length, sweep, rate |
@@ -824,7 +824,7 @@ The mix     Master EQ > Master FX > compressor > pump > Master Filter > limiter
 | --- | --- | --- |
 | Insert 1 and Insert 2 | Press **FX**, then turn **SELECT** once for the second | One track's own effects |
 | Sends | Press **FX** and turn **SELECT** twice | How much of the track goes to FX 1 and FX 2 |
-| FX 1 and FX 2 | Press **GLO** until you see Mix, then turn **SELECT** once or twice | Two effects that all the tracks share |
+| Send FX 1 and Send FX 2 | Press **GLO** until you see Mix, then turn **SELECT** once or twice | Two effects that all the tracks share |
 | Master FX | Press **GLO** until you see Mix, then turn **SELECT** four times | One effect on everything |
 
 Turn **PRESETS** to choose an effect. **KNOB 1** to **KNOB 3** shape it, and **KNOB 4** sets how much you hear. On a track, the mix starts at 100 %, so turn it down on a delay or a reverb, or use the sends. A new project has a delay on FX 1 and a reverb on FX 2.
@@ -888,9 +888,9 @@ Delays, reverbs, choruses, lofi and rumble share one pool of memory. When there 
 
 ## Players
 
-A player changes what a track does with the notes you hold or write. Press **ARP** and turn **KNOB 1** to choose arp, strum, hold or random. The player's other pages are further along **SELECT**, after [Chords](#chords) and [Weave](#weave).
+A player changes what a track does with the notes you hold or write. Press **ARP** and turn **KNOB 1** to choose arp, strum, hold, random, echo or harmony. The player's other pages are further along **SELECT**, after [Chords](#chords) and [Weave](#weave).
 
-Players work on a synth track's steps as well as its keys. Give a step a chord and a long length, and the arp plays it.
+A kit's drums have [players of their own](#a-drums-player). Players work on a synth track's steps as well as its keys. Give a step a chord and a long length, and the arp plays it.
 
 A step with a Player lock uses the track's settings when it has the same Player as the track. If it selects a
 different Player, its unset controls use that Player's defaults. For example, an ARP locked onto a step on a track
@@ -914,7 +914,7 @@ diverge  E G C E G C E G C E G C
 
 Converge works from the outside in and diverge from the middle out, which shows best with four or more notes. There are two more. "played" keeps the order you pressed the keys, and "random" has none. A step remembers that order for up to four notes; with five or more, "played" goes from the lowest up. RATE sets the speed, and RANGE repeats the notes over up to four octaves.
 
-On Players 2, GATE sets how short the notes are, and STYLE changes the order within the pattern:
+On Players (More), GATE sets how short the notes are, and STYLE changes the order within the pattern:
 
 ```steps
 #         1 2 3 4 5 6 7 8 9 10 11 12
@@ -967,6 +967,57 @@ Random makes up a phrase and repeats it. The steps you've written say when it ca
 
 To choose its notes, go to Steps, hold a step and press **SEQ**. The keys then switch notes on and off for this pattern. If you choose none, it uses all twelve.
 
+### Echo
+
+Echo repeats each note, quieter each time. It repeats the note itself, so the repeats go through the filter and the effects like any other note, and a MIDI track sends them too.
+
+- TIMES is how many repeats, from 1 to 16.
+- EVERY is the time between them, from a 1/32 to a 1/2.
+- FADE is how much quieter each one is. At 0 %, they are all as loud as the note.
+- PITCH moves each repeat up or down from the one before, by up to 24 semitones.
+- SPEED brings the repeats closer together, or spreads them out.
+- GATE is how long each repeat is, as a part of the time between them.
+- CHANCE is how likely each one is to play.
+
+TIMES, EVERY and FADE are on the first page, and the rest on Players (More):
+
+```steps
+#          1  2 3  4 5  6 7  8
+C, 1/8     C4 . C4 . C4 . C4 .
+pitch +3   C4 . D#4 . F#4 . A4 .
+```
+
+### Harmony
+
+Harmony adds up to three notes to each one you play or write. NOTE 1, NOTE 2 and NOTE 3 each choose how far from yours: a 3rd up to a 10th above, a 3rd to an octave below, or off. The notes are in the conductor's key and scale. LEVEL, on Players (More), sets how loud they are.
+
+```notes
+             C         | D         | E
+3rd, 5th     C4 E4 G4  | D4 F4 A4  | E4 G4 B4
+```
+
+A mono sound plays one note at a time, so it keeps your melody and adds nothing. Set MODE on the Notes page to poly to hear the harmony.
+
+### A player for one step
+
+Hold a step and turn to the Players page, and **KNOB 1** gives that step a player of its own. One note in a line can echo while the rest play dry, or one can have a harmony. The step's other knobs there are its own too.
+
+### A drum's player
+
+On a kit, each drum has a player of its own. Press **ARP**, choose the drum with a black key, and turn **KNOB 1**. It adds hits on the steps the drum leaves empty, in every pattern of the track, and never writes them into the steps.
+
+Ghost plays quiet hits between the drum's own. They fall in the same places every time, and a drum with no hits gets none.
+
+- AMOUNT is how many of the free places get one. Above 0 %, there is always at least one.
+- LEVEL is how loud they are, as a part of the drum's own hits.
+- WHERE is all of the gaps, only the step before or after a hit, or only the offbeats.
+
+Fill plays extra hits before a bar line, louder toward it. It works on a drum with no hits too, so a tom can play only the fills.
+
+- EVERY is how often: every 1, 2, 4, 8 or 16 bars, or before the scene changes.
+- LENGTH is how long it is, from one beat to a bar.
+- DENSITY is how many of its sixteenths get a hit.
+
 ## Chords
 
 A set of chords puts eight that go together on the first 8 keys, F to C, five white and three black. One finger then plays a whole chord, and the keys after them play notes as usual.
@@ -1014,7 +1065,7 @@ Your chords move with the key too, and they are saved with the project.
 
 Turn **ALGORITHM** to COND and press **ARP**: Chords is the first page there. Choose a set with **KNOB 1**. Each of the first 8 keys now sets the chord for every track that follows, and it stays until you press another or COND's own steps play one.
 
-COND has no sound of its own. Start a pattern to hear the tracks move, or choose a track with **KNOB 4** (HEAR) to hear each chord as you press it.
+COND has no sound of its own. Start a pattern to hear the tracks move, or choose a track with **KNOB 4** (HEAR): it plays each chord as you press it, and the ones on COND's own steps.
 
 What a track makes of the chord is up to its [FOLLOWS COND](#how-a-track-follows):
 
@@ -1153,7 +1204,7 @@ A throw is an effect you hold for a moment, such as a stutter or a drum build. W
 Press **FX** on any track and turn **SELECT** to Throws. The next time you press **FX**, it opens Throws again. The lower octave works on the drums and the upper one on the melodic tracks. These are the keys of each octave:
 
 ```keys
-white   mute | stutter | repeat | echo | build | floor | jumble
+white   mute | stutter | repeat | fade | build | floor | jumble
 black   warble | pan | octave | chop | ring
 ```
 
@@ -1162,7 +1213,7 @@ black   warble | pan | octave | chop | ring
 | mute | Silence |
 | stutter | A fast loop |
 | repeat | A slower loop |
-| echo | A loop that fades |
+| fade | A loop that fades |
 | build | A fill that builds up |
 | floor | Four on the floor |
 | jumble | Shuffles the pattern |
@@ -1193,7 +1244,7 @@ Press **HOME** for Arrange. Each row is a track with its pattern, and the white 
 - Hold a key for a second to clear its scene.
 - Press **OCT+** for scenes 17 to 32.
 
-Press black keys 1 to 8 to mute tracks in this scene. Keys 9, 10 and 11 mute the conductor, the throws and the MOD track. To mute one sound of a kit, hold the kit's black key and press white keys 1 to 11. While you hold it, each white key blinks off as its sound plays. Mutes here belong to the scene and stop the notes. The mixer has [mutes of its own](#mutes-and-solo), which stay put when the scene changes.
+Press black keys 1 to 8 to mute tracks in this scene. Keys 9, 10 and 11 mute the conductor, the throws and the MOD track. To mute one sound of a kit, hold the kit's black key and press white keys 1 to 11. While you hold it, each white key blinks off as its sound plays. If you let go without pressing one, the whole kit mutes. To leave it as it was, press white key 16 first. Mutes here belong to the scene and stop the notes. The mixer has [mutes of its own](#mutes-and-solo), which stay put when the scene changes.
 
 **KNOB 4** sets the pattern of the track you've chosen. Below 1 it shows "-", and the track doesn't play in this scene.
 
@@ -1311,12 +1362,12 @@ Turn **SELECT** past Mix for these pages:
 
 | Page | Knobs |
 | --- | --- |
-| FX 1, FX 2 | [The two shared effects](#effects) |
+| Send FX 1, Send FX 2 | [The two shared effects](#effects) |
 | Master EQ | Low, mid, high and drive. Drive makes the mix louder and denser |
 | Master FX | One effect on the whole mix |
 | Master Filter | A DJ filter for the drums, one for the other tracks, one for the mix, and their resonance |
 | Master Out | The level of the drums, the level of the other tracks, the compressor and the pump |
-| LFO | [An LFO shared by several tracks](#the-shared-lfo) |
+| Shared LFO | [An LFO shared by several tracks](#the-shared-lfo) |
 
 Turn a master filter to the left to take away the highs, or to the right to take away the lows. In the middle it's off.
 
@@ -1365,6 +1416,8 @@ You can load packs and share your own on [the presets page](https://charlesvesta
 Save first, then connect the FM-1 by USB and open [the backup page](https://charlesvestal.github.io/fm1-loom/backup/) in Chrome or Edge. A backup has your three projects, presets, kits and samples.
 
 Restoring replaces all of them. LOOM-8 asks on its screen before it starts. Press **SEL** for yes or **HOME** for no.
+
+A backup isn't a copy of the whole FM-1, and the backup page can't save what M-VAVE's own firmware or any other keeps. To keep that before you install LOOM-8, save the FM-1's whole memory with [M-Flasher for the web](https://jvitkauskas.github.io/m-apps/flasher/web/), still a beta, or the better tested [M-Flasher for computers](https://github.com/tidelands/m-flasher).
 
 You can also save one project by itself: choose it next to Save. To restore only one, open its file or a whole backup, then pick the project and the slot it goes to. Everything else on the FM-1 stays as it is. A project's file doesn't hold its samples, but the page names the ones it plays. On LOOM-8 SD, this works for projects 1 to 3.
 
@@ -1553,7 +1606,7 @@ This works in both versions. Set USB PORT to host (in LOOM-8 SD, also set CARD t
 
 ### Back up the card
 
-The backup page saves projects 1 to 3, your presets and your kits. Projects 4 to 16 and your samples are only on the card, so copy its `FM1` and `samples` folders to your computer as well.
+The backup page saves projects 1 to 3, your presets and your kits. Projects 4 to 16 and your samples are only on the card, so copy its `FM1` and `samples` folders to your computer as well. LOOM-8's own folder is `FM1/FM-1_16`. The file `IDENT.TXT` in it says so.
 
 ## Cheat sheet
 
@@ -1627,8 +1680,8 @@ Turn **SELECT** to go from one page to the next, in this order.
 | | Sound | model, random, pan, volume |
 | | Sends | to FX 1, to FX 2 |
 | **EDIT**, COND | Engine | key, scale, hear, snap |
-| | Routing | black keys choose which tracks follow |
-| | Follow | the track the chords come from |
+| | Routing | black keys choose which tracks follow, white keys play chords |
+| | Follow | black keys choose the track the chords come from, white keys play chords |
 | **EDIT**, THROW | Throws | latch, drum filter, melodic filter, mix filter |
 | **ENV** | Amp Env | attack, decay, sustain, release |
 | | Filter | cutoff, resonance, envelope, key tracking |
@@ -1641,26 +1694,28 @@ Turn **SELECT** to go from one page to the next, in this order.
 | | Filter | cutoff, resonance, envelope, drive |
 | | Filter Env | attack, decay, envelope |
 | | Kit Filter | low cut, compression, drive, high cut |
-| **LFO** | LFO, LFO 2 | type, then the type's own |
+| **LFO** | LFO, LFO (More) | type, then the type's own |
 | **FX** | Insert 1, Insert 2 | the effect's three, mix |
 | | Sends | to FX 1, to FX 2, pan, level |
 | | Throws | latch, drum filter, melodic filter, mix filter |
 | **ARP** | Players | player, then its own |
 | | Chords (synth tracks, but not with random) | set, root, type, inversion |
 | | Weave | from, pattern, keep, plays |
-| | Players 2 and up | the rest of the player's knobs |
+| | Players (More), Hold, Octaves | the rest of the player's knobs |
 | **ARP**, COND | Chords | set, root, type, hear |
 | | Weave | from, pattern, keep, plays |
 | **GLO** | Mix | to FX 1, to FX 2, pan, level |
-| | FX 1, FX 2 | the effect's three, return |
+| | Send FX 1, Send FX 2 | the effect's three, return |
 | | Master EQ | low, mid, high, drive |
 | | Master FX | the effect's three, mix |
 | | Master Filter | drums, melodic, mix, resonance |
 | | Master Out | drums, melodic, compressor, pump |
-| | LFO | shape, rate, amount, target |
+| | Shared LFO | shape, rate, amount, target |
 | | Voices (LOOM-8 SD) | none |
 
-"Hear", on the conductor, makes another track play the chords you play on the conductor's keys, so you hear them.
+"Hear", on the conductor, chooses a track to play the conductor's chords, both the ones you play on its keys and the ones on its steps. They play as you wrote them, through the track's player. The track's own steps still follow the chords. Chords you record go on the conductor's steps only, and a muted track stays silent.
+
+With "hear" set, the scale also plays once on that track when you stop turning KEY or SCALE. AUDITION in [the settings](#settings) says when.
 
 ### Trick values
 
@@ -1702,8 +1757,8 @@ Press **GLO**, press **SEL** and choose SETTINGS. These belong to the FM-1, so t
 | LARGE TYPE | on, **off** | Bigger text |
 | SHOW MODULATION | **on**, off | Shows what LFOs and envelopes do to the knobs |
 | AUTOSAVE | **on**, off | Saves by itself when you stop |
-| LOOP THROWS | **back in time**, where it left | Where a track goes after a stutter, a repeat or an echo |
-| AUDITION | off, **when stopped**, on | Plays a sample as you browse |
+| LOOP THROWS | **back in time**, where it left | Where a track goes after a stutter, a repeat or a fade |
+| AUDITION | off, **when stopped**, on | Plays a sample as you browse, and the conductor's scale as you choose its key or scale |
 
 ### MIDI CCs
 

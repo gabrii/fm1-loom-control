@@ -380,7 +380,7 @@ static void ctl_emit_hello_reply(uint32_t to, uint8_t req)
 {
     int kt = ctl_kit_trk(inst_trk());
     uint8_t kn0 = kt >= 0 ? (uint8_t)(kit_note0(proj.trk[kt].par) & 0x7Fu) : KIT_NOTE0;
-    uint8_t rep[12] = {req, LCP_VER, 0u, 47u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
+    uint8_t rep[12] = {req, LCP_VER, 0u, 48u, CTL_CAPS_SUP & 0x7Fu, CTL_CAPS_SUP >> 7,
                        NTRK, NSCENE, kn0, ctl.proj_gen, proj_slot < NPROJ ? proj_slot : LCP_NONE_7, ctl.rev};
     ctl_emit(to, LCP_MSG_HELLO_REPLY, rep, 12u, 0);
 }
@@ -2076,7 +2076,7 @@ __attribute__((noinline)) static void ctl_rx(const uint8_t *p, uint32_t n, uint3
         else if (!playing()) {
             if (m == 1) {
                 seq.song_on = 0;
-                if (ui.rec_armed) { ui.rec_armed = 0; if (count_in()) ctl_rec_start_play(); }
+                if (ui.rec_armed) { ui.rec_armed = 0; ctl_rec_start_play(); }
             }
             engine_transport(m == 2 ? 2 : 3);
         }

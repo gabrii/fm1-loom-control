@@ -18,6 +18,7 @@ internal class WebMidiDevice(val key: String, val name: String, val manufacturer
         id = id,
         name = name,
         manufacturer = manufacturer,
+        isUsb = !isBluetooth(name),
         ports = inputs.mapIndexed { n, p -> MidiPortDesc(n, isOutput = false, name = p.name) } +
             outputs.mapIndexed { n, p -> MidiPortDesc(n, isOutput = true, name = p.name) },
     )
@@ -25,10 +26,13 @@ internal class WebMidiDevice(val key: String, val name: String, val manufacturer
     companion object {
         /**
          * The APC's two ports are one device whatever a computer calls them ("APC Key 25 mk2 Control" on a Mac,
-         * "MIDIIN2 (APC Key 25 mk2)" on Windows, "APC Key 25 mk2 MIDI 2" on Linux), and so are the FM-1's. Others go by their name.
+         * "MIDIIN2 (APC Key 25 mk2)" on Windows, "APC Key 25 mk2 MIDI 2" on Linux), and so are the FM-1's. Others go by their name,
+         * and so does an FM-1 that the computer itself has on Bluetooth ("FM1-112D Bluetooth", which a Mac lists before the
+         * cable's): it takes no update and no backup.
          */
         fun of(ports: List<WebMidiPort>): List<WebMidiDevice> = ports.groupBy { port ->
             when {
+                isBluetooth(port.name) -> plainName(port.name)
                 UsbMidiBridge.matchesApcDescriptor(null, null, port.name, null, port.manufacturer) -> "apc"
                 UsbMidiBridge.matchesFm1Descriptor(null, null, port.name, null, port.manufacturer) -> "fm1"
                 else -> plainName(port.name)
@@ -36,6 +40,8 @@ internal class WebMidiDevice(val key: String, val name: String, val manufacturer
         }.map { (key, all) ->
             WebMidiDevice(key, plainName(all.minBy { numberOf(it.name) }.name), all.first().manufacturer, all)
         }
+
+        private fun isBluetooth(name: String) = name.contains("bluetooth", ignoreCase = true)
 
         private val WINDOWS = Regex("""^MIDI(?:IN|OUT)(\d+) \((.*)\)$""")
         private val LINUX = Regex("""^(.*) MIDI (\d+)$""")

@@ -1587,6 +1587,7 @@ static __attribute__((noinline)) void do_lofi(efx_lofi_t *f, int16_t *cho, int32
         ol[i] += v;
     }
     f->out1 = fm_flush(out1);
+    d[0] = lt;                                /* (m is 1 at least; gcc cannot tell) */
     for (i = 0; i < m; i++)
         d[i] = lt += dlt;
     cho_tap(r, d, m, cho, len - 1, f->w);
@@ -2124,9 +2125,11 @@ static void do_spu(efx_reverb_t *f, const float *pc, const float *x, float *ol, 
 #define LU_T EFX_LU_T
 _Static_assert(LU_T == SUB / 2, "efx.h EFX_LU_T: a call's ticks");
 static inline float lu_get(const int16_t *p) { return (float)*p; }
-static inline int32_t lu_put(int16_t *p, float v)
+static inline int32_t lu_put(int16_t *p, float v)   /* (rounded a little, 0.2 of a step: 3 dB less grain than cut towards 0.
+                                                  * No more: from 0.25 a value of a step or two comes back round the
+                                                  * allpasses as itself, and a tail never ends) */
 {
-    int32_t k = (int32_t)v;
+    int32_t k = (int32_t)(v < 0.0f ? v - 0.2f : v + 0.2f);
     k = k > 32767 ? 32767 : k < -32768 ? -32768 : k;
     *p = (int16_t)k;
     return k;
@@ -2230,7 +2233,14 @@ static __attribute__((noinline)) float lu_rdl(const int16_t *w, uint32_t n, uint
 }
 #define LU_DS 5.6e-5f                            /* the size's glide a tick: its longest line a quarter sample (a turn
                                                   * a warp of its tail, a few cents; the whole range in 0.6 s) */
-#define LU_WR(l, v) (wz |= lu_put(w + spu_at(n, b, off[l]), (v)))
+static inline int32_t lu_cut(int16_t *p, float v)   /* (lu_put, but cut towards 0: as it always was on its way) */
+{
+    int32_t k = (int32_t)v;
+    k = k > 32767 ? 32767 : k < -32768 ? -32768 : k;
+    *p = (int16_t)k;
+    return k;
+}
+#define LU_WR(l, v) (wz |= lu_cut(w + spu_at(n, b, off[l]), (v)))
 #define LU_RL(l) lu_rdl(w, n, b, off[l], lf[l])
 #define LU_TAP(t) lu_rdl(w, n, b, off[LU_TAPS[t].line], (float)LU_TAPS[t].k * sc)
 #define LU_AP(l, g, x)                                                                        \
@@ -2636,9 +2646,11 @@ static void ins_nums(float *p, int ef, const float *kn, const uint8_t *xt)   /* 
 #define DL_WET 1.26f                             /* a track's delay's echoes made up (+2 dB: as loud as the dry on a
                                                   * held sound at its defaults) */
 #define RVI_WET 1.12f                            /* its reverb's (+1 dB) */
-#define RVI_IN 0.125f                            /* lush's and the PSX modes' input here, made up after: their lines
+#define RVI_IN 0.0625f                           /* lush's and the PSX modes' input here, made up after: their lines
                                                   * clip at 1, and a slot has the track before its volume, chords at 2 and
-                                                  * more (the plate's lines hold 2 and its combs take less: as it was) */
+                                                  * more (1/8 until 0.47: it clipped on loud chords, #183; the plate's
+                                                  * lines hold 16: as it was) */
+#define RVI_HALF 0.03125f                        /* PSX half echo's: its lines ring twice as loud as the others' */
 #define CHO_WET 1.19f                            /* its chorus's (+1.5 dB) */
 #define BIG_GLIDE 0.07f                          /* (fx.c's GLIDE: a block's share, ~10 ms) */
 /* a side at a time, a sample a turn: loops short enough for the CPU's own, with no jump back */
@@ -2772,8 +2784,9 @@ static __attribute__((noinline)) void big_run(int ef, efx_ins_t *st, int16_t *me
                                                   * memory's; none said: the longest) */
     const int mode = dl ? (int)dlen : xt[0] >= NRV ? RV_PLATE : xt[0];
     const uint8_t k[4] = {(uint8_t)kn[0], dl ? xt[0] : (uint8_t)kn[1], (uint8_t)kn[dl ? 1 : 2], dl ? (uint8_t)kn[2] : xt[1]};
-    const float mx = (float)mix * (1.0f / 127.0f), mu = mix_up(mx), in = dl || mode == RV_PLATE ? 0.5f : 0.5f * RVI_IN,
-                wu = dl ? DL_WET : mode == RV_PLATE ? RVI_WET : RVI_WET / RVI_IN;
+    const float mx = (float)mix * (1.0f / 127.0f), mu = mix_up(mx),
+                rg = mode == RV_HALF_ECHO ? RVI_HALF : RVI_IN, in = dl || mode == RV_PLATE ? 0.5f : 0.5f * rg,
+                wu = dl ? DL_WET : mode == RV_PLATE ? RVI_WET : mode == RV_HALF_ECHO ? RVI_WET / RVI_HALF : RVI_WET / RVI_IN;
     float shm = 0.0f;
     if (!hold) {
         efx_nums(g->pt, &shm, ef, mode, k, bpm, dl ? xt[2] : 0, dl ? xt[3] : 0);
@@ -3058,7 +3071,8 @@ static __attribute__((noinline)) void ins_juno(float *z, float *php, int16_t *ln
                                                float *br, uint32_t n)
 {
     static const float JR[3] = {0.513f, 0.863f, 9.75f}, JD0[3] = {3.505f, 3.505f, 3.5f}, JDM[3] = {1.845f, 1.845f, 0.2f};
-    const int jm = (int)kn[0] % 3;
+    const int k = (int)kn[0], jm = k - 3 * (k * 171 >> 9);   /* k % 3 (k: 0..127), without the 64-bit multiply the compiler
+                                              * makes of it beside a load (felucca-bsp docs/CPU.md) */
     const float dph = JR[jm] * INV_SR;
     const float d0 = JD0[jm] * 0.001f * EFX_SR, dm = JDM[jm] * 0.001f * EFX_SR;
     const float kt = efx_op_coef(3000.0f + 9000.0f * (kn[1] * (1.0f / 127.0f))), mu = mix_up(mx);
@@ -3086,8 +3100,10 @@ static __attribute__((noinline)) void ins_juno(float *z, float *php, int16_t *ln
                 float fl, fr;
                 pl += pl < 0.0f ? (float)EFX_INS_N : 0.0f;
                 pr += pr < 0.0f ? (float)EFX_INS_N : 0.0f;
-                il = (int)pl & (EFX_INS_N - 1), ir = (int)pr & (EFX_INS_N - 1);   /* (just below 0 and the line added: its length, by rounding) */
+                il = (int)pl, ir = (int)pr;
                 fl = pl - (float)il, fr = pr - (float)ir;
+                il &= EFX_INS_N - 1, ir &= EFX_INS_N - 1;   /* (just below 0 and the line added: its length, by rounding;
+                                              * after the fractions, which are from the unwrapped places) */
                 yl = ((float)ln[il] + ((float)ln[(il + 1) & (EFX_INS_N - 1)] - (float)ln[il]) * fl) * (1.0f / 8192.0f);
                 yr = ((float)ln[ir] + ((float)ln[(ir + 1) & (EFX_INS_N - 1)] - (float)ln[ir]) * fr) * (1.0f / 8192.0f);
             }

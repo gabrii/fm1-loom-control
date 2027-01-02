@@ -187,8 +187,7 @@ STRS_CORE = [
     ('S_ALGO_CHANGE_HOME_BACK', 'ALGORITHM change|HOME back'),
     ('S_ALGO_CHANGE_SEL_TARGETS', 'ALGORITHM change|SEL targets'),
     ('S_ALGO_CHOOSE_ANOTHER_TRACK', 'ALGORITHM choose another track'),
-    ('S_ALGO_LANE_TRACK', '|ALGORITHM lane, track'),
-    ('S_ALGO_NEXT_LANE_OR_TRACK', 'ALGORITHM next lane or track'),
+    ('S_ALGO_LANE_OR_TRACK', 'ALGORITHM lane or track'),
     ('S_ALGO_SET_SEL_CONFIRM_HOME_BACK', 'ALGORITHM set|SEL confirm|HOME back'),
     ('S_ALGO_TRACK', '|ALGORITHM track'),
     ('S_ALGO_TRACK_2', 'ALGORITHM track'),
@@ -298,6 +297,9 @@ STRS_CORE = [
     ('S_DUPLICATED', 'DUPLICATED'),
     ('S_EACH_KEY_ADDS_ITS_CHORD_S_NOTES', "each key adds its chord's notes"),
     ('S_EACH_NOTE_HOLDS_UNTIL_THE_NEXT', 'each note holds until the next'),
+    ('S_EACH_NOTE_REPEATS_AS_IT_FADES', 'each note repeats as it fades'),
+    ('S_ADDS_NOTES_OF_THE_SCALE', 'adds notes of the scale'),
+    ('S_SET_NOTES_MODE_TO_POLY', 'set MODE on Notes to poly'),
     ('S_EDITED', ', edited'),
     ('S_EFFECT', 'EFFECT'),
     ('S_EIGHT_LANES', 'EIGHT LANES'),
@@ -321,7 +323,7 @@ STRS_CORE = [
     ('S_FORGET', 'FORGET '),
     ('S_FORGOTTEN', 'FORGOTTEN'),
     ('S_FORWARD', 'forward'),
-    ('S_FOR_HEADPHONES_OR_SPEAKERS', 'for headphones or speakers'),
+    ('S_FOR_AUDIO_DEVICES', 'for audio devices'),
     ('S_FOR_THIS_ENGINE', 'for this engine'),
     ('S_FOR_THIS_SCENE', 'for this scene'),
     ('S_FROM_A_KNOB', 'from a knob'),
@@ -374,7 +376,6 @@ STRS_CORE = [
     ('S_KIT_2', 'kit'),
     ('S_KIT_FILTER', 'KIT FILTER'),
     ('S_KIT_FILTER_LOW_CUT_COMPRESSION_DRIVE_HI', 'kit filter: low cut, compression, drive, high cut'),
-    ('S_KITS_PLAY_SOUNDS_NOT_NOTES_SO_THEY_HAVE_NO', 'Kits play sounds, not notes, so they have no player.'),
     ('S_KIT_SAVED', 'KIT SAVED'),
     ('S_KIT_SOUND', 'KIT SOUND'),
     ('S_KNOBS_LOCK_SELECT_PAGE_SEL_HOLD_AND_TURN', 'KNOBS lock|SEL hold and turn to clear'),
@@ -479,7 +480,9 @@ STRS_CORE = [
     ('S_NO_MOD_PATTERN_IN_THIS_SCENE_KNOB_1_PICK', 'no MOD pattern in this scene, knob 1 picks one'),
     ('S_NO_MOD_PATTERN_YET', 'NO MOD PATTERN YET'),
     ('S_NO_OCTAVES', 'NO OCTAVES'),
-    ('S_NO_PLAYER', 'no player'),
+    ('S_QUIET_HITS_BETWEEN_ITS_OWN', 'Quiet hits between its own'),
+    ('S_EXTRA_HITS_BEFORE_A_BAR_LINE', 'Extra hits before a bar line'),
+    ('S_TURN_PLAYER_FOR_GHOST_OR_FILL', 'Turn player for ghost or fill'),
     ('S_NO_PRESETS', 'NO PRESETS'),
     ('S_NO_ROOM', 'NO ROOM'),
     ('S_NO_SAMPLE', 'NO SAMPLE'),
@@ -593,7 +596,6 @@ STRS_CORE = [
     ('S_PRESS_BLACK_KEYS_1_TO_8_TO_ROUTE_TRACKS', 'press black keys 1 to 8 to route tracks'),
     ('S_ONE_KEY_STRUMS_THE_CHORD_SEVERAL_SET_IT', 'one key strums the chord, several set it'),
     ('S_PRESS_REC_TO_STOP', 'press REC to stop'),
-    ('S_PRESS_SELECT_FOR_WEAVE', 'Press SELECT for Weave.'),
     ('S_PRESS_SEL_TO_ADD_ONE', 'Press SEL to add one'),
     ('S_PRESS_SEL_TO_ADD_ONE_2', 'press SEL to add one'),
     ('S_PRESS_SEL_TO_CHOOSE_A_TARGET', 'press SEL to choose a target'),
@@ -799,7 +801,7 @@ STRS_CORE = [
     ('S_WHITE_ADD_STEPS_ARP_TRICKS_EDIT_ENV_FX_L', 'WHITE add steps|ARP tricks|EDIT ENV FX LFO lock|SEQ notes'),
     ('S_WHITE_CUE_SCENE_AT_T1_END_BLACK_MUTE_ALG', 'WHITE cue scene at T1 end|BLACK mute|ALGORITHM track|OCT '),
     ('S_WHITE_CUE_SCENE_TAP_TWICE_TO_JUMP_BLACK', 'WHITE cue scene, tap twice to jump|BLACK mute|ALGORITHM track|OCT '),
-    ('S_WHITE_MUTE_A_SOUND_LET_GO_TO_MUTE_THE_KI', 'WHITE mute a sound|let go to mute the kit'),
+    ('S_WHITE_MUTE_A_SOUND_LET_GO_TO_MUTE_THE_KI', 'WHITE mute a sound|WHITE 16 cancel|let go to mute the kit'),
     ('S_WHITE_MUTE_A_SOUND_LET_GO_WHEN_DONE', 'WHITE mute a sound|let go when done'),
     ('S_WHITE_STEPS_BLACK_SOUND_OCT_BARS_SEQ_HOL', 'WHITE steps|BLACK sound|OCT bars|SEQ hold to choose sound'),
     ('S_WHITE_STEPS_BLACK_SOUND_SEQ_HOLD_TO_CHOO', 'WHITE steps|BLACK sound|SEQ hold to choose sound'),
@@ -843,10 +845,8 @@ STRS_CARD = [
     ('S_PLAYING_2', ', playing'),
     ('S_PREPARING', 'preparing '),
     ('S_PREPARING_SAMPLES', 'PREPARING SAMPLES'),
-    ('S_PUT_SFZ_FILES_IN_SAMPLES_ON_THE_CARD', 'put .sfz files in /samples on the card'),
     ('S_PUT_THE_M_CARD_IN', 'put the m-card in'),
     ('S_PUT_WAVS_IN_SAMPLES_ON_THE_CARD', 'put WAVs in /samples on the card'),
-    ('S_READING', 'reading'),
     ('S_READING_THE_CARD', 'Reading the card'),
     ('S_RECORD_SAMPLE', 'RECORD SAMPLE'),
     ('S_REGION', ' region'),
@@ -865,6 +865,8 @@ STRS_CARD = [
     ('S_SET_CARD_TO_M_CARD', 'set CARD to m-card'),
     ('S_TOO_DEEP', 'TOO DEEP'),
     ('S_VELOCITY_2', ', velocity '),
+    ('S_WAVS_GO_IN_SAMPLES', 'WAVs go in /samples'),
+    ('S_SFZ_IN_SAMPLES', '.sfz in /samples'),
 ]
 
 # Tier 2 (#if FM1B_USB_HOST || FM1B_USB_DRIVE || LOOM_DIAG || defined(PLAT_HOST)): optional/host strings
@@ -1022,7 +1024,7 @@ def names_tables(gen):
             assert texts and not any("\\" in x for x in texts), f"{p.name}: {m[1]}'s texts"
             assert m[1] not in tables, f"{p.name}: two tables named {m[1]}"
             tables[m[1]] = texts
-        names.update((x, re.sub("_pc$", " %", x).replace("_", " ")) for x in re.findall(r"\b(?:NM|T)\((\w+)\)", src))
+        names.update((x, re.sub("_More$", " (More)", re.sub("_pc$", " %", x)).replace("_", " ")) for x in re.findall(r"\b(?:NM|T)\((\w+)\)", src))
         if p.name != "host.c":
             uses.update(names[x] for x in re.findall(r"\bT\((\w+)\)", src))
             uses.update(STR.get(x) for x in re.findall(r"\bS_\w+", src))

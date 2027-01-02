@@ -27,6 +27,31 @@ Follow this runbook to publish a complete **SPOOL-8** release (firmware + Androi
 - **Files:** the build's are called `loom-*`, after upstream's `name` in `app/fm1.toml`; a release's are `spool-8-<version>.fwsc`, `spool-8-sd-<version>.fwsc`, each
   with its `-res.bin`, and `spool-8-<version>.apk` (step 4 copies them under these names).
 
+- **Build number** (`SPOOL_BUILD`): goes up by at least one with every release whose firmware is new, and is how the app knows which of two is
+  newer. `tools/release_list.py` refuses one that didn't.
+
+## The Releases the App Finds
+
+The app installs and updates from <https://gabrii.com/spool/releases/>: `releases.json`, its signature `releases.sig`, and a folder a version
+with its six files, about 2.1 MB (both editions' package, resource region and pages for the app to draw). `tools/publish_installer.sh` keeps what is
+there, adds the release, signs and checks the list. What is published there never changes and never goes: an app finds an older FM-1's pages there.
+So a mistake in a release is put right with a new one, never with other files under the same version. The folder stays at that address for good: apps
+have it built in.
+
+**The key** signs that list, so that nobody else's is taken. It is made once, by the user, in their own terminal, never by an agent:
+
+```sh
+tools/release_key.py make /Volumes/STICK/spool-8-key.pem   # into the login keychain, and a copy to keep offline (or print it)
+```
+
+It prints a line: put it in `RELEASE_KEYS` in `clients/shared/src/commonMain/kotlin/com/gabrii/spool8/update/Signature.kt` and commit that (it is the
+public half). From then on signing asks nothing while the Mac is unlocked. In plain words, the risk: any program that runs as the user on this
+Mac, an agent's too, can read the key and sign with it, and push to the site as `gh` is signed in. So the key guards against whoever gets hold of
+the site or the network, not of this Mac. `tools/release_key.py --help` says what to do when the key is lost, or may have got out. Never print or read the private half, in a terminal or in a file.
+
+Until `RELEASE_KEYS` has a key the apps would take a list that isn't signed, so none may be published: `tools/release_key.py apps` says so, and
+`tools/publish_installer.sh`, which has the app for a browser in it, stops there.
+
 ## Environment Defaults
 
 ```sh
@@ -70,6 +95,12 @@ Verify the 4 firmware outputs exist and record their identities (`FM-1_1000XXXX`
 - `app/build/loom-card-$VER.fwsc` + `app/build/loom-card-$VER-res.bin`
 
 ### 3. Build, Sign & Verify the Android Release APK
+
+Before any app is built to be published (the APK, Google Play's bundle, TestFlight's build, the one for a browser), this has to pass:
+
+```sh
+"$PYTHON" tools/release_key.py apps
+```
 
 Follow the `build-android-apk` skill (`clients/android/app/build/outputs/apk/release/app-release.apk`). The user types the
 keystore password: start the signing command in a terminal tab **and open that tab for them** (`mcp__terminal__run_in_terminal`, then at once
@@ -137,15 +168,30 @@ gh release view "spool-$VER" -R gabrii/SPOOL-8 --json tagName,name,isPrerelease,
 
 ### 5. Publish the Site (gabrii.com/spool)
 
-After the release, as the page links to its APK (the script checks that it's there). The app in a browser goes with it, to
-<https://gabrii.com/spool/app/>:
+After the release, as the page links to its APK (the script checks that it's there), and from its tag's source, as the pages that the app draws are
+built here. The app in a browser goes with it, to <https://gabrii.com/spool/app/>:
 
 ```sh
 clients/web/build.sh
-./tools/publish_installer.sh "$VER"
+cat > build/notes.txt <<'N'
+What is new, for who updates from the app: a short sentence a line, two to five of them.
+N
+NOTES=build/notes.txt ./tools/publish_installer.sh "$VER"
 ```
 
-Between releases the same two commands, with the last release's `VER`, publish a changed page or browser app alone. The packages in
+It prints the release's build number, the size of `releases/` against its limit, and the key that the list is signed with. From here on every app
+offers the release. Ten minutes later, when GitHub's cache has let go of the list from before, check what the apps get:
+
+```sh
+LIVE="$(mktemp -d)"
+for F in releases.json releases.sig; do curl -fsS "https://gabrii.com/spool/releases/$F" -o "$LIVE/$F"; done
+"$PYTHON" tools/release_key.py check "$LIVE/releases.json"
+cmp "$LIVE/releases.json" build/site_releases/releases.json && rm -r "$LIVE"
+```
+
+A wrong word in the notes: the same command again with the new `NOTES`, which changes the list alone.
+
+Between releases the first and the last command, with the last release's `VER` and without `NOTES`, publish a changed page or browser app alone. The packages in
 `app/build/` have to be that release's own: compare their sums with its `SHA256SUMS` first (their names differ).
 
 Its Features page (`tools/installer_page/features.html`) lists what this fork adds to LOOM-8: bring it up to date with the README's

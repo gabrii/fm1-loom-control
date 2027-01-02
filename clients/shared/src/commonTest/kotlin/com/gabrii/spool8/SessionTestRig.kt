@@ -78,6 +78,9 @@ internal class FakeUsb(private val loop: FakeLoop, private val wire: Wire) : Mid
     private var listener: MidiSystem.Listener? = null
     private val heard = mutableMapOf<Pair<Int, Int>, (ByteArray) -> Unit>()
 
+    /** What takes each message that is sent to a device. */
+    var onSent: (MidiDeviceDesc, ByteArray) -> Unit = { _, _ -> }
+
     override fun start(listener: MidiSystem.Listener) {
         this.listener = listener
     }
@@ -94,7 +97,11 @@ internal class FakeUsb(private val loop: FakeLoop, private val wire: Wire) : Mid
     }
 
     private inner class Link(private val device: MidiDeviceDesc) : MidiConnection {
-        override fun openSender(portNumber: Int) = MidiSender { wire.log.add(nameOf(device) to it.copyOf()) }
+        override fun openSender(portNumber: Int) = MidiSender {
+            wire.log.add(nameOf(device) to it.copyOf())
+            onSent(device, it)
+        }
+
         override fun openReceiver(portNumber: Int, onBytes: (ByteArray) -> Unit): Boolean {
             heard[device.id to portNumber] = onBytes
             return true

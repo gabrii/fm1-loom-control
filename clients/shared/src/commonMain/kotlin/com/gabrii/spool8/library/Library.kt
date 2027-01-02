@@ -9,7 +9,7 @@ interface Library {
     /** The newest first. */
     val entries: StateFlow<List<LibraryEntry>>
 
-    /** Writes [file] and then its entry: one that is listed is whole. */
+    /** Writes [file] and its entry: one that is listed is whole. */
     suspend fun add(what: NewEntry, file: ByteArray): LibraryEntry
 
     /** Throws [LibraryException] when the file is gone or isn't what was written. */
@@ -57,7 +57,10 @@ enum class EntryKind {
 
 class LibraryException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** Files of the app's own, by the platform. Names are plain: no folders. */
+/**
+ * Files of the app's own, by the platform. Names are plain: no folders. What goes wrong is a [LibraryException] with what to tell
+ * the person.
+ */
 interface FileStore {
     suspend fun names(): List<String>
     suspend fun read(name: String): ByteArray?

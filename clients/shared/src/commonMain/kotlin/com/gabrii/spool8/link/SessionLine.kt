@@ -14,6 +14,8 @@ internal class SessionLine(
     val use: LineUse,
     private val now: () -> ActiveFm1Transport,
     private val write: (ByteArray) -> Unit,
+    /** Looks for the FM-1 again: one that couldn't be opened as it came back isn't told of twice. */
+    private val look: () -> Unit = {},
 ) : Fm1Line {
     private val heard = ArrayDeque<ByteArray>()
     private var waiting: CancellableContinuation<Unit>? = null
@@ -54,7 +56,8 @@ internal class SessionLine(
         val end = loop.nowMs() + timeoutMs
         while (!isLost || transport != openedOn) {
             if (isClosed) throw LineLostException()
-            if (!sleepUntil(end)) return false
+            if (!sleepUntil(minOf(end, loop.nowMs() + LOOKS_EVERY))) return false
+            if (isLost && transport != openedOn && !isClosed) look()
         }
         isLost = false
         heard.clear()
@@ -107,6 +110,7 @@ internal class SessionLine(
     private companion object {
         const val SYSEX = 0xF0.toByte()
         const val MOST_HEARD = 512
+        const val LOOKS_EVERY = 1_000L
 
         /** An LCP message: what the session talks with the FM-1 about, and none of this work's. */
         fun isSessions(m: ByteArray): Boolean = m.size > 3 &&

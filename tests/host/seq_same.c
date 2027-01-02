@@ -4,7 +4,8 @@
  * recording, a clock in that wanders), block by block as engine.c does it, the look-ahead too. Every call to the sink with its
  * frame, every stretch seq_until_event gives, what the pages ask, the generators' states and what recording wrote go into one
  * hash a seed. tests/host/seq_same.sh builds this twice, against this tree's app/seq and an older commit's, and compares.
- *   seq_same FIRST COUNT [-v]      a line a seed: its hash and its events (-v: every event as text) */
+ *   seq_same FIRST COUNT [-v]      a line a seed: its hash, its events and its blocks (-v: every event as text)
+ *   seq_same FIRST COUNT LINES     each seed as far as another's lines say it went */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +16,19 @@ static uint8_t par[NALLTRK][NTP], mst[32];
 static seq_t S;
 static int verbose;
 static uint64_t h;
-static uint32_t nev, now, blk, kinds[16];
+static uint32_t nev, now, blk, kinds[16], big;              /* big: a chord of five notes and more set what an event plays */
+#ifdef NO_PADS                       /* (against a tree with no chord pads, no following in chord and four notes a step at most:
+                                      * upstream's) */
+#define NFOLLOW (BM_DEGREE + 1)
+#define NDOWN 4
+#define NLINK 3                       /* (nor HEAR turned with a key down: its track kept the note there) */
+#define KIT_STAYS 1                   /* (nor a kit turned synth: its steps read as notes have gaps, which fill in another order) */
+#else
+#define NFOLLOW NBM
+#define NDOWN 8
+#define NLINK 4
+#define KIT_STAYS 0
+#endif
 uint32_t pat_lock(void) { return 0; }
 void pat_unlock(uint32_t f) { (void)f; }
 
@@ -24,6 +37,7 @@ static void ev(const char *k, int n, int a, int b, int c, int d, uint32_t e)
 {
     nev++;
     kinds[n]++;
+    big |= S.brain_chord >> 31;
     mix((uint32_t)n), mix(now), mix((uint32_t)a), mix((uint32_t)b), mix((uint32_t)c), mix((uint32_t)d), mix(e);
     if (verbose)
         printf("%u.%u %s %d %d %d %d %x\n", (unsigned)blk, (unsigned)now, k, a, b, c, d, (unsigned)e);
@@ -164,6 +178,13 @@ static void rnd_player(int t)
     par[t][TP_AP3] = (uint8_t)(par[t][TP_PLAYER] == PL_RAND ? R(128) : R(3));
     par[t][TP_AP4] = (uint8_t)(par[t][TP_PLAYER] == PL_RAND ? R(128) : R(3));
     par[t][TP_RUP] = (uint8_t)(one(2) ? 0 : R(par[t][TP_PLAYER] == PL_ARP ? 17 : 4));
+    if (par[t][TP_PLAYER] == PL_ECHO) {
+        par[t][TP_P1] = (uint8_t)(1 + R(EC_TIMES)), par[t][TP_P2] = (uint8_t)R(NEC_EVERY), par[t][TP_P3] = (uint8_t)R(EC_FADE_MAX + 1);
+        par[t][TP_P4] = (uint8_t)(64 - 24 + R(49)), par[t][TP_AP1] = (uint8_t)(one(2) ? 64 : 64 - 50 + R(101));
+        par[t][TP_AP2] = (uint8_t)(6 + R(122)), par[t][TP_AP3] = (uint8_t)(one(2) ? 127 : R(128));
+    }
+    if (par[t][TP_PLAYER] == PL_HARM)
+        par[t][TP_P1] = (uint8_t)R(NHARM), par[t][TP_P2] = (uint8_t)R(NHARM), par[t][TP_P3] = (uint8_t)R(NHARM), par[t][TP_P4] = (uint8_t)R(128);
 }
 static void rnd_scene(int k)
 {
@@ -191,7 +212,7 @@ static void project(int busy)
         mst[i] = (uint8_t)R(128);
     for (int t = 0; t < NTRK; t++) {
         par[t][TP_ENGINE] = ENG[R((int)sizeof ENG)];
-        par[t][TP_BRAIN] = (uint8_t)(one(2) ? 0 : R(NBM));
+        par[t][TP_BRAIN] = (uint8_t)(one(2) ? 0 : R(NFOLLOW));
         par[t][TP_CHAN] = (uint8_t)(one(2) ? 0 : R(34));
         par[t][TP_KNOTE] = (uint8_t)(par[t][TP_ENGINE] == EG_DRUMLINE ? pick(-12, 24) : par[t][TP_KNOTE]);
         par[t][TP_E2] = (uint8_t)(par[t][TP_ENGINE] == EG_SLICE ? R(5) : par[t][TP_E2]);
@@ -270,6 +291,7 @@ static uint8_t down[NTRK][8], bdown, pdown[2];
 static int8_t paim[2];
 static uint32_t tick_at, tick_len;                       /* a clock in: samples to its next tick, between two */
 static int clocked;
+#ifndef NO_PADS
 static uint8_t pad[NTRK + 1][8], padn[NTRK + 1];
 /* a chord pad: its notes as one (KEY_CHORD, KEY_MORE), on a track or the conductor */
 static void a_pad(void)
@@ -294,13 +316,16 @@ static void a_pad(void)
     if (!on)
         padn[t] = 0;
 }
+#endif
 static void a_key(void)
 {
+#ifndef NO_PADS
     if (one(3)) {
         a_pad();
         return;
     }
-    const int t = R(NTRK), i = R(8), kit = par[t][TP_ENGINE] == EG_DRUMLINE;
+#endif
+    const int t = R(NTRK), i = R(NDOWN), kit = par[t][TP_ENGINE] == EG_DRUMLINE;
     if (down[t][i]) {
         (one(5) ? seq_key_midi : seq_key)(&S, t, down[t][i], 0, 0);
         down[t][i] = 0;
@@ -335,10 +360,16 @@ static void a_knob(void)
     case 0: case 1: rnd_player(t); break;
     case 2: par[t][TP_P1] = (uint8_t)R(14); break;
     case 3: par[t][TP_P4] = (uint8_t)R(2); break;
-    case 4: par[t][TP_BRAIN] = (uint8_t)R(NBM); break;
-    case 5: par[AUX_BRAIN][TP_E1 + R(4)] = (uint8_t)R(12); break;
+    case 4: par[t][TP_BRAIN] = (uint8_t)R(NFOLLOW); break;
+    case 5: par[AUX_BRAIN][TP_E1 + R(NLINK)] = (uint8_t)R(12); break;
     case 6: S.t[t].perc = (uint8_t)R(3); break;
-    case 7: if (one(4)) par[t][TP_ENGINE] = ENG[R((int)sizeof ENG)]; break;
+    case 7:
+        if (one(4)) {
+            const int e = ENG[R((int)sizeof ENG)];
+            if (!KIT_STAYS || (e == EG_DRUMLINE) == (par[t][TP_ENGINE] == EG_DRUMLINE))
+                par[t][TP_ENGINE] = (uint8_t)e;
+        }
+        break;
     case 8: S.bpm = (float)pick(40, 240) + (float)R(10) * 0.1f; break;
     case 9: S.groove_type = (uint8_t)R(NGROOVE); break;
     case 10: S.mod_edit = 1; break;
@@ -503,6 +534,18 @@ static void state(void)                                  /* what the next event 
     for (int t = 0; t < NSEQT; t++)
         mix(S.ppat[t]), mix(S.pcue[t]);
 }
+#if defined NO_PADS && defined NOTES_WIDE
+static int wide(void)                                    /* a step, or the chord, with more notes than the other tree's has room for */
+{
+    for (int i = 0; i < NPAGE; i++)
+        for (int k = 0; k < PAGE_STEPS; k++)
+            if (P.page[i].st[k].note[3] & 0x80u)
+                return 1;
+    return (int)(big | S.brain_chord >> 31);
+}
+#else
+static int wide(void) { return 0; }
+#endif
 static uint32_t stretch(uint32_t left)
 {
     uint32_t k = seq_until_event(&S, left);
@@ -511,10 +554,12 @@ static uint32_t stretch(uint32_t left)
         printf("%u.%u -- %u\n", (unsigned)blk, (unsigned)now, (unsigned)k);
     return k > left ? left : k ? k : 1u;
 }
-static void play(void)
+static int play(int most)                                /* MOST blocks at most; how many, until a step or the chord got more
+                                                          * notes than the other tree has (NO_PADS) */
 {
     const int busy = pick(1, 8), ahead = !one(4), wild = !one(5), ext = one(3), even = one(2), len = one(5) ? 7000 : 1400;
     int la = 0;
+    big = 0;
     project(busy);
     memset(down, 0, sizeof down);
     bdown = pdown[0] = pdown[1] = 0;
@@ -523,7 +568,9 @@ static void play(void)
         S.clock = SEQ_CLK_RECEIVE;
     S.sync_q8 = one(3) ? (int32_t)pick(-4000, 4000) << 4 : 0;
     seq_start(&S, 1);
-    for (blk = 0; (int)blk < len; blk++) {
+    for (blk = 0; (int)blk < len && (int)blk < most; blk++) {
+        const uint64_t h0 = h;
+        const uint32_t nev0 = nev;
         const uint32_t n = even ? 256u : (uint32_t)pick(1, 256);
         uint32_t done = 0;
         now = 0;
@@ -572,22 +619,33 @@ static void play(void)
         ask();
         state();
         if (verbose)
-            printf("%u state %016llx\n", (unsigned)blk, (unsigned long long)h);
+            printf("%u state %016llx chord %x degree %d\n", (unsigned)blk, (unsigned long long)h, (unsigned)S.brain_chord, (int8_t)S.brain_deg);
+        if (wide()) {
+            h = h0, nev = nev0;
+            return (int)blk;
+        }
     }
+    if ((int)blk < len)
+        return (int)blk;
     for (size_t i = 0; i < sizeof P; i++)                 /* what the recording wrote */
         mix(((const uint8_t *)&P)[i]);
+    return len;
 }
 int main(int argc, char **argv)
 {
     const uint32_t from = argc > 1 ? (uint32_t)atoi(argv[1]) : 1u, n = argc > 2 ? (uint32_t)atoi(argv[2]) : 100u;
-    verbose = argc > 3;
+    FILE *const as = argc > 3 && argv[3][0] != '-' ? fopen(argv[3], "r") : 0;
+    verbose = argc > 3 && !as;
     for (uint32_t i = from; i < from + n; i++) {
         rs = i * 2654435761u | 1u;
         h = 14695981039346656037ULL;
         nev = 0;
         lane_epoch = 0;
-        play();
-        printf("%u %016llx %u events\n", (unsigned)i, (unsigned long long)h, (unsigned)nev);
+        int most = 1 << 30;
+        if (as && fscanf(as, "%*u %*s %*u events %d blocks", &most) != 1)
+            return 1;
+        most = play(most);
+        printf("%u %016llx %u events %d blocks\n", (unsigned)i, (unsigned long long)h, (unsigned)nev, most);
     }
     if (!verbose) {
         fprintf(stderr, "events:");

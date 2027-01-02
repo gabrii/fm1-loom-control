@@ -131,7 +131,7 @@ class SpoolSession(
             // (it restarts, and is opened again however the cable's use is set)
             if (usbBridge.isUsbFm1Connected()) usbBridge.setAutoConnectFm1(true)
         }
-        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1)
+        val opened = SessionLine(loop, use, ::fm1Now, ::writeToFm1, usbBridge::refreshDevices)
         line = opened
         if (isAway) {
             _isFm1Taken.value = true

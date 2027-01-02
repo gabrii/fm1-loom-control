@@ -84,6 +84,9 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
         }
+        androidMain.dependencies {
+            implementation(libs.androidx.core.ktx)
+        }
         wasmJsMain {
             resources.srcDir(mirrorWeb)
             dependencies {

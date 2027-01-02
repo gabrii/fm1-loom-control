@@ -1,7 +1,7 @@
 # Undo of a sound whose track weaves hangs the firmware
 
-Status: ready-for-human
-Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (draft)
+Status: fixed upstream in v0.48
+Pull request: https://github.com/charlesvestal/fm1-loom/pull/193 (merged)
 
 **Steps, with the buttons alone:** track 3, EDIT, PRESET one on. ARP, SELECT to Weave, KNOB 1 one on (it weaves with a
 track). HOME + REC (undo).
